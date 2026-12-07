@@ -87,7 +87,7 @@ A world may define its own list instead of a tier. Every sprite set then carries
 
 One rule covers the background of every sprite in a set, by how the set is drawn:
 
-- **A cut-out set** (every full-body set, standard 13 in `standards.md`) has a transparent background on every expression, so the scene shows around the character. A model without native transparency draws on one flat key colour absent from the character's palette, and that colour is removed afterwards.
+- **A cut-out set** (every full-body set, standard 13 in `standards.md`) has a transparent background on every expression, so the scene shows around the character. The set is drawn transparent, by a model that draws transparency itself.
 - **A set drawn on a backdrop** (square chest-up sets, such as those of existing worlds) uses one fixed two-colour gradient drawn from the character's palette on every expression. The gradient is part of the set's visual identity and does not change with emotion.
 
 Reasons for the gradient rule: an emotion-keyed colour clashes with some characters, and a character-specific adjustment per emotion breaks emotion consistency across the cast.
