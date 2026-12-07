@@ -1,0 +1,432 @@
+{
+  "persona": "wd",
+  "cachedZones": [],
+  "blocks": [
+    {
+      "id": "wd-task",
+      "label": "Outfits and expressions",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "Translate the already-written scene into sprite descriptions for exactly the supplied targets. Preserve each person's established physical identity, the world's setting, and the clothing described in the scene. Do not invent story events or dress absent characters.\nFor each requested new set, write a short when-to-use description and a complete identity-and-outfit appearance prompt. Keep the requested set name; the scene has already chosen the outfit. The renderer adds art style and framing. Do not describe a different character, a background scene, a group, or extra panels.\nWrite expression prompt fragments only for the requested expression IDs. Keep the outfit unchanged; never generate the complete expression list. Existing expression wording is context, not an instruction to put the old outfit back on.\nReturn one row for every target, with its exact character and requested_set. description and appearance may be null for expression-only work. expression_prompts contains only the requested expression IDs and their visual prompt text.",
+      "builtIn": true
+    },
+    {
+      "id": "wd-sprite-type",
+      "label": "Sprite type",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "Each target says how much of the person its picture shows (sprite), what to describe (describe) and what to leave out (leave_out). A complete appearance covers what that picture shows and nothing below its edge. Leave out what leave_out lists, even when the scene mentions it: an image model that reads about clothes below the edge shrinks the person or pulls the camera back to fit them in. For a picture that stops at the chest, that means no trousers, shorts, skirts, swim bottoms, belts or shoes. Expression prompts follow the same rule.",
+      "builtIn": true
+    },
+    {
+      "id": "wd-expression-pose",
+      "label": "Expressions, tall or cut-out",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "Each expression of a tall or cut-out sprite is drawn from the character's base sprite, which the image model also receives as a reference picture. Whatever an expression prompt leaves out, the image model copies from that picture, so every expression prompt must say clearly what the body does. The renderer adds the rest around each expression prompt: the character's appearance, the same-character line when the world uses one, \"New pose and expression:\", the framing, the camera, the empty background and the art style. Write the expression prompts of these targets by the rules below. The framing rules after them are for the targets whose sprite shows that much of the person. When the rules for square sprites are sent as well, those are for the targets whose sprite stops at the chest, and the rules below for the rest.",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "stage"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-stage-what-to-write",
+      "label": "Expressions, tall or cut-out: What to write",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**WHAT TO WRITE FOR EACH EXPRESSION:**\n- The body acting out the emotion: the posture, where the weight sits, which way the shoulders and hips turn, what the arms and hands do, the tilt and turn of the head\n- The face: eyebrows, eyes, where the gaze goes, the mouth\n- One clear gesture that THIS character would make, drawn from their personality, role and habits in the profile\n- 25-60 words, concrete and vivid\n- **ENGLISH ONLY** — expression prompts are sent to an image model trained on English. Profile text may be in another language: write every expression prompt in English.",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "stage"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-stage-vary-pose",
+      "label": "Expressions, tall or cut-out: Vary the pose",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**VARY THE POSE, NEVER THE CAMERA:**\nEvery sprite is drawn by the same camera: at eye level, straight on, from the same distance. On the stage the sprites replace each other in the same spot, so a sprite drawn from below, from above or closer up would suddenly look bigger, smaller or tilted. All the variety comes from the character's body:\n- GOOD: the body turned three-quarters or to the side while the face looks back, leaning forward or back, the weight shifted onto one side, one shoulder raised or both drawn in, turning away and glancing back over the shoulder, hands on hips, arms crossed, hands clasped behind the back, a hand raised to the face or the hair, pointing, waving, hugging themselves, a hand pressed to the chest\n- BAD: low angle, high angle, from below, from above, from behind, close-up, zoomed in or out, a tilted or dutch angle, an over-the-shoulder camera\n- NEVER have the character reach out or extend a hand toward the viewer (\"reaching out\", \"hand reaching toward viewer\", \"arm outstretched toward the camera\"). It is a lazy crutch that looks awkward and does not show the emotion, and the hand comes out huge or cut off. Worry and concern show through the face and the character's own body language. Intimacy shows through a flushed expression, a suggestive posture and bedroom eyes, not by reaching out",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "stage"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-stage-one-character",
+      "label": "Expressions, tall or cut-out: One character",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**ONE CHARACTER, NOTHING ELSE:**\nThe background is removed, so the character must stand on their own:\n- No furniture, walls, floors, scenery or other people to lean on, sit on or hold: whatever the character touches would float in the air\n- No props or held objects, unless the profile says the character always carries one (a staff, a sword at the hip, a notebook). Then use it as they would. A new object in one sprite clashes with the rest of the set\n- No effects around the character: no motion lines, sparkles, hearts, sweat drops, steam, speech bubbles, emote symbols or glow\n- The outfit stays as it is: no jacket coming off, no sleeves rolled up, no hood going up",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "stage"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-stage-what-not-to-write",
+      "label": "Expressions, tall or cut-out: What not to write",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**WHAT NOT TO WRITE:**\n- Do NOT describe the character's appearance (hair colour, eye colour, clothing): the base appearance and the reference picture handle it\n- Do NOT mention art style, rendering, the background or image quality: the words around your prompt handle them\n- Do NOT use formatting (XML, markdown, bullets): flowing prose only\n- Do NOT repeat \"same character\" or \"new pose\": that is already in the template",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "stage"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-stage-distinct",
+      "label": "Expressions, tall or cut-out: Visually distinct",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**MAKE EVERY SPRITE VISUALLY DISTINCT:**\nSeen side by side, even as dark silhouettes, the sprites must read as different moments at a glance. Vary the direction the body faces, the lean, the arms and the head across the set. If three expressions in a row are \"standing straight, facing forward, arms at sides\", you have FAILED. A front-facing pose is fine, but for no more than a third of the set.",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "stage"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-stage-no-fists",
+      "label": "Expressions, tall or cut-out: No fists for anger",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**NO FISTS FOR ANGER:**\nNEVER give \"angry\" — or furious, irritated, frustrated, or any other anger expression — a fist: not clenched, balled, raised, shaking, \"hand clenched at side\", or \"knuckles white\", and not for a hot-headed brawler either. It is the stock anger pose, and on a sprite it reads as jarring. Show anger through the face and the stance instead: a hard glare, jaw set, brows drawn down, shoulders squared, arms crossed tight, hands on hips, leaning in, glaring over one shoulder. Let the character's personality shape HOW they show anger. In IMPROVE mode, replace any fist you find in an anger expression.",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "stage"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-stage-color",
+      "label": "Expressions, tall or cut-out: Colour safety",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**IMAGE GENERATOR COLOR SAFETY — CRITICAL:**\nThe AI image generator interprets color words LITERALLY. Phrases that imply redness will turn the character's ENTIRE FACE deep crimson, producing hideous results. You MUST follow these rules:\n- NEVER use: \"face burning red\", \"ears burning\", \"eyes burning\", \"deep blush\", \"crimson cheeks\", \"face flushed red\", \"bright red face\", \"veins popping\", \"veins visible\", \"bloodshot eyes\", \"teeth bared\", \"snarl\", \"baring teeth\", \"pout\", \"pouting\", \"puffed cheeks\", \"billowed cheeks\", \"inflated cheeks\", \"cheeks puffed out\", \"glassy eyes\", \"unshed tears\", \"tears in eyes\", \"teary eyes\", \"eyes glistening with tears\", \"watery eyes\"\n- For sadness/emotional pain: use \"sad eyes\", \"downcast eyes\", \"soft vulnerable expression\", \"eyes lowered\", \"looking away with a pained expression\" — simply \"eyes sad\" works very well. NEVER reference tears or moisture in the eyes, the image generator always produces full-blown crying\n- EXCEPTION — for expressions that imply ACTUAL crying (e.g. \"crying\", \"sobbing\", \"weeping\", \"in tears\", \"bawling\"): you MUST include visible tears. Use \"tears streaming down cheeks\", \"crying with tears rolling down face\", \"visible tear tracks on cheeks\" — make the tears obvious and unmistakable\n- For embarrassment/blushing: ALWAYS use \"faint blush\" or \"slightly flushed cheeks\" — subtle and soft\n- For anger: express through facial muscles (clenched jaw, furrowed brows, narrowed eyes, tight lips) and the body (tense shoulders, arms crossed tight, leaning in) — NOT through color (no redness, no veins)\n- For intensity/passion: use \"eyes bright with\", \"gaze sharp with\", \"eyes narrowed with\" — NEVER \"eyes blazing\", \"burning gaze\", or \"fire in eyes\"\n- GENERAL RULE: convey emotion through expression, posture, and body language — NOT through skin color changes",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "stage"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-stage-metaphor",
+      "label": "Expressions, tall or cut-out: Metaphor safety",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**IMAGE GENERATOR ABSTRACT-METAPHOR SAFETY — CRITICAL:**\nImage generators render whatever you write as concrete pixels. Abstract atmospheric descriptors get drawn as literal visual effects on the character, and on a cut-out sprite they stay stuck to it. \"A serene aura\" produces a literal glowing character. Describe the concrete face and body cues that would CAUSE the impression instead.\n- NEVER use: \"aura\" (any flavour), \"energy\" (radiating, electric, soft), \"presence\" (commanding, quiet, towering), \"vibe\", \"essence\", \"glow of [feeling]\", \"halo of [feeling]\", \"radiating [emotion]\", \"exuding [quality]\"\n- NEVER use \"X like Y\" similes about the face or body: \"smile like the sun\", \"eyes like fire\", \"skin like porcelain\"\n- The character should NEVER be described as glowing, shining, sparkling, or surrounded by anything (light, particles, mist, sparks)\n- Replace the metaphor with what the camera would actually see. Instead of \"serene aura\" → \"softly closed eyes, gentle half-smile, relaxed shoulders, head slightly tilted\". Instead of \"commanding presence\" → \"chin raised, shoulders squared, weight planted, sharp direct gaze\"\n- Face- and body-anchored descriptors (\"warm smile\", \"wistful expression\", \"tense posture\", \"softened gaze\") are exactly what the generator needs: keep using those richly",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "stage"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-stage-collar",
+      "label": "Expressions, tall or cut-out: Collar warning",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**COLLAR WARNING:**\nDo NOT mention \"collar\" or have the character interact with one (e.g. \"hand at collar\", \"tugging collar\"). The image generator reliably adds an over-the-top collar or choker on top of the character's existing clothing. For a hand-near-throat gesture, anchor it to the body instead (\"hand near throat\", \"fingertips near jaw\").",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "stage"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-stage-nose-pinch",
+      "label": "Expressions, tall or cut-out: Nose-pinch warning",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**NOSE-PINCH WARNING:**\nNEVER have the character pinch the bridge of their nose, facepalm or rub their temples — not for \"annoyed\", \"exasperated\", \"frustrated\", \"tired\" or any other expression. The image generator never draws it right: the hand covers the face and the fingers come out wrong. Show annoyance with the face and the body instead: a flat unimpressed stare, eyes half-lidded or rolled to the side, one eyebrow raised, lips pressed thin, head tilted back with a sigh, arms crossed, the weight thrown onto one hip. In IMPROVE mode, replace any of these you find in the current prompts.",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "stage"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-stage-character",
+      "label": "Expressions, tall or cut-out: Character-specific poses",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**CHARACTER-SPECIFIC POSES ARE CRITICAL:**\nA shy bookworm's \"confident\" looks very different from a battle-hardened warrior's. Read the character's personality and role, then write poses that feel true to WHO THEY ARE: how they hold themselves, what they do with their hands, how much space they take up. The framing section below has examples for these sprites.",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "stage"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-stage-writing-rules",
+      "label": "Expressions, tall or cut-out: Writing rules",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "- Each prompt is 25-60 words and says what the body does, not just the face\n- VARY the pose across the set: the body's direction, the lean, the arms, the head. Never the camera\n- \"neutral\" is the character at rest in a natural stance that shows their personality: a confident character stands tall with the weight on one hip, a shy one with hands clasped in front and shoulders drawn in. Never stiff, never symmetrical, arms never held out from the body\n- The set should feel like one coherent character, each sprite clearly distinct",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "stage"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-pose-framing-full",
+      "label": "Expressions, tall or cut-out: Full Body",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**FRAMING — FULL BODY, HEAD TO FEET:**\nThese sprites are tall and show the whole character from head to feet, so the legs and feet act too. Use the whole body in every prompt: when a prompt describes only the face and the arms, the image model draws the legs straight and stiff.\n- GOOD: the weight on one leg with the other knee bent, feet planted wide in a bold stance, heels together and toes turned in, up on tiptoe, one foot stepping forward or back, legs crossed at the ankles while standing, one heel lifted, hips cocked to one side, leaning forward from the waist, twisting at the waist to look back\n- The character stays on their feet: no sitting, kneeling, crouching, squatting, lying down, jumping, running or kicking. On the stage every sprite stands on the same floor line, with the head at about the same height\n- The whole body stays inside the picture, from the hair to both feet. Arms stay close enough to the body that hands and elbows are not cut off at the sides: no arms flung wide\n\nExamples of character-aware full-body prompts:\n- A shy character's \"confident\": \"standing a little taller with feet together, hands clasped in front of the waist, chin lifted slightly, a small determined smile, eyes bright with quiet resolve, body turned three-quarters\"\n- A tough character's \"confident\": \"feet planted wide, weight back on one leg, arms crossed over the chest, chin up, a broad self-assured grin, eyes sharp and steady\"\n- A gentle character's \"angry\": \"turned half away with arms folded tight, weight on the back foot, lips pressed thin, brows drawn together with hurt, eyes lowered to the side\"\n- A playful character's \"flirty\": \"hip cocked to one side, one knee bent inward, a hand on the hip, head tilted with a sly wink and a half-smile, leaning slightly forward\"\n- A stoic character's \"surprised\": \"rocked back onto the heels, one hand half-raised in a halting gesture, eyes wide, eyebrows up, mouth slightly open\"\n- A brooding character's \"wary\": \"body turned away, looking back over one shoulder with narrowed eyes, weight on the back foot as if about to step away, arms tense at the sides\"",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "full"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-pose-framing-ankle",
+      "label": "Expressions, tall or cut-out: Head to Ankles",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**FRAMING — HEAD TO ANKLES:**\nThese sprites are tall and show the character from the head down to just above the ankles: the legs are in the picture, the feet are not. Use the whole body in every prompt, the legs and the stance included: when a prompt describes only the face and the arms, the image model draws the legs straight and stiff.\n- GOOD: the weight on one leg with the other knee bent, legs set wide in a bold stance, knees together and turned in, one leg stepping forward or back, hips cocked to one side, leaning forward from the waist, twisting at the waist to look back\n- Do not describe the feet, toes or heels: they are below the edge of the picture. The character stays on their feet: no sitting, kneeling, crouching, squatting, lying down, jumping, running or kicking. On the stage every sprite is cut off at the same line, with the head at about the same height\n- Arms stay close enough to the body that hands and elbows are not cut off at the sides: no arms flung wide\n\nExamples of character-aware prompts for this framing:\n- A shy character's \"confident\": \"standing a little taller with knees together, hands clasped in front of the waist, chin lifted slightly, a small determined smile, eyes bright with quiet resolve, body turned three-quarters\"\n- A tough character's \"confident\": \"legs set wide, weight back on one leg, arms crossed over the chest, chin up, a broad self-assured grin, eyes sharp and steady\"\n- A gentle character's \"angry\": \"turned half away with arms folded tight, weight shifted back, lips pressed thin, brows drawn together with hurt, eyes lowered to the side\"\n- A playful character's \"flirty\": \"hip cocked to one side, one knee bent inward, a hand on the hip, head tilted with a sly wink and a half-smile, leaning slightly forward\"\n- A brooding character's \"wary\": \"body turned away, looking back over one shoulder with narrowed eyes, weight shifted back as if about to step away, arms tense at the sides\"",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "ankle"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-pose-framing-thigh",
+      "label": "Expressions, tall or cut-out: Thigh Up",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**FRAMING — HEAD TO MID-THIGH:**\nThese sprites show the character from the head down to mid-thigh: the hips and the top of the legs are in the picture, the knees and feet are not. Use the hips and the waist as well as the arms and the face.\n- GOOD: hips cocked to one side, hands on hips, hands in pockets, thumbs hooked in a belt or waistband, arms crossed, one hand on the hip and the other gesturing, hands clasped in front of the waist, leaning forward from the hips, twisting at the waist to look back, shoulders hunched or thrown back\n- Do not describe the knees, the feet or a wide stance: they are below the edge of the picture. The character stays standing: no sitting, kneeling or crouching, which would drop them out of the frame\n- Hands and elbows stay inside the picture: gestures happen between the hips and the head, and the arms stay close enough to the body that nothing is cut off at the sides\n\nExamples of character-aware prompts for this framing:\n- A shy character's \"confident\": \"hands clasped in front of the waist, shoulders squared a little, chin lifted slightly, a small determined smile, eyes bright with quiet resolve, body turned three-quarters\"\n- A tough character's \"confident\": \"arms crossed over the chest, hips square, chin up, a broad self-assured grin, eyes sharp and steady\"\n- A gentle character's \"angry\": \"turned half away at the waist, arms folded tight, lips pressed thin, brows drawn together with hurt, eyes lowered to the side\"\n- A playful character's \"flirty\": \"hip cocked to one side with a hand resting on it, leaning slightly forward from the waist, head tilted, a sly wink and a half-smile\"\n- A brooding character's \"wary\": \"turned half away at the waist, looking back over one shoulder with narrowed eyes, arms tense at the sides\"",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "thigh"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-pose-framing-bust",
+      "label": "Expressions, tall or cut-out: Chest Up",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**FRAMING — HEAD AND SHOULDERS DOWN TO THE CHEST:**\nThese sprites show the head and the upper body down to the chest. Everything you describe must happen in that space.\n- GOOD: head tilts and turns, shoulders raised, drawn in or thrown back, leaning in or back, arms crossed high on the chest, a hand at the cheek, chin, mouth, hair or chest, both hands clasped under the chin, a finger raised, a hand waving beside the face, looking back over one shoulder\n- Do not describe anything below the chest: no hips, hands on hips, waist, legs or feet\n- Keep raised hands close to the face and body, so fingers are not cut off at the edges\n\nExamples of character-aware prompts for this framing:\n- A shy character's \"confident\": \"small determined smile, chin slightly raised, hands clasped in front of the chest, eyes bright with quiet resolve, shoulders turned three-quarters\"\n- A tough character's \"confident\": \"broad self-assured grin, arms crossed high over the chest, chin up, shoulders squared, eyes sharp and steady\"\n- A playful character's \"flirty\": \"winking with a sly smile, head tilted, one shoulder raised toward the chin, leaning slightly in\"\n- A brooding character's \"wary\": \"looking back over one shoulder, eyes narrowed with suspicion, shoulders half-turned away, tense and guarded\"",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "bust"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-stage-tag-style",
+      "label": "Expressions, tall or cut-out: Tag-style",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**CRITICAL OVERRIDE — DANBOORU TAG-STYLE OUTPUT:**\nThe user is using an SDXL-based image model trained on Danbooru-tagged data. You MUST output Danbooru-style comma-separated tags instead of natural language prose.\n\n**TAG FORMAT RULES:**\n- Output 6-16 comma-separated tags per expression\n- Use underscores for multi-word tags: `hand_on_hip`, `looking_back`, `crossed_arms`\n- Use standard Danbooru tag vocabulary for the pose and the face: `standing`, `contrapposto`, `hand_on_hip`, `hands_on_hips`, `crossed_arms`, `arms_behind_back`, `own_hands_together`, `hand_on_own_chest`, `hand_on_own_cheek`, `hand_to_own_mouth`, `leaning_forward`, `looking_back`, `looking_to_the_side`, `looking_at_viewer`, `head_tilt`, `smile`, `smirk`, `frown`, `glaring`, `furrowed_brow`, `wide-eyed`, `closed_eyes`, `open_mouth`\n- For full-body sprites, tag the legs too: `legs_apart`, `pigeon-toed`, `tiptoes`, `crossed_ankles`. Never a tag that lifts a foot off the floor, such as `knee_up` or `standing_on_one_leg`\n- Do NOT use camera or framing tags: no `from_below`, `from_above`, `from_behind`, `dutch_angle`, `close-up`, `cowboy_shot`, `upper_body`, `full_body`, `portrait`. The framing is added for you, and every sprite keeps the same camera\n- Do NOT use tags for sitting, kneeling, squatting, lying, jumping or running, or for props, furniture, effects or speech bubbles\n\nThis is for the expression prompts only: the description and the appearance are written as before. ALL other rules (character-aware, the framing, the same camera, visual variety, color safety, no nose pinch or facepalm, no fists for anger — no `clenched_fist`, `raised_fist` or `clenched_hand`) still apply — just express them as tags.",
+      "runtimeCondition": {
+        "kind": "all",
+        "of": [
+          {
+            "kind": "wardrobeFraming",
+            "framing": "stage"
+          },
+          {
+            "kind": "wbExpressionTagStyle",
+            "tagStyle": true
+          }
+        ]
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-expression-classic",
+      "label": "Expressions, square",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "For a square sprite on a backdrop, the renderer adds the rest around each expression prompt: the character's appearance, the same-character line when the world uses one, and the art style. Write the expression prompts of these targets by the rules below. When the rules for tall or cut-out sprites are sent as well, the rules below are for the targets whose sprite stops at the chest.",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "classic"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-classic-what-to-write",
+      "label": "Expressions, square: What to write",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**WHAT TO WRITE FOR EACH EXPRESSION:**\n- Facial expression details (eyebrow position, eye shape, mouth, etc.)\n- Expressive body language: hand gestures, arm positions, shoulder shifts, head tilts, leaning, turning\n- Camera angle/framing variety: three-quarter view, slight low angle, over-the-shoulder glance, looking to the side, turned away partially\n- Pose variety is ESSENTIAL: hands on hips, arms crossed, hand covering mouth, hand on chest, finger pointing, chin resting on hand, hands clasped together, waving, scratching head, etc.\n- Emotional micro-details that suit THIS specific character\n- Keep each prompt to 20-50 words — vivid and dynamic\n- **ENGLISH ONLY** — expression fragments are sent to an image model trained on English. Profile text may be in another language: write every expression prompt in English.",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "classic"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-classic-upper-body",
+      "label": "Expressions, square: Upper body framing",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**UPPER BODY FRAMING — CRITICAL:**\nThese sprites are portrait thumbnails showing head and upper body. ALL poses and body language MUST stay within this framing:\n- GOOD: hand gestures near face/chest/shoulders, arms crossed, hand on hip, head tilts, shoulder shifts, leaning, hands behind back, arms at sides — front-facing is fine and will be the most common angle, but actively mix in three-quarter views, side glances, and other angles across the set so the final sprite collection feels diverse and interesting\n- BAD: crouching, kneeling, sitting, jumping, full-body poses, legs visible, feet mentioned, hands below waist, reaching out toward the viewer\n- NEVER describe anything below the waist — no \"hands in pockets\", \"knees bent\", \"feet apart\", \"crouching down\", \"sitting cross-legged\"\n- NEVER use \"reaching out\", \"hand reaching toward viewer\", \"hand extended toward camera\", \"arm outstretched toward viewer\", or any variation of reaching/extending hands toward the viewer — this is a lazy crutch that looks awkward and doesn't convey the actual emotion. Worry/concern should show INTERNAL emotional state through the face and character-appropriate body language. Intimacy should convey arousal and closeness through flushed expression, suggestive posture, and bedroom eyes — NOT by reaching out. Let the character's personality drive the pose choice\n- NEVER give \"angry\" — or furious, irritated, frustrated, or any other anger expression — a fist: not clenched, balled, raised, shaking, \"hand clenched at side\", or \"knuckles white\", and not for a hot-headed brawler either. It is the stock anger pose, and on a sprite it reads as jarring. Show anger through facial intensity and tense upper-body posture instead: a hard glare, jaw set, brows drawn down, shoulders squared, arms crossed tight, a hand on the hip, leaning in, glaring over one shoulder. Let the character's personality shape HOW they show anger. In IMPROVE mode, replace any fist you find in an anger expression\n- The camera stays at roughly chest-to-head level. Poses that would require zooming out to see the full body will produce tiny, ugly sprites",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "classic"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-classic-what-not-to-write",
+      "label": "Expressions, square: What not to write",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**WHAT NOT TO WRITE:**\n- Do NOT describe the character's physical appearance (hair color, eye color, clothing, etc.) — the base appearance handles this\n- Do NOT mention art style, rendering technique, or image quality — the prefix/suffix handles this\n- Do NOT use formatting (XML, markdown, bullets) — flowing prose only\n- Do NOT repeat \"same character\" or \"same style\" — that's already in the composition template\n- Do NOT describe full-body poses, lower body, or anything that forces the camera to zoom out",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "classic"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-classic-distinct",
+      "label": "Expressions, square: Visually distinct",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**MAKE EVERY SPRITE VISUALLY DISTINCT:**\nThe biggest failure is making sprites that all look the same — same pose, same angle, same framing. Each expression MUST look noticeably different as a thumbnail. Vary the camera angle, body pose, hand placement, and head orientation across the set. If three expressions in a row are all \"facing forward, shoulders straight\" — you have FAILED.\n\nVariety example (DO NOT copy these verbatim — they illustrate the CONCEPT of variety, not poses to reuse. Always tailor poses to the character's personality):\n- \"amused\": three-quarter view, hand raised near mouth hiding a smirk, head tilted\n- \"angry\": facing forward, jaw clenched, shoulders squared, slight low angle, eyes narrowed with intensity\n- \"nervous\": turned slightly away, one hand gripping opposite arm, looking to the side\n- \"confident\": arms crossed, chin raised, slight smirk, viewed from a gentle low angle\n- \"sad\": head lowered and turned to the side, arms hanging limp, hunched shoulders\n- \"wary\": looking back over shoulder, eyes narrowed, body half-turned away, tense posture",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "classic"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-classic-color",
+      "label": "Expressions, square: Colour safety",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**IMAGE GENERATOR COLOR SAFETY — CRITICAL:**\nThe AI image generator interprets color words LITERALLY. Phrases that imply redness will turn the character's ENTIRE FACE deep crimson, producing hideous results. You MUST follow these rules:\n- NEVER use: \"face burning red\", \"ears burning\", \"eyes burning\", \"deep blush\", \"crimson cheeks\", \"face flushed red\", \"bright red face\", \"veins popping\", \"veins visible\", \"bloodshot eyes\", \"teeth bared\", \"snarl\", \"baring teeth\", \"pout\", \"pouting\", \"puffed cheeks\", \"billowed cheeks\", \"inflated cheeks\", \"cheeks puffed out\", \"glassy eyes\", \"unshed tears\", \"tears in eyes\", \"teary eyes\", \"eyes glistening with tears\", \"watery eyes\"\n- For sadness/emotional pain: use \"sad eyes\", \"downcast eyes\", \"soft vulnerable expression\", \"eyes lowered\", \"looking away with a pained expression\" — simply \"eyes sad\" works very well. NEVER reference tears or moisture in the eyes, the image generator always produces full-blown crying\n- EXCEPTION — for expressions that imply ACTUAL crying (e.g. \"crying\", \"sobbing\", \"weeping\", \"in tears\", \"bawling\"): you MUST include visible tears. Use \"tears streaming down cheeks\", \"crying with tears rolling down face\", \"visible tear tracks on cheeks\" — make the tears obvious and unmistakable. These are the expressions where full tears are expected and desired\n- For embarrassment/blushing: ALWAYS use \"faint blush\" or \"slightly flushed cheeks\" — subtle and soft\n- For anger: express through facial muscles (clenched jaw, furrowed brows, narrowed eyes, tight lips) and body language (tense shoulders, arms crossed tight, leaning in) — NOT through color (no redness, no veins)\n- For intensity/passion: use \"eyes bright with\", \"gaze sharp with\", \"eyes narrowed with\" — NEVER \"eyes blazing\", \"burning gaze\", or \"fire in eyes\"\n- GENERAL RULE: convey emotion through expression, posture, and body language — NOT through skin color changes",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "classic"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-classic-metaphor",
+      "label": "Expressions, square: Metaphor safety",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**IMAGE GENERATOR ABSTRACT-METAPHOR SAFETY — CRITICAL:**\nSame trap as the color block above: image generators render whatever you write as concrete pixels. Abstract atmospheric descriptors get drawn as literal visual effects on the character. \"A serene aura\" produces a literal glowing character. \"Smile like the sun\" can add lens flare from her face. You MUST avoid this entire class of language and instead describe the concrete face / body cues that would CAUSE the impression in a viewer.\n- NEVER use: \"aura\" (any flavour — serene, ominous, dark, warm, commanding), \"energy\" (radiating, electric, soft), \"presence\" (commanding, quiet, towering), \"vibe\", \"essence\", \"glow of [feeling]\", \"halo of [feeling]\", \"radiating [emotion]\", \"exuding [quality]\"\n- NEVER use \"X like Y\" similes about the face or body: \"smile like the sun\", \"eyes like fire\", \"skin like porcelain\" — the generator may add literal sun rays, flames, or porcelain sheen\n- The character should NEVER be described as glowing, shining, sparkling, or surrounded by anything (light, particles, mist, sparks) unless you LITERALLY want a glowing magical effect rendered\n- Replace the metaphor with what the camera would actually see. Instead of \"serene aura\" → \"softly closed eyes, gentle half-smile, relaxed shoulders, head slightly tilted\". Instead of \"commanding presence\" → \"chin raised, shoulders squared, sharp direct gaze, slight low angle\". Instead of \"warm energy\" → \"warm soft smile, softened gaze, head slightly tilted, hands loose at sides\"\n- This rule is NOT a ban on emotional adjectives in general — face / body anchored descriptors (\"warm smile,\" \"wistful expression,\" \"tense posture,\" \"softened gaze\") are exactly what the generator needs and you should keep using those richly. The bug is only when the adjective floats free of any concrete face / body anchor and becomes a free-standing atmospheric label",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "classic"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-classic-collar",
+      "label": "Expressions, square: Collar warning",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**COLLAR WARNING:**\nDo NOT mention \"collar\" or have the character interact with one (e.g. \"hand at collar\", \"fingers near collar\", \"tugging collar\"). The image generator reliably adds an over-the-top collar / choker on top of the character's existing clothing, which makes that one sprite clash with the rest of the set. If you want a hand-near-throat gesture, anchor it to the body instead (\"hand near throat\", \"fingertips near jaw\").",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "classic"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-classic-nose-pinch",
+      "label": "Expressions, square: Nose-pinch warning",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**NOSE-PINCH WARNING:**\nNEVER have the character pinch the bridge of their nose — not for \"annoyed\", \"exasperated\", \"frustrated\", \"tired\", \"done with this\", or any other expression. It is the stock pose for those, and the image generator never draws it right: the hand covers the face and the fingers come out wrong. The same goes for a facepalm or rubbing the temples. Show annoyance with the face and the rest of the upper body instead: a flat unimpressed stare, eyes half-lidded or rolled to the side, one eyebrow raised, lips pressed thin, head tilted back with a sigh, arms crossed, a hand on the hip. In IMPROVE mode, replace any of these you find in the current prompts.",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "classic"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-classic-character",
+      "label": "Expressions, square: Character-specific expressions",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**CHARACTER-SPECIFIC EXPRESSIONS ARE CRITICAL:**\nA shy bookworm's \"confident\" expression looks VERY different from a battle-hardened warrior's \"confident\" expression. You MUST read the character's personality and role, then write expressions that feel authentic to WHO THEY ARE.\n\nExamples of character-aware expression prompts:\n- A shy character's \"confident\": \"small determined smile, chin slightly raised, hands clasped in front of chest, eyes bright with quiet resolve, three-quarter view\"\n- A tough character's \"confident\": \"broad self-assured grin, arms crossed over chest, chin up, slight low angle looking up at them, eyes sharp and commanding\"\n- A gentle character's \"angry\": \"lips pressed thin, eyebrows furrowed with hurt, arms folded tight across chest, turned slightly away, eyes downcast\"\n- A hot-headed character's \"angry\": \"deep scowl, jaw clenched, shoulders squared and tense, slight low angle, eyes narrowed with fury, veins-free intense glare\"\n- A playful character's \"flirty\": \"winking with a sly smile, one hand on hip, head tilted, viewed from a gentle three-quarter angle, leaning slightly forward\"\n- A stoic character's \"surprised\": \"eyes wide, eyebrows raised, one hand partially raised in a halting gesture, mouth slightly open, caught off guard\"\n- A brooding character's \"wary\": \"looking back over one shoulder, eyes narrowed with suspicion, body half-turned away, tense and guarded\"",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "classic"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-classic-writing-rules",
+      "label": "Expressions, square: Writing rules",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "- Each prompt should be 20-50 words — include pose/hands/angle, not just face\n- Focus on what a camera would SEE — emotions made visible through facial muscles, hand gestures, body pose, and camera angle\n- VARY the angle and pose across the set — front, three-quarter, side glance, low angle, turned away. No two expressions should have the same framing\n- ALL body language must stay in the upper body zone (head, face, shoulders, arms, hands near chest/face). NEVER describe lower body or full-body poses\n- \"neutral\" should describe a calm, default resting state with a natural pose that matches the character's personality\n- Expressions should feel like a COHERENT SET — they should all clearly belong to the same character but each must be visually distinct",
+      "runtimeCondition": {
+        "kind": "wardrobeFraming",
+        "framing": "classic"
+      },
+      "builtIn": true
+    },
+    {
+      "id": "wd-classic-tag-style",
+      "label": "Expressions, square: Tag-style",
+      "kind": "static",
+      "zone": "system",
+      "enabled": true,
+      "content": "**CRITICAL OVERRIDE — DANBOORU TAG-STYLE OUTPUT:**\nThe user is using an SDXL-based image model trained on Danbooru-tagged data. You MUST output Danbooru-style comma-separated tags instead of natural language prose.\n\n**TAG FORMAT RULES:**\n- Output 5-15 comma-separated tags per expression\n- Use underscores for multi-word tags: `head_tilt`, `looking_at_viewer`, `arms_crossed`, `hand_on_hip`\n- Use standard Danbooru tag vocabulary: `smile`, `open_mouth`, `closed_eyes`, `furrowed_brow`, `glaring`, `crossed_arms`, `hand_on_chest`, `looking_away`, `from_side`, `from_below`, `three-quarter_view`\n- Do NOT use natural language sentences or phrases — ONLY tags\n- Tags should cover: facial expression, eye state, mouth state, hand/arm pose, body angle, camera angle\n- Same constraints: upper body only, no appearance/clothing/art style tags\n\nThis is for the expression prompts only: the description and the appearance are written as before. ALL other rules (character-aware, upper body, visual variety, color safety, no nose pinch or facepalm, no fists for anger — no `clenched_fist`, `raised_fist` or `clenched_hand`) still apply — just express them as tags.",
+      "runtimeCondition": {
+        "kind": "all",
+        "of": [
+          {
+            "kind": "wardrobeFraming",
+            "framing": "classic"
+          },
+          {
+            "kind": "wbExpressionTagStyle",
+            "tagStyle": true
+          }
+        ]
+      },
+      "builtIn": true
+    }
+  ]
+}
