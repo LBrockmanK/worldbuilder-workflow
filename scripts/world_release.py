@@ -1022,7 +1022,8 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
     record_file = pictures_record_file(world_dir)
     current = sha256_file(record_file) if record_file.is_file() else None
     for r in recs:
-        if r["pictures"] == "linked" and r.get("pictures_record_sha256") != current:
+        # a linked build with nothing to link records no digest: it depends on no published picture
+        if r["pictures"] == "linked" and r.get("pictures_record_sha256") is not None                 and r["pictures_record_sha256"] != current:
             raise ReleaseError(f"published/pictures.json differs from the one {r['file']} was built with; "
                                "build the files again")
     have_variants = {(r["content"], r["pictures"]) for r in recs}

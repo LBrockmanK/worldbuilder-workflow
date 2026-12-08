@@ -1467,3 +1467,18 @@ def test_an_extra_file_in_a_listed_tags_folder_makes_the_already_done_path_refus
     with pytest.raises(wr.ReleaseError, match="not in the records"):
         publish(built)
     assert built.hub.uploads == []
+
+
+def test_a_linked_file_with_nothing_to_link_publishes_with_a_picture_record_present(world, hub):
+    write_settings(world, lambda s: s["pictures"].update(linked_kinds=[]))
+    (world / "published").mkdir()
+    (world / "published/pictures.json").write_text('{"pictures": {}}' + chr(10), encoding="utf-8")
+    git(world, "add", "release.json", "published")
+    git(world, "commit", "-q", "-m", "no linked kinds")
+    recs = build_all(world)
+    assert all(r["pictures_record_sha256"] is None for r in recs if r["pictures"] == "linked")
+    commit = recs[0]["source_commit"]
+    gh = FakeGit(local_tags={"v1": commit}, remote_tags={"v1": commit})
+    assert wr.publish_release(world, "v1", hub, gh, fetch=served(hub), log=lambda *_: None, minutes=0, every=1,
+                              sleep=lambda n: None) == "published"
+    assert len(folder_names(hub)) == 4
