@@ -6,14 +6,17 @@ release.json at its root:
 
     {"name": "My-World",
      "contents": {"club": {"world_file": "club/world.json"}},
-     "pictures": {"repository": "OWNER/Pictures", "branch": "main", "linked_kinds": ["sprite", "location", "menu"]},
-     "releases": {"repository": "OWNER/Pictures"}}
+     "host": {"kind": "b2", "bucket": "BUCKET", "download_base": "https://HOST/file/BUCKET"},
+     "pictures": {"prefix": "pictures", "linked_kinds": ["sprite", "location", "menu"]},
+     "releases": {"prefix": "releases"}}
 
-The command names no world, account or repository: all of that is in release.json.
+The command names no world, account or bucket: all of that is in release.json. The settings hold no key. The key is
+read only from the environment variables B2_APPLICATION_KEY_ID and B2_APPLICATION_KEY, and its value is never written
+to a file, a record, a log line or an error message.
 
 Usage:
-    python world_release.py pictures --world W --clone C [--apply] [--push] [--override ADDRESS=FILE ...]
-    python world_release.py build --world W --content NAME --pictures linked|packed --tag TAG [--clone C]
+    python world_release.py pictures --world W [--apply] [--override ADDRESS=FILE ...]
+    python world_release.py build --world W --content NAME --pictures linked|packed --tag TAG
     python world_release.py tag-source --world W --tag TAG
     python world_release.py publish --world W --tag TAG
 
@@ -23,18 +26,24 @@ file's name:
     locations/<location entry name>.png
     menu/background.png    menu/thumbnail.png
 
-Each subcommand that writes to GitHub checks, before it writes, that the active GitHub login owns the one repository
-it writes to. The picture clone is only ever added to or replaced in: no code path deletes or renames a file there.
+`pictures` uploads each added or replaced picture to <pictures prefix>/<address> and records it in
+published/pictures.json (address, SHA-256, size, upload time), tracked in the source repository. `publish` uploads
+the files of one tag to <releases prefix>/<tag>/ and then lists the tag in releases/index.html. No code path deletes
+or hides a B2 file version, or deletes or renames a picture address: a replaced name gets a new version and B2 keeps
+the older ones. `tag-source` keeps its GitHub login check: the active login must own the source repository.
 Output is non-destructive: an existing release file is refused, never overwritten. Needs Pillow (WebP conversion and
-the PNG metadata count) and, for pictures, publish and tag-source, git and the GitHub command-line tool.
+the PNG metadata count) and, for tag-source, git and the GitHub command-line tool.
 """
 from __future__ import annotations
 
 import argparse
+import base64
 import datetime as dt
 import hashlib
+import html
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -42,12 +51,14 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import zipfile
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -61,11 +72,28 @@ MIME = {".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg
 KINDS = ("sprite", "location", "menu")
 ASSET_KIND = {"sprite": "character_sprite", "location": "location"}
 DEFAULT_WEBP_QUALITY = 90
-GIB = 1 << 30
 COMPONENT = re.compile(r"^[A-Za-z0-9._-]+$")
-REPOSITORY = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
+BUCKET_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{4,61}[a-z0-9]$")
 TAG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 TECHNICAL_KEYS = {"icc_profile", "gamma", "dpi", "chromaticity", "srgb", "aspect", "transparency", "interlace"}
+KEY_ID_VAR, KEY_VAR = "B2_APPLICATION_KEY_ID", "B2_APPLICATION_KEY"
+PICTURE_CACHE_CONTROL = "max-age=300"
+INDEX_CACHE_CONTROL = "max-age=60"
+SAMPLE_SIZE = 20
+
+
+# ------------------------------------------------------------------ helpers
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 class ReleaseError(Exception):
@@ -100,16 +128,6 @@ def _must(run, argv, cwd=None) -> str:
     return r.stdout or ""
 
 
-def _exists(r) -> bool:
-    """True for a successful lookup, False for a clean not-found; any other failure is an error."""
-    if r.returncode == 0:
-        return True
-    text = f"{r.stderr or ''}{r.stdout or ''}"
-    if "404" in text or "Not Found" in text:
-        return False
-    raise ReleaseError(f"lookup failed: {text.strip()[:300]}")
-
-
 def check_component(value, what: str) -> str:
     if not isinstance(value, str) or not COMPONENT.match(value) or value in (".", ".."):
         raise ReleaseError(f"{what} {value!r} is not plain letters, digits, dots, hyphens and underscores; "
@@ -123,6 +141,7 @@ def character_slug(character: dict) -> str:
         return check_component(card, "a character's cardId")
     slug = re.sub(r"[^a-z0-9._-]+", "-", str(character.get("name", "")).lower()).strip("-")
     return check_component(slug, f"the character name {character.get('name')!r} as an address")
+
 
 
 # ------------------------------------------------------------------ settings
@@ -140,12 +159,20 @@ def load_settings(world_dir: Path) -> dict:
             check_component(name, "a content version name")
             if not c.get("world_file"):
                 raise ReleaseError(f"content {name!r} has no world_file")
-        p = s["pictures"]
-        for key in (p["repository"], s["releases"]["repository"]):
-            if not REPOSITORY.match(key):
-                raise ReleaseError(f"{key!r} is not OWNER/NAME")
-        check_component(p["branch"], "pictures.branch")
-        bad = [k for k in p["linked_kinds"] if k not in KINDS]
+        host = s["host"]
+        if host["kind"] != "b2":
+            raise ReleaseError(f"host.kind {host['kind']!r} is not supported; only b2 is")
+        if not BUCKET_NAME.match(host["bucket"]):
+            raise ReleaseError(f"host.bucket {host['bucket']!r} is not a bucket name")
+        base = host["download_base"]
+        if not (isinstance(base, str) and base.startswith("https://") and len(base) > 8):
+            raise ReleaseError("host.download_base must be an https:// address")
+        host["download_base"] = base.rstrip("/")
+        check_component(s["pictures"]["prefix"], "pictures.prefix")
+        check_component(s["releases"]["prefix"], "releases.prefix")
+        if s["pictures"]["prefix"] == s["releases"]["prefix"]:
+            raise ReleaseError("pictures.prefix and releases.prefix must be different")
+        bad = [k for k in s["pictures"]["linked_kinds"] if k not in KINDS]
         if bad:
             raise ReleaseError(f"linked_kinds {bad} are not among {list(KINDS)}")
     except (KeyError, TypeError) as exc:
@@ -154,8 +181,8 @@ def load_settings(world_dir: Path) -> dict:
 
 
 def base_address(settings: dict) -> str:
-    p = settings["pictures"]
-    return f"https://raw.githubusercontent.com/{p['repository']}/{p['branch']}/"
+    """The start of every linked picture's address: <download_base>/<pictures prefix>/."""
+    return f"{settings['host']['download_base']}/{settings['pictures']['prefix']}/"
 
 
 def load_world(world_dir: Path, settings: dict, content: str) -> dict:
@@ -257,7 +284,183 @@ def all_slots(world_dir: Path, settings: dict) -> list[Slot]:
     return sorted(by_address.values(), key=lambda s: s.address)
 
 
-# ------------------------------------------------------------------ picture clone
+
+# ------------------------------------------------------------------ the B2 client and the key
+
+def redact(text: str, secrets) -> str:
+    """Remove every secret (and the Basic header built from the pair) from a message."""
+    out = str(text)
+    secrets = [s for s in secrets if s]
+    if len(secrets) == 2:
+        secrets = [base64.b64encode(f"{secrets[0]}:{secrets[1]}".encode()).decode()] + secrets
+    for s in sorted(secrets, key=len, reverse=True):
+        out = out.replace(s, "[removed]")
+    return out
+
+
+def urllib_http(method, url, headers, body=None, timeout=600):
+    """(status, headers, body bytes). A network failure gives status 0 with the error text as the body."""
+    req = urllib.request.Request(url, data=body, method=method, headers=dict(headers))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, dict(r.headers), r.read()
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, dict(e.headers or {}), e.read()
+        finally:
+            e.close()
+    except Exception as e:  # network errors are findings, not crashes
+        return 0, {}, f"{type(e).__name__}".encode()
+
+
+def sha1_file(path: Path) -> str:
+    h = hashlib.sha1()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+class B2Client:
+    """The four calls of B2's native API that the command needs: authorize, upload, list file names, read a file.
+
+    It has no call that deletes, hides or copies a file. Tests pass a recording stand-in with the same four methods.
+    Request shapes follow Backblaze's native API version 3 as understood; the first live run checks them."""
+
+    API = "https://api.backblazeb2.com"
+
+    def __init__(self, key_id, key, bucket, http=urllib_http, sleep=time.sleep):
+        self._key_id, self._key, self.bucket = key_id, key, bucket
+        self._http, self._sleep = http, sleep
+        self._auth = None
+
+    # -- plumbing
+    def _fail(self, what, status, body):
+        detail = ""
+        try:
+            j = json.loads(body.decode("utf-8"))
+            detail = f" {j.get('code', '')} {j.get('message', '')}".rstrip()
+        except Exception:
+            pass
+        raise ReleaseError(redact(f"B2 {what} failed: HTTP {status}{detail}", [self._key_id, self._key]))
+
+    def _authorize(self):
+        if self._auth is None:
+            token = base64.b64encode(f"{self._key_id}:{self._key}".encode()).decode()
+            status, _h, body = self._http("GET", f"{self.API}/b2api/v3/b2_authorize_account", {"Authorization": f"Basic {token}"})
+            if status != 200:
+                self._fail("authorize", status, body)
+            j = json.loads(body.decode("utf-8"))
+            storage = j["apiInfo"]["storageApi"]
+            allowed = storage.get("allowed") or {}
+            buckets = allowed.get("buckets")
+            self._auth = {"token": j["authorizationToken"], "api": storage["apiUrl"], "download": storage["downloadUrl"],
+                          "buckets": buckets, "capabilities": allowed.get("capabilities") or []}
+        return self._auth
+
+    def _bucket_id(self):
+        for b in self._authorize()["buckets"] or []:
+            if b.get("name") == self.bucket:
+                return b["id"]
+        raise ReleaseError(f"the key does not name the bucket {self.bucket}")
+
+    def _post(self, what, call, payload):
+        a = self._authorize()
+        status, _h, body = self._http("POST", f"{a['api']}/b2api/v3/{call}",
+                                      {"Authorization": a["token"], "Content-Type": "application/json"},
+                                      json.dumps(payload).encode("utf-8"))
+        if status != 200:
+            self._fail(what, status, body)
+        return json.loads(body.decode("utf-8"))
+
+    # -- the four calls
+    def authorize(self) -> dict:
+        """{"buckets": [{"id", "name"}] or None when the key is not restricted, "capabilities": [...]}."""
+        a = self._authorize()
+        return {"buckets": a["buckets"], "capabilities": list(a["capabilities"])}
+
+    def upload(self, name, source, content_type, cache_control=None) -> dict:
+        """Upload bytes or a file under `name` (a new version when the name exists). Returns name, size, sha1, uploaded."""
+        if isinstance(source, Path):
+            sha1, size = sha1_file(source), source.stat().st_size
+        else:
+            source = bytes(source)
+            sha1, size = hashlib.sha1(source).hexdigest(), len(source)
+        last = (0, b"")
+        for attempt in range(3):
+            if attempt:
+                self._sleep(2 ** attempt)
+            slot = self._post("get upload address", "b2_get_upload_url", {"bucketId": self._bucket_id()})
+            headers = {"Authorization": slot["authorizationToken"],
+                       "X-Bz-File-Name": urllib.parse.quote(name, safe="/"),
+                       "Content-Type": content_type, "Content-Length": str(size), "X-Bz-Content-Sha1": sha1}
+            if cache_control:
+                headers["X-Bz-Info-b2-cache-control"] = cache_control
+            if isinstance(source, Path):
+                with open(source, "rb") as fh:
+                    status, _h, body = self._http("POST", slot["uploadUrl"], headers, fh)
+            else:
+                status, _h, body = self._http("POST", slot["uploadUrl"], headers, source)
+            if status == 200:
+                j = json.loads(body.decode("utf-8"))
+                return {"name": j["fileName"], "size": j["contentLength"], "sha1": j["contentSha1"],
+                        "uploaded": j.get("uploadTimestamp")}
+            last = (status, body)
+            if not (status in (0, 408, 429) or status >= 500):
+                break
+        self._fail(f"upload of {name}", *last)
+
+    def list_files(self, prefix) -> list:
+        """The newest version of every file name that starts with `prefix`: name, size, sha1, uploaded."""
+        out, start = [], None
+        while True:
+            payload = {"bucketId": self._bucket_id(), "prefix": prefix, "maxFileCount": 1000}
+            if start:
+                payload["startFileName"] = start
+            j = self._post("list file names", "b2_list_file_names", payload)
+            out += [{"name": f["fileName"], "size": f["contentLength"], "sha1": f.get("contentSha1"),
+                     "uploaded": f.get("uploadTimestamp")} for f in j["files"] if f.get("action", "upload") == "upload"]
+            start = j.get("nextFileName")
+            if not start:
+                return out
+
+    def read(self, name):
+        """The newest version of a file as bytes with the key, or None when the name does not exist."""
+        a = self._authorize()
+        url = f"{a['download']}/file/{self.bucket}/{urllib.parse.quote(name, safe='/')}"
+        status, _h, body = self._http("GET", url, {"Authorization": a["token"]})
+        if status == 404:
+            return None
+        if status != 200:
+            self._fail(f"read of {name}", status, body)
+        return body
+
+
+def b2_from_env(settings: dict, environ=None, http=urllib_http) -> B2Client:
+    """The client for the settings' bucket, with the key read only from the two environment variables."""
+    env = os.environ if environ is None else environ
+    key_id, key = env.get(KEY_ID_VAR), env.get(KEY_VAR)
+    if not key_id or not key:
+        raise ReleaseError(f"{KEY_ID_VAR} and {KEY_VAR} must both be set in the environment to write to the bucket")
+    return B2Client(key_id, key, settings["host"]["bucket"], http=http)
+
+
+def require_bucket_key(settings: dict, b2) -> None:
+    """Refuse unless the key is restricted to the settings' bucket and can list and write files."""
+    if b2 is None:
+        raise ReleaseError("no application key: set the two environment variables to write to the bucket")
+    info = b2.authorize()
+    buckets = info.get("buckets")
+    if not buckets or len(buckets) != 1:
+        raise ReleaseError("the application key is not restricted to one bucket; make a key for the bucket alone")
+    if buckets[0].get("name") != settings["host"]["bucket"]:
+        raise ReleaseError(f"the application key belongs to another bucket than {settings['host']['bucket']}")
+    missing = [c for c in ("listFiles", "writeFiles") if c not in info.get("capabilities", [])]
+    if missing:
+        raise ReleaseError(f"the application key lacks the capabilities {missing}")
+
+
+# ------------------------------------------------------------------ the picture record
 
 @dataclass
 class Item:
@@ -275,35 +478,36 @@ class Plan:
     unused: list[str] = field(default_factory=list)   # addresses the world no longer uses; they stay
 
 
-def _git(clone, *args, run=default_run) -> str:
-    return _must(run, ["git", *args], cwd=clone)
+def pictures_record_file(world_dir) -> Path:
+    return Path(world_dir) / "published" / "pictures.json"
 
 
-def require_git_identity(clone: Path, run=default_run) -> None:
-    for key in ("user.name", "user.email"):
-        r = run(["git", "config", "--local", "--get", key], cwd=clone)
-        if r.returncode != 0 or not (r.stdout or "").strip():
-            raise ReleaseError(f"the picture clone has no git {key} of its own; set it with "
-                               f"`git config --local {key} ...` in {clone}")
-
-
-def read_records(clone: Path) -> dict:
-    path = Path(clone) / "pictures.json"
+def read_record(world_dir) -> dict:
+    """{address: {"sha256", "size", "uploaded"}} from published/pictures.json; empty before the first upload."""
+    path = pictures_record_file(world_dir)
     if not path.is_file():
         return {}
     return json.loads(path.read_text(encoding="utf-8")).get("pictures", {})
 
 
-def sync_pictures(slots, clone, overrides=None, run=default_run) -> Plan:
-    """The plan of files to add, replace and keep. Nothing is written, and nothing in the plan removes a file."""
-    clone = Path(clone)
-    require_git_identity(clone, run)
+def write_record(world_dir, record: dict) -> None:
+    """Write the record whole through a temporary file, so a broken write never leaves half a record."""
+    path = pictures_record_file(world_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+        json.dump({"pictures": record}, fh, indent=2, sort_keys=True)
+        fh.write("\n")
+    os.replace(tmp, path)
+
+
+def sync_pictures(slots, record: dict, overrides=None) -> Plan:
+    """The plan of pictures to add, replace and keep against the record. Nothing is written or removed."""
     overrides = dict(overrides or {})
     addresses = {s.address for s in slots}
     stray = sorted(set(overrides) - addresses)
     if stray:
         raise ReleaseError(f"an override names an address the world does not have: {stray[0]}")
-    records = read_records(clone)
     plan = Plan()
     for s in sorted(slots, key=lambda s: s.address):
         src = Path(overrides.get(s.address) or s.path)
@@ -312,47 +516,36 @@ def sync_pictures(slots, clone, overrides=None, run=default_run) -> Plan:
         if src.suffix.lower() != ".png":
             raise ReleaseError(f"{src} is not a PNG file; linked pictures are the original PNG bytes")
         item = Item(s.address, src, sha256_file(src), src.stat().st_size)
-        target = clone / s.address
-        if not target.is_file():
+        entry = record.get(s.address)
+        if entry is None:
             plan.add.append(item)
-        elif sha256_file(target) != item.sha256:
+        elif entry["sha256"] != item.sha256:
             plan.replace.append(item)
         else:
             plan.same.append(item)
-    plan.unused = sorted(set(records) - addresses)
+    plan.unused = sorted(set(record) - addresses)
     return plan
 
 
-def apply_plan(plan: Plan, clone, limit: int = GIB, run=default_run) -> list[str]:
-    """Copy each planned file to its address and commit, in commits of at most `limit` bytes. Returns the commit ids."""
-    clone = Path(clone)
-    if _git(clone, "status", "--porcelain", run=run).strip():
-        raise ReleaseError(f"the picture clone has uncommitted changes: {clone}")
-    items = sorted(plan.add + plan.replace, key=lambda i: i.address)
-    batches, current, size = [], [], 0
-    for it in items:
-        if current and size + it.size > limit:
-            batches.append(current)
-            current, size = [], 0
-        current.append(it)
-        size += it.size
-    if current:
-        batches.append(current)
-    records = read_records(clone)
-    commits = []
-    for n, batch in enumerate(batches, 1):
-        for it in batch:
-            dest = clone / it.address
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(it.source, dest)
-            records[it.address] = {"sha256": it.sha256, "size": it.size}
-        with open(clone / "pictures.json", "w", encoding="utf-8", newline="\n") as fh:
-            json.dump({"pictures": records}, fh, indent=2, sort_keys=True)
-            fh.write("\n")
-        _git(clone, "add", "--", "pictures.json", *[i.address for i in batch], run=run)
-        _git(clone, "commit", "-q", "-m", f"Publish {len(batch)} pictures (batch {n} of {len(batches)})", run=run)
-        commits.append(_git(clone, "rev-parse", "HEAD", run=run).strip())
-    return commits
+def apply_plan(plan: Plan, b2, settings: dict, world_dir, log=print) -> list[Item]:
+    """Upload each added or replaced picture and write the record after each, so a broken run resumes."""
+    record = read_record(world_dir)
+    prefix = settings["pictures"]["prefix"]
+    done = []
+    for it in sorted(plan.add + plan.replace, key=lambda i: i.address):
+        b2.upload(f"{prefix}/{it.address}", it.source, "image/png", PICTURE_CACHE_CONTROL)
+        record[it.address] = {"sha256": it.sha256, "size": it.size,
+                              "uploaded": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        write_record(world_dir, record)
+        done.append(it)
+    return done
+
+
+def choose_sample(plan: Plan, rng=random) -> list[Item]:
+    """Twenty added addresses chosen at random, and every replaced address up to twenty."""
+    added = list(plan.add)
+    picked = rng.sample(added, min(SAMPLE_SIZE, len(added)))
+    return picked + list(plan.replace)[:SAMPLE_SIZE]
 
 
 # ------------------------------------------------------------------ anonymous address checks
@@ -373,7 +566,7 @@ def check_addresses(urls, timeout=30):
     return results
 
 
-def wait_for_addresses(urls, expected, minutes=10, every=30, log=print, sleep=time.sleep):
+def wait_for_addresses(urls, expected, minutes=10, every=30, log=print, sleep=time.sleep, fetch=check_addresses):
     """Retry every `every` seconds until each address answers 200 with the expected bytes or the time is up.
 
     `expected` is the bytes every address must serve, or a dict of url -> bytes.
@@ -383,7 +576,7 @@ def wait_for_addresses(urls, expected, minutes=10, every=30, log=print, sleep=ti
     final = {}
     pending = list(urls)
     while True:
-        for url, (status, ctype, body) in check_addresses(pending).items():
+        for url, (status, ctype, body) in fetch(pending).items():
             want = expected[url] if isinstance(expected, dict) else expected
             final[url] = (status, ctype, body == want, round(time.monotonic() - start))
             log(f"{url} -> {status} {ctype} bytes-equal={body == want} after {final[url][3]}s")
@@ -393,7 +586,7 @@ def wait_for_addresses(urls, expected, minutes=10, every=30, log=print, sleep=ti
         sleep(every)
 
 
-# ------------------------------------------------------------------ logins
+# ------------------------------------------------------------------ logins (tag-source only)
 
 def require_login(repository: str, run=default_run) -> str:
     """The active GitHub login must be the owner of the repository about to be written."""
@@ -425,72 +618,34 @@ def metadata_keys(paths) -> Counter:
     return count
 
 
-def push_commits(clone, branch, run=default_run) -> list[str]:
-    """Push the local commits one at a time; returns the pushed commit ids. Then check remote equals local."""
-    clone = Path(clone)
-    remote = _git(clone, "ls-remote", "origin", f"refs/heads/{branch}", run=run).split()
-    if remote:
-        _git(clone, "fetch", "-q", "origin", branch, run=run)
-        if run(["git", "merge-base", "--is-ancestor", remote[0], "HEAD"], cwd=clone).returncode != 0:
-            raise ReleaseError("the remote branch is not an ancestor of the local branch; nothing was pushed")
-        rng = f"{remote[0]}..HEAD"
-    else:
-        rng = "HEAD"
-    commits = _git(clone, "rev-list", "--reverse", rng, run=run).split()
-    for sha in commits:
-        _git(clone, "push", "-q", "origin", f"{sha}:refs/heads/{branch}", run=run)
-    head = _git(clone, "rev-parse", "HEAD", run=run).strip()
-    now = _git(clone, "ls-remote", "origin", f"refs/heads/{branch}", run=run).split()
-    if not now or now[0] != head:
-        raise ReleaseError(f"the remote branch is not at the local commit {head} after the push")
-    return commits
-
-
-def sample_addresses(clone, commits, run=default_run, per_commit=3, replaced_cap=20) -> list[str]:
-    """Three added addresses per commit and every replaced address (up to twenty)."""
-    out, replaced = [], []
-    for sha in commits:
-        lines = _git(clone, "diff-tree", "--root", "--no-commit-id", "--name-status", "-r", sha, run=run).splitlines()
-        added = [ln.split("\t", 1)[1] for ln in lines if ln.startswith("A\t")]
-        replaced += [ln.split("\t", 1)[1] for ln in lines if ln.startswith("M\t")]
-        out += [a for a in added if a != "pictures.json"][:per_commit]  # the record file is not a picture
-    out += [a for a in replaced if a != "pictures.json"][:replaced_cap]
-    return list(dict.fromkeys(out))
-
-
-def cmd_pictures(world_dir, clone, apply=False, push=False, overrides=None, run=default_run,
-                 limit=GIB, minutes=10, every=30, log=print) -> Plan:
-    world_dir, clone = Path(world_dir), Path(clone)
+def cmd_pictures(world_dir, apply=False, overrides=None, b2=None, fetch=check_addresses, minutes=10, every=30,
+                 log=print, sleep=time.sleep, rng=random) -> Plan:
+    world_dir = Path(world_dir)
     settings = load_settings(world_dir)
-    p = settings["pictures"]
-    slots = [s for s in all_slots(world_dir, settings) if s.kind in p["linked_kinds"]]
-    plan = sync_pictures(slots, clone, overrides, run)
+    slots = [s for s in all_slots(world_dir, settings) if s.kind in settings["pictures"]["linked_kinds"]]
+    plan = sync_pictures(slots, read_record(world_dir), overrides)
     log(f"{len(plan.add)} to add, {len(plan.replace)} to replace, {len(plan.same)} unchanged, "
         f"{len(plan.unused)} no longer used by the world (kept)")
     keys = metadata_keys(i.source for i in plan.add + plan.replace)
-    log("PNG metadata keys in files to publish: " + (", ".join(f"{k}={n}" for k, n in sorted(keys.items())) or "none"))
+    log(f"PNG metadata keys in files to publish: {len(keys)} " +
+        ("(" + ", ".join(f"{k}={n}" for k, n in sorted(keys.items())) + ")" if keys else "(none)"))
     other = sorted(set(keys) - TECHNICAL_KEYS)
     if other:
         log(f"keys beyond the technical ones: {other}")
-    if not (apply or push):
-        log("dry run: nothing written (pass --apply to commit, --push to publish)")
+    if not apply:
+        log("dry run: nothing uploaded (pass --apply to upload)")
         return plan
-    require_login(p["repository"], run)
-    commits = apply_plan(plan, clone, limit, run) if apply else []
-    if push:
-        origin = _git(clone, "remote", "get-url", "origin", run=run).strip()
-        if not origin.removesuffix(".git").rstrip("/").lower().endswith(p["repository"].lower()):
-            raise ReleaseError(f"the clone's origin {origin} is not {p['repository']}")
-        pushed = push_commits(clone, p["branch"], run)
-        urls = [base_address(settings) + a for a in sample_addresses(clone, pushed, run)]
-        expected = {u: (clone / u[len(base_address(settings)):]).read_bytes() for u in urls}
-        result = wait_for_addresses(urls, expected, minutes, every, log)
+    require_bucket_key(settings, b2)
+    done = apply_plan(plan, b2, settings, world_dir, log)
+    sample = [i for i in choose_sample(plan, rng) if i in done]
+    base = base_address(settings)
+    expected = {base + i.address: i.source.read_bytes() for i in sample}
+    if expected:
+        result = wait_for_addresses(list(expected), expected, minutes, every, log, sleep, fetch)
         bad = [u for u, (st, _, eq, _) in result.items() if not (st == 200 and eq)]
         if bad:
-            raise ReleaseError(f"{len(bad)} sampled addresses did not serve the published bytes: {bad[:3]}")
-        log(f"pushed {len(pushed)} commits; {len(urls)} sampled addresses serve the published bytes")
-    else:
-        log(f"committed {len(commits)} commits locally (not pushed)")
+            raise ReleaseError(f"{len(bad)} sampled addresses did not serve the uploaded bytes: {bad[:3]}")
+    log(f"uploaded {len(done)} pictures; {len(expected)} sampled addresses serve the uploaded bytes with no login")
     return plan
 
 
@@ -523,11 +678,13 @@ def git_state(world_dir: Path):
     return c.stdout.strip(), bool(s.returncode != 0 or s.stdout.strip())
 
 
+
+
 def release_dir(world_dir: Path, tag: str) -> Path:
     return Path(world_dir) / "exports" / "releases" / tag
 
 
-def build_release(world_dir, content, pictures, tag, clone=None, now=None) -> Path:
+def build_release(world_dir, content, pictures, tag, now=None) -> Path:
     """One .sbworld from two settings: the content version and linked or packed pictures. Returns the file."""
     world_dir = Path(world_dir)
     if pictures not in ("linked", "packed"):
@@ -546,11 +703,9 @@ def build_release(world_dir, content, pictures, tag, clone=None, now=None) -> Pa
         if target.exists():
             raise ReleaseError(f"refusing to build: {target} exists")
 
-    picture_commit = None
+    pictures_record_sha256 = None
     if linked_kinds:
-        if clone is None:
-            raise ReleaseError("a linked build needs the picture clone (--clone)")
-        records = read_records(Path(clone))
+        record = read_record(world_dir)
         for s in slots:
             if s.kind not in linked_kinds:
                 continue
@@ -558,13 +713,13 @@ def build_release(world_dir, content, pictures, tag, clone=None, now=None) -> Pa
                 raise ReleaseError(f"the picture {s.path} for {s.address} is missing")
             if s.path.suffix.lower() != ".png":
                 raise ReleaseError(f"{s.path} is not a PNG file; linked pictures are the original PNG bytes")
-            rec = records.get(s.address)
+            rec = record.get(s.address)
             if rec is None:
-                raise ReleaseError(f"{s.address} is not in the picture clone's pictures.json; run `pictures` first")
+                raise ReleaseError(f"{s.address} is not in published/pictures.json; run `pictures --apply` first")
             if rec["sha256"] != sha256_file(s.path):
-                raise ReleaseError(f"{s.address} in pictures.json differs from the world's picture {s.source}; "
-                                   "publish it with `pictures` first")
-        picture_commit = _git(Path(clone), "rev-parse", "HEAD").strip()
+                raise ReleaseError(f"{s.address} in published/pictures.json differs from the world's picture {s.source}; "
+                                   "publish it with `pictures --apply` first")
+        pictures_record_sha256 = sha256_file(pictures_record_file(world_dir))
 
     out_dir.mkdir(parents=True, exist_ok=True)
     entries, conversions, by_key = [], [], {}
@@ -630,7 +785,7 @@ def build_release(world_dir, content, pictures, tag, clone=None, now=None) -> Pa
         "tag": tag, "name": settings["name"], "content": content, "pictures": pictures, "file": out.name,
         "sha256": sha256_file(out), "size": out.stat().st_size,
         "source_commit": commit, "source_changed": changed,
-        "picture_commit": picture_commit, "picture_repository": settings["pictures"]["repository"],
+        "pictures_record_sha256": pictures_record_sha256,
     }
     with open(record_path, "x", encoding="utf-8", newline="\n") as fh:
         json.dump(record, fh, indent=2)
@@ -698,7 +853,8 @@ def check_release_archive(path, mode, base) -> list[str]:
     return problems
 
 
-# ------------------------------------------------------------------ records, tag-source, publish
+
+# ------------------------------------------------------------------ records, tag-source, the index, publish
 
 def read_release_records(world_dir: Path, tag: str) -> list[dict]:
     d = release_dir(world_dir, tag)
@@ -715,20 +871,25 @@ def read_release_records(world_dir: Path, tag: str) -> list[dict]:
     return recs
 
 
+def remote_tag_commit(world_dir: Path, tag: str, run=default_run):
+    """The commit a tag points at on the source repository's remote, or None when the remote has no such tag."""
+    out = _git(world_dir, "ls-remote", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}", run=run).split("\n")
+    shas = {ln.split()[1]: ln.split()[0] for ln in out if ln.strip()}
+    return shas.get(f"refs/tags/{tag}^{{}}") or shas.get(f"refs/tags/{tag}")
+
+
+def _git(cwd, *args, run=default_run) -> str:
+    return _must(run, ["git", *args], cwd=cwd)
+
+
 def tag_source(world_dir, tag, run=default_run, log=print) -> str:
     """Give the source commit named in the tag's records a git tag and push it to the source repository."""
     world_dir = Path(world_dir)
-    settings = load_settings(world_dir)
+    load_settings(world_dir)
     recs = read_release_records(world_dir, tag)
     commit = recs[0]["source_commit"]
-    source = origin_repository(world_dir, run)
-    if settings["releases"]["repository"].lower() == source.lower():
-        log("the release repository is the source repository: its own release tag is the source tag; nothing to do")
-        return "nothing to do"
-    require_login(source, run)
-    remote = _git(world_dir, "ls-remote", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}", run=run).split("\n")
-    shas = {ln.split()[1]: ln.split()[0] for ln in remote if ln.strip()}
-    remote_commit = shas.get(f"refs/tags/{tag}^{{}}") or shas.get(f"refs/tags/{tag}")
+    require_login(origin_repository(world_dir, run), run)
+    remote_commit = remote_tag_commit(world_dir, tag, run)
     if remote_commit:
         if remote_commit != commit:
             raise ReleaseError(f"tag {tag} is on the remote at {remote_commit}, not at the recorded {commit}")
@@ -744,143 +905,159 @@ def tag_source(world_dir, tag, run=default_run, log=print) -> str:
     return "pushed"
 
 
-def release_notes(settings: dict, tag: str, recs: list[dict]) -> str:
-    lines = [f"{settings['name']} {tag}", "", "Files in this release:"]
-    for r in sorted(recs, key=lambda r: r["file"]):
-        lines.append(f"- {r['file']}: content {r['content']}, {r['pictures']} pictures, "
-                     f"{r['size']:,} bytes, sha256 {r['sha256']}")
-    lines += ["", f"Source commit: {recs[0]['source_commit']}"]
-    pc = sorted({r["picture_commit"] for r in recs if r.get("picture_commit")})
-    if pc:
-        lines.append(f"Picture commit: {', '.join(pc)}")
+def index_name(settings: dict) -> str:
+    return f"{settings['releases']['prefix']}/index.html"
+
+
+def tag_folder(settings: dict, tag: str) -> str:
+    return f"{settings['releases']['prefix']}/{tag}/"
+
+
+def release_url(settings: dict, tag: str, name: str) -> str:
+    return f"{settings['host']['download_base']}/{tag_folder(settings, tag)}{urllib.parse.quote(name)}"
+
+
+def render_index(settings: dict, listed: dict) -> str:
+    """The one index page: each published version with a link to each of its files. No local path appears in it."""
+    esc = html.escape
+    lines = ["<!DOCTYPE html>", '<html lang="en"><head><meta charset="utf-8">',
+             f"<title>{esc(settings['name'])} releases</title></head><body>", f"<h1>{esc(settings['name'])} releases</h1>"]
+    for tag in sorted(listed):
+        lines.append(f'<section data-tag="{esc(tag)}"><h2>{esc(tag)}</h2><ul>')
+        for f in sorted(listed[tag], key=lambda f: f["name"]):
+            lines.append(f'<li data-name="{esc(f["name"])}" data-size="{f["size"]}" data-sha256="{esc(f["sha256"])}">'
+                         f'<a href="{esc(release_url(settings, tag, f["name"]))}">{esc(f["name"])}</a> '
+                         f'({f["size"]:,} bytes, sha256 {esc(f["sha256"])})</li>')
+        lines.append("</ul></section>")
+    lines.append("</body></html>")
     return "\n".join(lines) + "\n"
 
 
-def _list_release(run, repo: str, tag: str):
-    out = _must(run, ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases?per_page=100"])
-    pages = json.loads(out or "[]")
-    flat = [r for page in pages for r in (page if isinstance(page, list) else [page])]
-    return next((r for r in flat if r.get("tag_name") == tag), None)
+class _IndexReader(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.listed, self._tag = {}, None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "section" and "data-tag" in a:
+            self._tag = a["data-tag"]
+            self.listed[self._tag] = []
+        elif tag == "li" and self._tag is not None and "data-name" in a:
+            self.listed[self._tag].append({"name": a["data-name"], "size": int(a["data-size"]), "sha256": a["data-sha256"]})
+
+    def handle_endtag(self, tag):
+        if tag == "section":
+            self._tag = None
 
 
-def _asset_matches(asset: dict, rec: dict) -> bool:
-    if asset.get("size") != rec["size"]:
-        return False
-    if asset.get("state") not in (None, "uploaded"):
-        return False
-    digest = asset.get("digest")
-    return not digest or digest.split(":")[-1] == rec["sha256"]
+def parse_index(text: str) -> dict:
+    """{tag: [{"name", "size", "sha256"}]} read back from an index page; empty for no page."""
+    reader = _IndexReader()
+    reader.feed(text or "")
+    return reader.listed
 
 
-def publish_release(world_dir, tag, run=default_run, fetch=check_addresses, log=print) -> str:
-    """One GitHub release for the tag with every release file attached, made as a draft and published when complete."""
+def _files_of(recs: list[dict]) -> dict:
+    return {r["file"]: (r["size"], r["sha256"]) for r in recs}
+
+
+def publish_release(world_dir, tag, b2, run=default_run, fetch=check_addresses, log=print, minutes=10, every=30,
+                    sleep=time.sleep) -> str:
+    """Upload the tag's release files to <releases prefix>/<tag>/, then list the tag in the index.
+
+    A tag is published once the index lists it. Before that a second run finishes a broken one."""
     world_dir = Path(world_dir)
     d = release_dir(world_dir, tag)
     settings = load_settings(world_dir)
     recs = read_release_records(world_dir, tag)
-    repo = settings["releases"]["repository"]
     if any(r["source_changed"] for r in recs):
         raise ReleaseError("a record says the world folder had changed tracked files when it was built; "
                            "commit them and build again")
-    source = origin_repository(world_dir, run)
-    pictures_repo = settings["pictures"]["repository"]
+    record_file = pictures_record_file(world_dir)
+    current = sha256_file(record_file) if record_file.is_file() else None
+    for r in recs:
+        if r["pictures"] == "linked" and r.get("pictures_record_sha256") != current:
+            raise ReleaseError(f"published/pictures.json differs from the one {r['file']} was built with; "
+                               "build the files again")
     commit = recs[0]["source_commit"]
-    for pc in sorted({r["picture_commit"] for r in recs if r.get("picture_commit")}):
-        r = run(["gh", "api", f"repos/{pictures_repo}/commits/{pc}", "--jq", ".sha"])
-        if r.returncode != 0:
-            raise ReleaseError(f"the picture commit {pc} is not on {pictures_repo}; push the pictures first "
-                               f"({(r.stderr or '').strip()[:120]})")
-    if repo.lower() != source.lower():
-        local = run(["git", "rev-parse", "-q", "--verify", f"refs/tags/{tag}^{{commit}}"], cwd=world_dir)
-        if local.returncode != 0 or local.stdout.strip() != commit:
-            raise ReleaseError(f"the local source clone has no tag {tag} at the recorded commit {commit}; run tag-source first")
-    if repo.lower() == source.lower():
-        target = commit
-    elif repo.lower() == pictures_repo.lower():
-        target = next(r["picture_commit"] for r in recs if r.get("picture_commit")) if any(
-            r.get("picture_commit") for r in recs) else None
-    else:
-        target = None
-    if target is None:
-        raise ReleaseError(f"cannot choose the commit the release of {repo} points at: it is the source repository "
-                           "or the picture repository with a recorded picture commit, or nothing")
-    require_login(repo, run)
+    if remote_tag_commit(world_dir, tag, run) != commit:
+        raise ReleaseError(f"the source repository does not hold the tag {tag} at the recorded commit {commit}; "
+                           "run tag-source first")
+    require_bucket_key(settings, b2)
 
-    rel = _list_release(run, repo, tag)
     by_name = {r["file"]: r for r in recs}
-    if rel is not None and not rel.get("draft"):
-        have = {a["name"]: a for a in rel.get("assets", [])}
-        if set(have) == set(by_name) and all(_asset_matches(have[n], by_name[n]) for n in by_name):
+    index = index_name(settings)
+    listed = parse_index((b2.read(index) or b"").decode("utf-8"))
+    if tag in listed:
+        if {f["name"]: (f["size"], f["sha256"]) for f in listed[tag]} == _files_of(recs):
             log(f"release {tag} is already published with these files")
             return "already done"
-        raise ReleaseError(f"a published release {tag} exists on {repo} and differs from the records; "
-                           "it is never replaced")
-    if rel is None:
-        if _exists(run(["gh", "api", f"repos/{repo}/git/ref/tags/{tag}"])):
-            raise ReleaseError(f"a git tag {tag} exists on {repo} with no release; it is not touched")
-        _must(run, ["gh", "release", "create", tag, "--repo", repo, "--draft", "--target", target,
-                    "--title", f"{settings['name']} {tag}", "--notes", release_notes(settings, tag, recs)])
-        rel = _list_release(run, repo, tag)
-        if rel is None:
-            raise ReleaseError("the draft release was created but cannot be found")
-    have = {a["name"]: a for a in rel.get("assets", [])}
-    extra = sorted(set(have) - set(by_name))
-    if extra:
-        raise ReleaseError(f"the draft holds files that are not in the records: {extra}")
-    for name, rec in sorted(by_name.items()):
-        a = have.get(name)
-        if a is not None and not _asset_matches(a, rec):
-            _must(run, ["gh", "api", "-X", "DELETE", f"repos/{repo}/releases/assets/{a['id']}"])  # draft only
-            a = None
-        if a is None:
-            _must(run, ["gh", "release", "upload", tag, str(d / name), "--repo", repo])
-    rel = _list_release(run, repo, tag)
-    have = {a["name"]: a for a in rel.get("assets", [])}
-    wrong = [n for n, r in by_name.items() if n not in have or not _asset_matches(have[n], r)]
-    if wrong:
-        raise ReleaseError(f"files on the draft do not match the local files: {wrong}")
-    _must(run, ["gh", "release", "edit", tag, "--repo", repo, "--draft=false"])
-    log(f"published release {tag} on {repo} with {len(by_name)} files")
+        raise ReleaseError(f"the index lists {tag} and it differs from the records; "
+                           "a published tag is never uploaded again")
 
-    visibility = _must(run, ["gh", "repo", "view", repo, "--json", "visibility", "--jq", ".visibility"]).strip()
-    rel = _list_release(run, repo, tag)
-    have = {a["name"]: a for a in rel.get("assets", [])} if rel else {}
-    wrong = [n for n, r in by_name.items() if n not in have or not _asset_matches(have[n], r)]
-    if wrong or (rel and rel.get("draft")):
-        raise ReleaseError(f"the published release does not match the records: {wrong}")
-    if visibility.upper() == "PUBLIC":
-        linked = [r for r in recs if r["pictures"] == "linked"]
-        urls = {have[r["file"]]["browser_download_url"]: r for r in linked}
-        for url, (status, _ctype, body) in fetch(list(urls)).items():
-            if status != 200 or sha256_bytes(body) != urls[url]["sha256"]:
-                raise ReleaseError(f"the public download {url} did not serve the recorded bytes (status {status})")
-        log(f"{len(urls)} linked files download with no login and match their digests")
+    folder = tag_folder(settings, tag)
+    existing = {f["name"]: f for f in b2.list_files(folder)}
+    extra = sorted(n[len(folder):] for n in set(existing) - {folder + n for n in by_name})
+    if extra:
+        raise ReleaseError(f"the folder {folder} holds files that are not in the records: {extra}")
+    local_sha1 = {}
+    for name, rec in sorted(by_name.items()):
+        local_sha1[name] = sha1_file(d / name)
+        e = existing.get(folder + name)
+        if e is not None and e["size"] == rec["size"] and e["sha1"] == local_sha1[name]:
+            log(f"{folder}{name} is already in the bucket")
+            continue
+        b2.upload(folder + name, d / name, "application/octet-stream")
+        log(f"uploaded {folder}{name}")
+
+    reported = {f["name"]: f for f in b2.list_files(folder)}
+    wrong = [n for n, r in by_name.items()
+             if reported.get(folder + n) is None or reported[folder + n]["size"] != r["size"]
+             or reported[folder + n]["sha1"] != local_sha1[n]]
+    if wrong:
+        raise ReleaseError(f"B2 reports another size or SHA-1 than the local files for {wrong}; the tag is not listed")
+
+    linked = {release_url(settings, tag, r["file"]): (d / r["file"]).read_bytes() for r in recs if r["pictures"] == "linked"}
+    if linked:
+        result = wait_for_addresses(list(linked), linked, minutes, every, log, sleep, fetch)
+        bad = [u for u, (st, _, eq, _) in result.items() if not (st == 200 and eq)]
+        if bad:
+            raise ReleaseError(f"{len(bad)} linked release files did not serve the recorded bytes with no login: {bad[:2]}")
+
+    listed[tag] = [{"name": n, "size": r["size"], "sha256": r["sha256"]} for n, r in sorted(by_name.items())]
+    b2.upload(index, render_index(settings, listed).encode("utf-8"), "text/html; charset=utf-8", INDEX_CACHE_CONTROL)
+    back = parse_index((b2.read(index) or b"").decode("utf-8"))
+    if tag not in back:
+        raise ReleaseError("the index was uploaded but does not list the tag when read back")
+    log(f"published {tag}: {len(by_name)} files and the index {settings['host']['download_base']}/{index}")
     return "published"
 
 
 # ------------------------------------------------------------------ cli
 
-def main(argv=None) -> int:
+def main(argv=None, environ=None, make_client=None, fetch=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("pictures", help="publish the linked pictures to the picture clone")
+    s = sub.add_parser("pictures", help="upload the linked pictures to the bucket")
     s.add_argument("--world", type=Path, required=True)
-    s.add_argument("--clone", type=Path, required=True)
-    s.add_argument("--apply", action="store_true", help="copy and commit (default: print the plan)")
-    s.add_argument("--push", action="store_true", help="push the commits and check the host serves them")
+    s.add_argument("--apply", action="store_true", help="upload (default: print the plan)")
     s.add_argument("--override", action="append", default=[], metavar="ADDRESS=FILE",
-                   help="publish FILE at an existing ADDRESS for this run instead of the world's picture")
+                   help="upload FILE at an existing ADDRESS for this run instead of the world's picture")
     b = sub.add_parser("build", help="write one release file")
     b.add_argument("--world", type=Path, required=True)
     b.add_argument("--content", required=True)
     b.add_argument("--pictures", choices=["linked", "packed"], required=True)
     b.add_argument("--tag", required=True)
-    b.add_argument("--clone", type=Path, help="the picture clone (a linked build needs it)")
     for name in ("tag-source", "publish"):
         t = sub.add_parser(name)
         t.add_argument("--world", type=Path, required=True)
         t.add_argument("--tag", required=True)
     a = p.parse_args(argv)
+    env = os.environ if environ is None else environ
+    secrets = [env.get(KEY_ID_VAR), env.get(KEY_VAR)]
+    make_client = make_client or (lambda settings, e: b2_from_env(settings, e))
+    extra = {"fetch": fetch} if fetch else {}
     try:
         if a.cmd == "pictures":
             overrides = {}
@@ -889,15 +1066,16 @@ def main(argv=None) -> int:
                 if not f:
                     raise ReleaseError(f"--override takes ADDRESS=FILE, not {o!r}")
                 overrides[addr] = Path(f)
-            cmd_pictures(a.world, a.clone, a.apply or a.push, a.push, overrides)
+            client = make_client(load_settings(a.world), env) if a.apply else None
+            cmd_pictures(a.world, a.apply, overrides, client, **extra)
         elif a.cmd == "build":
-            build_release(a.world, a.content, a.pictures, a.tag, a.clone)
+            build_release(a.world, a.content, a.pictures, a.tag)
         elif a.cmd == "tag-source":
             tag_source(a.world, a.tag)
         else:
-            publish_release(a.world, a.tag)
+            publish_release(a.world, a.tag, make_client(load_settings(a.world), env), **extra)
     except (ReleaseError, sbtool.ToolError) as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        print(f"error: {redact(exc, secrets)}", file=sys.stderr)
         return 1
     return 0
 
