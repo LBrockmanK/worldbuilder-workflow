@@ -2,8 +2,8 @@
 
 Run: python -m pytest tests/test_world_release.py
 The tests use a tiny world fixture built in a temporary folder, real git on local folders, a recording stand-in for
-the B2 client (FakeB2) and for the git/GitHub commands (FakeGit), and a local http.server for the address checks.
-They never reach a bucket, the network or GitHub. The key values in them are stand-ins.
+the Hugging Face client (FakeHub) and for the git/GitHub commands (FakeGit), and a local http.server for the address
+checks. They never reach the Hub, the network or GitHub. The token value in them is a stand-in.
 """
 import functools
 import hashlib
@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import threading
+import urllib.parse
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -25,14 +26,15 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import world_release as wr  # noqa: E402
 
-BUCKET = "the-bucket-abc123"
-DOWNLOAD = f"https://f000.backblazeb2.com/file/{BUCKET}"
-BASE = f"{DOWNLOAD}/pictures/"
+REPO = "someowner/the-world-test"
+RESOLVE = f"https://huggingface.co/datasets/{REPO}/resolve/main/"
+BASE = f"{RESOLVE}pictures/"
 SOURCE = "srcowner/The-World-source"
-KEY_ID = "stand-in-key-id-000111"
-KEY = "stand-in-application-key-222333"
-ENV = {"B2_APPLICATION_KEY_ID": KEY_ID, "B2_APPLICATION_KEY": KEY}
+STANDIN = "stand-in-hub-secret-222333"
+ENV = {"HF_TOKEN": STANDIN}
 GIT_ENV = ["-c", "user.name=T", "-c", "user.email=t@example.invalid"]
+MATURE = wr.MATURE_TAG
+README_WITH_TAG = f"---\ntags:\n- {MATURE}\n---\nOne line about the repository.\n"
 
 
 def git(cwd, *args):
@@ -89,62 +91,87 @@ def settings_dict():
     return {
         "name": "The-World",
         "contents": {"club": {"world_file": "club/world.json"}, "gemini": {"world_file": "gemini/world.json"}},
-        "host": {"kind": "b2", "bucket": BUCKET, "download_base": DOWNLOAD},
+        "host": {"kind": "huggingface", "repository": REPO, "branch": "main", "mature": True},
         "pictures": {"prefix": "pictures", "linked_kinds": ["sprite", "location", "menu"]},
         "releases": {"prefix": "releases"}}
 
 
-def sha1_of(data: bytes) -> str:
-    return hashlib.sha1(data).hexdigest()
+def sha256_of(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
-class FakeB2:
-    """A recording stand-in for the B2 client. It keeps every version of every name and has no way to delete."""
+class FakeHub:
+    """A recording stand-in for the Hub client. It keeps every version of every path, takes only files to add or
+    replace, and has no way to delete. `no_sha` names paths (or "all") for which the Hub reports no SHA-256, as it
+    does for files kept outside its large-file storage; `wrong_sha` names paths for which it reports a wrong one."""
 
-    def __init__(self, buckets=((BUCKET, "id1"),), capabilities=("listFiles", "readFiles", "writeFiles"), fail_at=None,
-                 report_wrong_sha1=()):
-        self.buckets = [{"id": i, "name": n} for n, i in buckets] if buckets is not None else None
-        self.capabilities = list(capabilities)
-        self.versions = {}      # name -> list of {"data", "content_type", "cache_control"}
-        self.uploads = []       # names, in upload order
+    def __init__(self, user="someowner", role="write", scoped=None, fail_at=None, no_sha=(), wrong_sha=(),
+                 readme=README_WITH_TAG):
+        self.user, self.role, self.scoped = user, role, scoped
+        self.versions = {}      # path -> list of {"data": bytes}
+        self.uploads = []       # paths, in commit order
+        self.commits = []       # one entry per commit: the list of its paths
         self.mutations, self.fail_at = 0, fail_at
-        self.report_wrong_sha1 = set(report_wrong_sha1)
+        self.no_sha, self.wrong_sha = set(no_sha), set(wrong_sha)
+        if readme is not None:
+            self.versions["README.md"] = [{"data": readme.encode("utf-8")}]
 
-    def authorize(self):
-        return {"buckets": self.buckets, "capabilities": self.capabilities}
+    def whoami(self):
+        auth = {"role": self.role}
+        if self.role == "fineGrained":
+            auth["fineGrained"] = {"scoped": self.scoped or [], "global": []}
+        return {"name": self.user, "orgs": [], "auth": {"type": "access_token", "accessToken": auth}}
 
-    def upload(self, name, source, content_type, cache_control=None):
+    def commit(self, files, message):
         self.mutations += 1
         if self.fail_at == self.mutations:
-            raise RuntimeError(f"broken at upload {self.mutations}")
-        data = Path(source).read_bytes() if isinstance(source, Path) else bytes(source)
-        self.versions.setdefault(name, []).append(
-            {"data": data, "content_type": content_type, "cache_control": cache_control})
-        self.uploads.append(name)
-        return self._report(name)
+            raise RuntimeError(f"broken at commit {self.mutations}")
+        assert 0 < len(files) <= 500, "a commit holds 1 to 500 files"
+        assert isinstance(message, str) and message
+        for path, source in files:
+            data = Path(source).read_bytes() if isinstance(source, Path) else bytes(source)
+            self.versions.setdefault(path, []).append({"data": data})
+            self.uploads.append(path)
+        self.commits.append([p for p, _ in files])
 
-    def _report(self, name):
-        data = self.versions[name][-1]["data"]
-        sha1 = "0" * 40 if name in self.report_wrong_sha1 else sha1_of(data)
-        return {"name": name, "size": len(data), "sha1": sha1, "uploaded": 1_700_000_000_000}
+    def _info(self, path):
+        data = self.versions[path][-1]["data"]
+        if "all" in self.no_sha or path in self.no_sha:
+            sha = None
+        elif path in self.wrong_sha:
+            sha = "0" * 64
+        else:
+            sha = sha256_of(data)
+        return {"size": len(data), "sha256": sha}
+
+    def file_info(self, paths):
+        return {p: self._info(p) for p in paths if p in self.versions}
 
     def list_files(self, prefix):
-        return [self._report(n) for n in sorted(self.versions) if n.startswith(prefix)]
+        return {p: self._info(p) for p in sorted(self.versions) if p.startswith(prefix)}
 
-    def read(self, name):
-        return self.versions[name][-1]["data"] if name in self.versions else None
+    def read(self, path):
+        return self.versions[path][-1]["data"] if path in self.versions else None
 
-    def newest(self, name):
-        return self.versions[name][-1]["data"]
+    def newest(self, path):
+        return self.versions[path][-1]["data"]
 
 
-def served(b2):
-    """The anonymous fetch function of the tests: serves the newest version of each name under DOWNLOAD."""
+def served(hub, wrong=False, seen=None):
+    """The anonymous fetch function of the tests: serves the newest version of each path under the resolve address.
+    With `wrong`, every file but the README serves other bytes. `seen` collects the addresses asked for, README apart."""
     def fetch(urls):
         out = {}
         for u in urls:
-            name = u[len(DOWNLOAD) + 1:]
-            out[u] = (200, "x", b2.versions[name][-1]["data"]) if name in b2.versions else (404, "", b"")
+            path = urllib.parse.unquote(u[len(RESOLVE):])
+            if seen is not None and path != "README.md":
+                seen.append(u)
+            if path not in hub.versions:
+                out[u] = (404, "", b"")
+            elif wrong and path != "README.md":
+                out[u] = (200, "x", b"wrong")
+            else:
+                out[u] = (200, "x", hub.versions[path][-1]["data"])
         return out
     return fetch
 
@@ -191,23 +218,30 @@ def world(tmp_path):
 
 
 @pytest.fixture
-def b2():
-    return FakeB2()
+def hub():
+    return FakeHub()
+
+
+@pytest.fixture
+def one_per_commit(monkeypatch):
+    """Commits of one picture each, so a test can break a run between pictures."""
+    monkeypatch.setattr(wr, "FILES_PER_COMMIT", 1)
 
 
 def slots_of(world_dir):
     return wr.all_slots(world_dir, wr.load_settings(world_dir))
 
 
-def run_pictures(world, b2, overrides=None, **kw):
+def run_pictures(world, hub, overrides=None, **kw):
     kw.setdefault("log", lambda *_: None)
     kw.setdefault("rng", random.Random(1))
-    return wr.cmd_pictures(world, apply=True, overrides=overrides, b2=b2, fetch=served(b2), **kw)
+    kw.setdefault("fetch", served(hub))
+    return wr.cmd_pictures(world, apply=True, overrides=overrides, hub=hub, **kw)
 
 
-def published_world(world, b2):
+def published_world(world, hub):
     """The world after one full publication of its pictures, with the record committed in the source repository."""
-    run_pictures(world, b2)
+    run_pictures(world, hub)
     git(world, "add", "published")
     git(world, "commit", "-q", "-m", "pictures record")
     return world
@@ -217,8 +251,7 @@ def record_of(world):
     return wr.read_record(world)
 
 
-
-# ---------------------------------------------------------------- settings and the key
+# ---------------------------------------------------------------- settings and the token
 
 def write_settings(world, edit):
     s = settings_dict()
@@ -226,21 +259,24 @@ def write_settings(world, edit):
     (world / "release.json").write_text(json.dumps(s), encoding="utf-8")
 
 
-def test_settings_have_the_b2_shape(world):
+def test_settings_have_the_hugging_face_shape(world):
     s = wr.load_settings(world)
-    assert s["host"] == {"kind": "b2", "bucket": BUCKET, "download_base": DOWNLOAD}
+    assert s["host"] == {"kind": "huggingface", "repository": REPO, "branch": "main", "mature": True}
     assert s["pictures"]["prefix"] == "pictures" and s["releases"]["prefix"] == "releases"
     assert wr.base_address(s) == BASE
+    assert wr.file_url(s, "releases/v1/a b.sbworld") == RESOLVE + "releases/v1/a%20b.sbworld"
 
 
 @pytest.mark.parametrize("edit,match", [
-    (lambda s: s["host"].update(kind="github"), "host.kind"),
-    (lambda s: s["host"].pop("bucket"), "malformed"),
-    (lambda s: s["host"].update(bucket="Bad Bucket"), "bucket"),
-    (lambda s: s["host"].update(download_base="http://f000.backblazeb2.com/file/" + BUCKET), "download_base"),
-    (lambda s: s["host"].update(download_base="https://example.com/file/" + BUCKET), "download_base"),
-    (lambda s: s["host"].update(download_base="https://f000.backblazeb2.com/file/another-bucket-zzz"), "download_base"),
-    (lambda s: s["host"].update(download_base="https://f000.backblazeb2.com"), "download_base"),
+    (lambda s: s["host"].update(kind="b2"), "host.kind"),
+    (lambda s: s["host"].pop("repository"), "malformed"),
+    (lambda s: s["host"].update(repository="no-owner"), "host.repository"),
+    (lambda s: s["host"].update(repository="a/b/c"), "host.repository"),
+    (lambda s: s["host"].update(repository="OWNER/NAME"), "host.repository"),
+    (lambda s: s["host"].update(branch="a/b"), "not plain letters"),
+    (lambda s: s["host"].pop("branch"), "malformed"),
+    (lambda s: s["host"].update(mature="yes"), "host.mature"),
+    (lambda s: s["host"].pop("mature"), "malformed"),
     (lambda s: s["pictures"].update(prefix="a/b"), "not plain letters"),
     (lambda s: s["releases"].update(prefix="pictures"), "different"),
     (lambda s: s["pictures"].update(linked_kinds=["video"]), "linked_kinds"),
@@ -252,136 +288,173 @@ def test_bad_settings_are_refused(world, edit, match):
         wr.load_settings(world)
 
 
-def test_the_client_is_not_made_without_both_environment_variables():
+def test_the_hub_client_is_not_made_without_the_token_variable():
     s = settings_dict()
-    for env in ({}, {"B2_APPLICATION_KEY_ID": KEY_ID}, {"B2_APPLICATION_KEY": KEY}):
-        with pytest.raises(wr.ReleaseError, match="B2_APPLICATION_KEY_ID and B2_APPLICATION_KEY") as e:
-            wr.b2_from_env(s, env)
-        assert KEY not in str(e.value) and KEY_ID not in str(e.value)
-    assert wr.b2_from_env(s, ENV) is not None
+    with pytest.raises(wr.ReleaseError, match="HF_TOKEN must be set") as e:
+        wr.hub_from_env(s, {})
+    assert STANDIN not in str(e.value)
+    assert wr.hub_from_env(s, ENV) is not None
 
 
-def test_require_bucket_key_passes_for_a_key_restricted_to_the_bucket(world, b2):
-    wr.require_bucket_key(wr.load_settings(world), b2)
+def test_require_repo_token_passes_for_a_token_that_can_write_to_the_repository(world, hub):
+    wr.require_repo_token(wr.load_settings(world), hub)
+    scoped = [{"entity": {"type": "dataset", "name": REPO}, "permissions": ["repo.content.read", "repo.write"]}]
+    wr.require_repo_token(wr.load_settings(world), FakeHub(user="elsewhere", role="fineGrained", scoped=scoped))
 
 
-def test_require_bucket_key_is_refused_with_no_key(world):
-    with pytest.raises(wr.ReleaseError, match="no application key"):
-        wr.require_bucket_key(wr.load_settings(world), None)
+def test_require_repo_token_is_refused_with_no_token(world):
+    with pytest.raises(wr.ReleaseError, match="no token"):
+        wr.require_repo_token(wr.load_settings(world), None)
 
 
 @pytest.mark.parametrize("fake,match", [
-    (FakeB2(buckets=(("another-bucket", "id9"),)), "another bucket"),
-    (FakeB2(buckets=None), "not restricted to one bucket"),
-    (FakeB2(buckets=((BUCKET, "id1"), ("another-bucket", "id9"))), "not restricted to one bucket"),
-    (FakeB2(capabilities=("listFiles",)), "writeFiles"),
+    (FakeHub(user="someone-else"), "cannot write to"),
+    (FakeHub(role="read"), "cannot write to"),
+    (FakeHub(role="fineGrained", scoped=[
+        {"entity": {"type": "dataset", "name": "someowner/another"}, "permissions": ["repo.write"]}]), "cannot write to"),
+    (FakeHub(role="fineGrained", scoped=[
+        {"entity": {"type": "dataset", "name": REPO}, "permissions": ["repo.content.read"]}]), "cannot write to"),
+    (FakeHub(role="fineGrained", scoped=None), "cannot write to"),
 ])
-def test_require_bucket_key_is_refused_for_the_wrong_key(world, fake, match):
+def test_require_repo_token_is_refused_for_the_wrong_token(world, fake, match):
     with pytest.raises(wr.ReleaseError, match=match) as e:
-        wr.require_bucket_key(wr.load_settings(world), fake)
-    assert KEY not in str(e.value) and KEY_ID not in str(e.value)
+        wr.require_repo_token(wr.load_settings(world), fake)
+    assert STANDIN not in str(e.value)
 
 
-# ---------------------------------------------------------------- the B2 client over a stand-in transport
+# ---------------------------------------------------------------- the Hub client over a stand-in package API
 
-class FakeHTTP:
-    """Records each request and answers like B2's native API (version 3, as understood; checked on the first live run)."""
+class FakeApi:
+    """Stands in for huggingface_hub.HfApi: records each call and answers with the package's own result types."""
 
-    def __init__(self, upload_failures=0, echo_key_in_errors=False):
-        self.requests, self.upload_failures, self.echo = [], upload_failures, echo_key_in_errors
-        self.stored = {}
+    def __init__(self, files=None):
+        self.calls = []
+        self.files = files or {}   # path -> (bytes, lfs sha256 or None)
 
-    def __call__(self, method, url, headers, body=None):
-        body_bytes = body.read() if hasattr(body, "read") else body
-        self.requests.append({"method": method, "url": url, "headers": dict(headers), "body": body_bytes})
-        j = lambda obj, status=200: (status, {}, json.dumps(obj).encode())
-        if url.endswith("/b2_authorize_account"):
-            if self.echo:
-                return j({"code": "unauthorized", "message": f"bad credentials {headers['Authorization']} {KEY}"}, 401)
-            return j({"apiInfo": {"storageApi": {
-                "apiUrl": "https://api999.example.invalid", "downloadUrl": "https://f999.example.invalid",
-                "allowed": {"capabilities": ["listFiles", "writeFiles"], "namePrefix": None,
-                            "buckets": [{"id": "id1", "name": BUCKET}]}}},
-                "authorizationToken": "account-token"})
-        if url.endswith("/b2_get_upload_url"):
-            return j({"uploadUrl": "https://pod.example.invalid/upload", "authorizationToken": "upload-token"})
-        if url == "https://pod.example.invalid/upload":
-            if self.upload_failures:
-                self.upload_failures -= 1
-                return j({"code": "service_unavailable", "message": "try again"}, 503)
-            self.stored[headers["X-Bz-File-Name"]] = body_bytes
-            return j({"fileName": headers["X-Bz-File-Name"], "contentLength": len(body_bytes),
-                      "contentSha1": headers["X-Bz-Content-Sha1"], "uploadTimestamp": 5})
-        if url.endswith("/b2_list_file_names"):
-            req = json.loads(body_bytes)
-            if not req.get("startFileName"):
-                return j({"files": [{"fileName": "p/a", "contentLength": 1, "contentSha1": "x", "uploadTimestamp": 1,
-                                     "action": "upload"}], "nextFileName": "p/b"})
-            return j({"files": [{"fileName": "p/b", "contentLength": 2, "contentSha1": "y", "uploadTimestamp": 2,
-                                 "action": "upload"}], "nextFileName": None})
-        if "/file/" in url:
-            name = url.split(f"/file/{BUCKET}/", 1)[1]
-            return (200, {}, self.stored[name]) if name in self.stored else j({"code": "not_found"}, 404)
-        raise AssertionError(url)
+    def whoami(self, **kw):
+        self.calls.append(("whoami", kw))
+        return {"name": "someowner"}
 
+    def create_commit(self, **kw):
+        self.calls.append(("create_commit", kw))
 
-def client(http):
-    return wr.B2Client(KEY_ID, KEY, BUCKET, http=http, sleep=lambda n: None)
+    def _repo_file(self, path):
+        from huggingface_hub.hf_api import RepoFile
+        data, sha = self.files[path]
+        lfs = {"size": len(data), "oid": sha, "pointerSize": 130} if sha else None
+        return RepoFile(path=path, size=len(data), oid="b" * 40, lfs=lfs)
 
+    def get_paths_info(self, repo_id, paths, **kw):
+        self.calls.append(("get_paths_info", {"repo_id": repo_id, "paths": paths, **kw}))
+        return [self._repo_file(p) for p in paths if p in self.files]
 
-def test_client_authorizes_and_reports_the_allowed_buckets():
-    http = FakeHTTP()
-    info = client(http).authorize()
-    assert info["buckets"] == [{"id": "id1", "name": BUCKET}] and "writeFiles" in info["capabilities"]
-    assert http.requests[0]["headers"]["Authorization"].startswith("Basic ")
+    def list_repo_tree(self, repo_id, path_in_repo=None, **kw):
+        self.calls.append(("list_repo_tree", {"repo_id": repo_id, "path_in_repo": path_in_repo, **kw}))
+        prefix = (path_in_repo or "") + "/"
+        found = [self._repo_file(p) for p in sorted(self.files) if p.startswith(prefix)]
+        if not found:
+            from huggingface_hub.errors import RemoteEntryNotFoundError
+            raise RemoteEntryNotFoundError("not found", response=SimpleNamespace(
+                headers={}, status_code=404, text="", request=None, url="x"))
+        return iter(found)
+
+    def hf_hub_download(self, repo_id, filename, **kw):
+        self.calls.append(("hf_hub_download", {"repo_id": repo_id, "filename": filename, **kw}))
+        if filename not in self.files:
+            from huggingface_hub.errors import RemoteEntryNotFoundError
+            raise RemoteEntryNotFoundError("not found", response=SimpleNamespace(
+                headers={}, status_code=404, text="", request=None, url="x"))
+        target = Path(kw["local_dir"]) / filename
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(self.files[filename][0])
+        return str(target)
 
 
-def test_client_upload_sends_hash_type_and_cache_control():
-    http = FakeHTTP()
-    c = client(http)
-    out = c.upload("pictures/sprites/a b.png", b"PNGDATA", "image/png", "max-age=300")
-    up = http.requests[-1]
-    assert up["headers"]["X-Bz-Content-Sha1"] == sha1_of(b"PNGDATA") == out["sha1"]
-    assert up["headers"]["Content-Type"] == "image/png"
-    assert up["headers"]["X-Bz-Info-b2-cache-control"] == "max-age=300"
-    assert up["headers"]["X-Bz-File-Name"] == "pictures/sprites/a%20b.png"
-    assert up["headers"]["Authorization"] == "upload-token" and out["size"] == 7
+def hub_client(api):
+    return wr.HubClient(STANDIN, REPO, "main", api=api)
 
 
-def test_client_upload_reads_a_file_and_retries_a_busy_server(tmp_path):
-    f = tmp_path / "x.bin"
-    f.write_bytes(b"abc")
-    http = FakeHTTP(upload_failures=2)
-    out = client(http).upload("releases/v1/x.bin", f, "application/octet-stream")
-    assert out["sha1"] == sha1_of(b"abc")
-    assert len([r for r in http.requests if r["url"].endswith("/b2_get_upload_url")]) == 3  # a fresh address per try
-    assert "X-Bz-Info-b2-cache-control" not in http.requests[-1]["headers"]
+def test_the_client_commits_only_add_operations_to_the_dataset_branch(tmp_path):
+    from huggingface_hub import CommitOperationAdd
+    f = tmp_path / "a.png"
+    f.write_bytes(b"PNG")
+    api = FakeApi()
+    hub_client(api).commit([("pictures/a.png", f), ("README.md", b"text")], "Add things")
+    (name, kw), = api.calls
+    assert name == "create_commit" and kw["repo_id"] == REPO and kw["repo_type"] == "dataset"
+    assert kw["revision"] == "main" and kw["commit_message"] == "Add things" and kw["token"] == STANDIN
+    assert [type(o) for o in kw["operations"]] == [CommitOperationAdd, CommitOperationAdd]
+    assert [o.path_in_repo for o in kw["operations"]] == ["pictures/a.png", "README.md"]
 
 
-def test_client_lists_every_page_and_reads_by_name():
-    http = FakeHTTP()
-    c = client(http)
-    assert [f["name"] for f in c.list_files("p/")] == ["p/a", "p/b"]
-    c.upload("releases/index.html", b"<html>", "text/html")
-    assert c.read("releases/index.html") == b"<html>" and c.read("releases/none.html") is None
-
-
-def test_client_error_messages_never_hold_the_key():
-    http = FakeHTTP(echo_key_in_errors=True)
-    with pytest.raises(wr.ReleaseError) as e:
-        client(http).authorize()
-    text = str(e.value)
-    assert "401" in text and KEY not in text and KEY_ID not in text
-    import base64
-    assert base64.b64encode(f"{KEY_ID}:{KEY}".encode()).decode() not in text
-
-
-def test_the_client_has_no_way_to_delete_or_hide_a_file_version():
-    public = {n for n, _ in inspect.getmembers(wr.B2Client, inspect.isfunction) if not n.startswith("_")}
-    assert public == {"authorize", "upload", "list_files", "read"}
+def test_the_client_has_no_way_to_delete_or_move_a_file():
+    public = {n for n, _ in inspect.getmembers(wr.HubClient, inspect.isfunction) if not n.startswith("_")}
+    assert public == {"whoami", "commit", "file_info", "list_files", "read"}
     source = Path(wr.__file__).read_text(encoding="utf-8")
-    for word in ("b2_delete", "b2_hide", "delete_file", "hide_file", "b2_copy", "b2_cancel"):
+    for word in ("CommitOperationDelete", "CommitOperationCopy", "delete_file", "delete_folder", "delete_repo",
+                 "super_squash", "move_repo", "rename_repo"):
         assert word not in source
+
+
+def test_the_client_reports_size_and_the_sha256_the_hub_holds():
+    api = FakeApi({"pictures/a.png": (b"AAA", sha256_of(b"AAA")), "README.md": (b"hi", None)})
+    info = hub_client(api).file_info(["pictures/a.png", "README.md", "pictures/none.png"])
+    assert info == {"pictures/a.png": {"size": 3, "sha256": sha256_of(b"AAA")}, "README.md": {"size": 2, "sha256": None}}
+    listed = hub_client(api).list_files("pictures/")
+    assert list(listed) == ["pictures/a.png"] and listed["pictures/a.png"]["sha256"] == sha256_of(b"AAA")
+    assert hub_client(api).list_files("releases/v1/") == {}
+
+
+def test_the_client_reads_a_file_and_gives_none_for_a_missing_one():
+    api = FakeApi({"README.md": (b"hello", None)})
+    assert hub_client(api).read("README.md") == b"hello" and hub_client(api).read("nope.md") is None
+
+
+def test_the_client_error_messages_never_hold_the_token():
+    class Leaky(FakeApi):
+        def create_commit(self, **kw):
+            raise RuntimeError(f"401 for token {kw['token']}")
+    with pytest.raises(wr.ReleaseError) as e:
+        hub_client(Leaky()).commit([("a", b"x")], "m")
+    assert "401" in str(e.value) and STANDIN not in str(e.value)
+
+
+# ---------------------------------------------------------------- the two imports
+
+def test_a_missing_package_is_refused_with_the_install_line():
+    def importer(name):
+        if name == "huggingface_hub":
+            raise ImportError("no such package")
+    with pytest.raises(wr.ReleaseError) as e:
+        wr.check_dependencies(importer)
+    assert "huggingface_hub" in str(e.value) and "python -m pip install --user huggingface_hub Pillow" in str(e.value)
+    with pytest.raises(wr.ReleaseError, match="PIL|Pillow"):
+        wr.check_dependencies(lambda name: (_ for _ in ()).throw(ImportError()) if name == "PIL" else None)
+    wr.check_dependencies(lambda name: None)
+
+
+def test_main_checks_the_imports_before_anything_else(world, capsys, monkeypatch):
+    real = wr.importlib.import_module
+
+    def missing(name, *a, **k):
+        if name == "huggingface_hub":
+            raise ImportError("no such package")
+        return real(name, *a, **k)
+    monkeypatch.setattr(wr.importlib, "import_module", missing)
+    assert wr.main(["pictures", "--world", str(world / "nowhere")], environ={}) == 1
+    assert "python -m pip install --user huggingface_hub Pillow" in capsys.readouterr().err
+
+
+def test_only_the_release_command_imports_the_hub_package():
+    root = Path(wr.__file__).resolve().parents[1]
+    for p in list((root / "scripts").glob("*.py")) + list((root / "skills").rglob("*.py")):
+        if p.name != "world_release.py":
+            assert "huggingface_hub" not in p.read_text(encoding="utf-8", errors="replace"), p
+
+
+def test_the_ci_install_step_names_the_hub_package():
+    ci = (Path(wr.__file__).resolve().parents[1] / ".github/workflows/tests.yml").read_text(encoding="utf-8")
+    assert re.search(r"pip install .*pillow.*huggingface_hub|pip install .*huggingface_hub.*pillow", ci, re.I)
 
 
 # ---------------------------------------------------------------- picture_slots
@@ -451,21 +524,21 @@ def test_first_sync_adds_every_address_once(world):
     assert len(plan.add) == 8 and not plan.replace and not plan.same and not plan.unused
 
 
-def test_changed_picture_keeps_its_address_and_is_replaced(world, b2):
-    run_pictures(world, b2)
+def test_changed_picture_keeps_its_address_and_is_replaced(world, hub):
+    run_pictures(world, hub)
     png(world / "art/n/aoife.png", (200, 0, 0, 255))
     plan = wr.sync_pictures(slots_of(world), record_of(world))
     assert [i.address for i in plan.replace] == ["sprites/aoife/default/neutral.png"] and not plan.add
-    b2.uploads.clear()
-    run_pictures(world, b2)
+    hub.uploads.clear()
+    run_pictures(world, hub)
     name = "pictures/sprites/aoife/default/neutral.png"
-    assert b2.uploads == [name]
-    assert len(b2.versions[name]) == 2 and b2.newest(name) == (world / "art/n/aoife.png").read_bytes()
-    assert b2.versions[name][0]["data"] != b2.versions[name][1]["data"]  # the old version is still there
+    assert hub.uploads == [name]
+    assert len(hub.versions[name]) == 2 and hub.newest(name) == (world / "art/n/aoife.png").read_bytes()
+    assert hub.versions[name][0]["data"] != hub.versions[name][1]["data"]  # the old version is still there
 
 
-def test_dropped_slot_stays_in_the_record_and_the_bucket(world, b2):
-    run_pictures(world, b2)
+def test_dropped_slot_stays_in_the_record_and_the_repository(world, hub):
+    run_pictures(world, hub)
     for name in ("club", "gemini"):
         pw = world / name / "world.json"
         w = json.loads(pw.read_text(encoding="utf-8"))
@@ -473,12 +546,12 @@ def test_dropped_slot_stays_in_the_record_and_the_bucket(world, b2):
         pw.write_text(json.dumps(w), encoding="utf-8")
     plan = wr.sync_pictures(slots_of(world), record_of(world))
     assert plan.unused == ["menu/thumbnail.png"]
-    run_pictures(world, b2)
-    assert "menu/thumbnail.png" in record_of(world) and "pictures/menu/thumbnail.png" in b2.versions
+    run_pictures(world, hub)
+    assert "menu/thumbnail.png" in record_of(world) and "pictures/menu/thumbnail.png" in hub.versions
 
 
-def test_pictures_run_removes_and_renames_no_file(world, b2, monkeypatch):
-    run_pictures(world, b2)
+def test_pictures_run_removes_and_renames_no_file(world, hub, monkeypatch):
+    run_pictures(world, hub)
     png(world / "art/n/aoife.png", (201, 0, 0, 255))
     record = world / "published" / "pictures.json"
     real_replace = wr.os.replace
@@ -495,13 +568,13 @@ def test_pictures_run_removes_and_renames_no_file(world, b2, monkeypatch):
         monkeypatch.setattr(obj, name, refuse)
     monkeypatch.setattr(wr.os, "replace", only_the_record)
     before = {p.relative_to(world).as_posix() for p in world.rglob("*") if ".git" not in p.parts}
-    run_pictures(world, b2)
+    run_pictures(world, hub)
     after = {p.relative_to(world).as_posix() for p in world.rglob("*") if ".git" not in p.parts}
     assert before <= after
 
 
-def test_the_record_holds_digest_size_and_upload_time_per_address(world, b2):
-    run_pictures(world, b2)
+def test_the_record_holds_digest_size_and_upload_time_per_address(world, hub):
+    run_pictures(world, hub)
     rec = record_of(world)
     assert len(rec) == 8
     e = rec["menu/background.png"]
@@ -511,47 +584,47 @@ def test_the_record_holds_digest_size_and_upload_time_per_address(world, b2):
     assert json.loads((world / "published/pictures.json").read_text(encoding="utf-8"))["pictures"] == rec
 
 
-def test_uploads_are_the_original_bytes_with_type_and_cache_control(world, b2):
-    run_pictures(world, b2)
-    v = b2.versions["pictures/menu/background.png"][-1]
+def test_uploads_are_the_original_bytes_in_one_commit_of_at_most_500_files(world, hub):
+    run_pictures(world, hub)
+    v = hub.versions["pictures/menu/background.png"][-1]
     assert v["data"] == (world / "art/menu_bg.png").read_bytes()
-    assert v["content_type"] == "image/png" and v["cache_control"] == "max-age=300"
-    assert sorted(b2.uploads) == sorted(f"pictures/{s.address}" for s in slots_of(world))
+    assert len(hub.commits) == 1 and len(hub.commits[0]) == 8
+    assert sorted(hub.uploads) == sorted(f"pictures/{s.address}" for s in slots_of(world))
 
 
 @pytest.mark.parametrize("break_at", [1, 4, 8])
-def test_a_broken_run_resumes_with_no_duplicate_upload(world, break_at):
-    b2 = FakeB2(fail_at=break_at)
+def test_a_broken_run_resumes_with_no_duplicate_upload(world, break_at, one_per_commit):
+    hub = FakeHub(fail_at=break_at)
     with pytest.raises(RuntimeError):
-        run_pictures(world, b2)
-    assert len(record_of(world)) == break_at - 1   # the record is written after each upload
-    b2.fail_at = None
-    run_pictures(world, b2)
-    assert len(b2.uploads) == 8 and len(set(b2.uploads)) == 8
+        run_pictures(world, hub)
+    assert len(record_of(world)) == break_at - 1   # the record is written after each commit
+    hub.fail_at = None
+    run_pictures(world, hub)
+    assert len(hub.uploads) == 8 and len(set(hub.uploads)) == 8
     assert len(record_of(world)) == 8
 
 
-def test_a_second_run_with_nothing_changed_uploads_nothing(world, b2):
-    run_pictures(world, b2)
-    b2.uploads.clear()
-    run_pictures(world, b2)
-    assert b2.uploads == []
+def test_a_second_run_with_nothing_changed_uploads_nothing(world, hub):
+    run_pictures(world, hub)
+    hub.uploads.clear()
+    run_pictures(world, hub)
+    assert hub.uploads == []
 
 
-def test_override_replaces_one_address_and_the_next_call_restores(world, b2, tmp_path):
-    run_pictures(world, b2)
+def test_override_replaces_one_address_and_the_next_call_restores(world, hub, tmp_path):
+    run_pictures(world, hub)
     inverted = tmp_path / "inv.png"
     png(inverted, (0, 255, 255, 255))
     addr = "sprites/aoife/default/neutral.png"
     name = f"pictures/{addr}"
     plan = wr.sync_pictures(slots_of(world), record_of(world), {addr: inverted})
     assert [i.address for i in plan.replace] == [addr]
-    run_pictures(world, b2, {addr: inverted})
-    assert b2.newest(name) == inverted.read_bytes()
+    run_pictures(world, hub, {addr: inverted})
+    assert hub.newest(name) == inverted.read_bytes()
     plan2 = wr.sync_pictures(slots_of(world), record_of(world))   # without the override
     assert [i.address for i in plan2.replace] == [addr]
-    run_pictures(world, b2)
-    assert b2.newest(name) == (world / "art/n/aoife.png").read_bytes() and len(b2.versions[name]) == 3
+    run_pictures(world, hub)
+    assert hub.newest(name) == (world / "art/n/aoife.png").read_bytes() and len(hub.versions[name]) == 3
 
 
 def test_override_for_an_unknown_address_is_refused(world, tmp_path):
@@ -579,9 +652,9 @@ def test_the_dry_run_prints_the_plan_and_the_key_count_and_touches_nothing(world
     assert not (world / "published").exists()
 
 
-def test_writing_is_refused_for_a_key_of_another_bucket(world):
-    with pytest.raises(wr.ReleaseError, match="another bucket"):
-        run_pictures(world, FakeB2(buckets=(("other-bucket", "id2"),)))
+def test_writing_is_refused_for_a_token_of_another_user(world):
+    with pytest.raises(wr.ReleaseError, match="cannot write to"):
+        run_pictures(world, FakeHub(user="someone-else"))
     assert not (world / "published").exists()
 
 
@@ -608,15 +681,11 @@ def test_the_sample_is_twenty_random_unverified_addresses_and_every_replaced_one
     assert wr.choose_sample({}, random.Random(5)) == []
 
 
-def test_the_run_fetches_the_sample_with_no_login_and_fails_when_bytes_differ(world, b2):
+def test_the_run_fetches_the_sample_with_no_login_and_fails_when_bytes_differ(world, hub):
     seen = []
-
-    def fetch(urls):
-        seen.extend(urls)
-        return {u: (200, "image/png", b"wrong") for u in urls}
     with pytest.raises(wr.ReleaseError, match="did not serve"):
-        wr.cmd_pictures(world, apply=True, b2=b2, fetch=fetch, minutes=0, every=1, sleep=lambda n: None,
-                        log=lambda *_: None, rng=random.Random(1))
+        wr.cmd_pictures(world, apply=True, hub=hub, fetch=served(hub, wrong=True, seen=seen), minutes=0, every=1,
+                        sleep=lambda n: None, log=lambda *_: None, rng=random.Random(1))
     assert seen and all(u.startswith(BASE) for u in seen)
 
 
@@ -650,8 +719,8 @@ def test_packed_build_holds_only_asset_references(world, content):
 
 
 @pytest.mark.parametrize("content", ["club", "gemini"])
-def test_linked_build_holds_only_addresses_and_no_asset(world, b2, content):
-    published_world(world, b2)
+def test_linked_build_holds_only_addresses_and_no_asset(world, hub, content):
+    published_world(world, hub)
     out = wr.build_release(world, content, "linked", "v1")
     manifest, w, names, files = read_archive(out)
     assert manifest["bundledAssets"] == [] and not [n for n in names if n.startswith("assets/") and n != "assets/"]
@@ -666,11 +735,11 @@ def test_linked_build_holds_only_addresses_and_no_asset(world, b2, content):
     assert wr.check_release_archive(out, "linked", BASE) == []
 
 
-def test_unlisted_kind_is_packed_inside_a_linked_file(world, b2):
+def test_unlisted_kind_is_packed_inside_a_linked_file(world, hub):
     write_settings(world, lambda s: s["pictures"].update(linked_kinds=["sprite"]))
     git(world, "add", "release.json")
     git(world, "commit", "-q", "-m", "kinds")
-    published_world(world, b2)
+    published_world(world, hub)
     out = wr.build_release(world, "club", "linked", "v1")
     manifest, w, _, _ = read_archive(out)
     assert w["locations"]["Day"][0]["url"].startswith(wr.PREFIX)
@@ -685,16 +754,16 @@ def test_existing_output_is_refused(world):
         wr.build_release(world, "club", "packed", "v1")
 
 
-def test_linked_build_refuses_a_missing_or_stale_record_entry(world, b2):
+def test_linked_build_refuses_a_missing_or_stale_record_entry(world, hub):
     with pytest.raises(wr.ReleaseError, match="not in published/pictures.json"):
         wr.build_release(world, "club", "linked", "v1")
-    published_world(world, b2)
+    published_world(world, hub)
     record = json.loads((world / "published/pictures.json").read_text(encoding="utf-8"))
     del record["pictures"]["menu/thumbnail.png"]
     (world / "published/pictures.json").write_text(json.dumps(record), encoding="utf-8")
     with pytest.raises(wr.ReleaseError, match="menu/thumbnail.png is not in"):
         wr.build_release(world, "club", "linked", "v1")
-    run_pictures(world, b2)   # puts the entry back
+    run_pictures(world, hub)   # puts the entry back
     png(world / "art/n/aoife.png", (99, 0, 0, 255))
     with pytest.raises(wr.ReleaseError, match="differs from the world's picture"):
         wr.build_release(world, "club", "linked", "v1")
@@ -735,8 +804,8 @@ def rewrite_archive(src, dst, edit_world=None, edit_manifest=None, drop=(), comp
             out.writestr(name, data)
 
 
-def test_check_archive_finds_each_breakage(world, b2, tmp_path):
-    published_world(world, b2)
+def test_check_archive_finds_each_breakage(world, hub, tmp_path):
+    published_world(world, hub)
     packed = wr.build_release(world, "club", "packed", "v1")
     linked = wr.build_release(world, "club", "linked", "v1")
     n = [0]
@@ -782,11 +851,11 @@ def build_all(world, tag="v1"):
 
 
 @pytest.fixture
-def built(world, b2):
-    published_world(world, b2)
+def built(world, hub):
+    published_world(world, hub)
     recs = build_all(world)
     commit = recs[0]["source_commit"]
-    return SimpleNamespace(world=world, b2=b2, recs=recs, commit=commit,
+    return SimpleNamespace(world=world, hub=hub, recs=recs, commit=commit,
                            git=FakeGit(local_tags={"v1": commit}, remote_tags={"v1": commit}))
 
 
@@ -819,108 +888,135 @@ def test_require_login_follows_the_repository_owner():
         wr.require_login(SOURCE, FakeGit(login="other"))
 
 
-def test_the_index_lists_each_tag_with_a_link_per_file_and_reads_back(world):
+def test_the_readme_lists_each_tag_with_a_link_per_file_and_reads_back(world):
     s = wr.load_settings(world)
     listed = {"v1": [{"name": "a b.sbworld", "size": 5, "sha256": "ab" * 32}, {"name": "c.sbworld", "size": 6, "sha256": "cd" * 32}],
               "v2": [{"name": "d.sbworld", "size": 7, "sha256": "ef" * 32}]}
-    page = wr.render_index(s, listed)
-    assert f'href="{DOWNLOAD}/releases/v1/a%20b.sbworld"' in page
-    assert f'href="{DOWNLOAD}/releases/v2/d.sbworld"' in page
-    assert wr.parse_index(page) == listed
-    assert wr.parse_index("") == {} and str(world) not in page
+    page = wr.render_readme(s, listed)
+    assert f"({RESOLVE}releases/v1/a%20b.sbworld)" in page
+    assert f"({RESOLVE}releases/v2/d.sbworld)" in page
+    assert wr.parse_readme(page) == listed
+    assert wr.parse_readme("") == {} and str(world) not in page
+
+
+def test_the_readme_carries_the_mature_tag_when_set_and_not_otherwise(world):
+    s = wr.load_settings(world)
+    page = wr.render_readme(s, {})
+    assert wr.readme_has_tag(page, MATURE) and page.startswith("---\n")
+    s["host"]["mature"] = False
+    assert not wr.readme_has_tag(wr.render_readme(s, {}), MATURE)
+
+
+@pytest.mark.parametrize("text,has", [
+    (README_WITH_TAG, True),
+    ("---\ntags: [a, not-for-all-audiences]\n---\nx", True),
+    ("---\ntags:\n- other\n---\nx", False),
+    ("---\ntags: []\n---\nx", False),
+    ("no block\ntags:\n- not-for-all-audiences\n", False),
+    ("# a heading that says not-for-all-audiences\n", False),
+    ("", False),
+])
+def test_the_mature_tag_is_read_from_the_metadata_block_only(text, has):
+    assert wr.readme_has_tag(text, MATURE) is has
 
 
 # ---------------------------------------------------------------- publish_release
 
 def publish(bt, tag="v1", **kw):
-    kw.setdefault("b2", bt.b2)
+    kw.setdefault("hub", bt.hub)
     kw.setdefault("run", bt.git)
-    return wr.publish_release(bt.world, tag, fetch=served(kw["b2"]), log=lambda *_: None, minutes=0, every=1,
+    return wr.publish_release(bt.world, tag, fetch=served(kw["hub"]), log=lambda *_: None, minutes=0, every=1,
                               sleep=lambda n: None, **kw)
 
 
-def folder_names(b2, tag="v1"):
-    return sorted(n for n in b2.versions if n.startswith(f"releases/{tag}/"))
+def folder_names(hub, tag="v1"):
+    return sorted(n for n in hub.versions if n.startswith(f"releases/{tag}/"))
 
 
-def test_publish_makes_one_folder_per_tag_and_the_index(built):
+def listed_tags(hub):
+    return wr.parse_readme(hub.newest("README.md").decode("utf-8"))
+
+
+def test_publish_makes_one_folder_per_tag_and_the_readme(built):
     assert publish(built) == "published"
-    b2 = built.b2
+    hub = built.hub
     files = sorted(r["file"] for r in built.recs)
-    assert len(files) == 4 and folder_names(b2) == [f"releases/v1/{f}" for f in files]
+    assert len(files) == 4 and folder_names(hub) == [f"releases/v1/{f}" for f in files]
+    assert [len(c) for c in hub.commits[1:]] == [1, 1, 1, 1, 1]   # after the pictures: one commit per file, then the README
     for r in built.recs:
-        assert b2.newest(f"releases/v1/{r['file']}") == (built.world / "exports/releases/v1" / r["file"]).read_bytes()
-    page = b2.newest("releases/index.html").decode("utf-8")
-    listed = wr.parse_index(page)
+        assert hub.newest(f"releases/v1/{r['file']}") == (built.world / "exports/releases/v1" / r["file"]).read_bytes()
+    page = hub.newest("README.md").decode("utf-8")
+    listed = wr.parse_readme(page)
     assert sorted(f["name"] for f in listed["v1"]) == files
-    assert all(f"{DOWNLOAD}/releases/v1/{f}" in page for f in files)
+    assert all(f"({RESOLVE}releases/v1/{f})" in page for f in files)
     assert str(built.world) not in page and "exports" not in page
+    assert wr.readme_has_tag(page, MATURE)
 
 
-@pytest.mark.parametrize("break_at", [1, 2, 3, 4, 5])   # four files, then the index
+@pytest.mark.parametrize("break_at", [1, 2, 3, 4, 5])   # four files, then the README
 def test_a_broken_run_finishes_on_the_second_run(built, break_at):
-    b2 = built.b2
-    b2.fail_at = b2.mutations + break_at
+    hub = built.hub
+    hub.fail_at = hub.mutations + break_at
     with pytest.raises(RuntimeError):
         publish(built)
-    assert "releases/index.html" not in b2.versions   # the tag is not listed until the index is written
-    b2.fail_at = None
-    before = len(b2.uploads)
+    assert "v1" not in listed_tags(hub)   # the tag is not listed until the README is written
+    hub.fail_at = None
+    before = len(hub.uploads)
     assert publish(built) == "published"
-    names = [n for n in b2.uploads[before:]]
+    names = [n for n in hub.uploads[before:]]
     assert len(names) == len(set(names))                      # no name uploaded twice in the second run
-    assert len(b2.uploads[before:]) == (4 - (break_at - 1) if break_at <= 4 else 0) + 1
-    assert all(len(b2.versions[n]) == 1 for n in folder_names(b2))   # nothing in the folder was uploaded again
-    assert "v1" in wr.parse_index(b2.newest("releases/index.html").decode("utf-8"))
+    assert len(hub.uploads[before:]) == (4 - (break_at - 1) if break_at <= 4 else 0) + 1
+    assert all(len(hub.versions[n]) == 1 for n in folder_names(hub))   # nothing in the folder was uploaded again
+    assert "v1" in listed_tags(hub) and wr.readme_has_tag(hub.newest("README.md").decode("utf-8"), MATURE)
 
 
-def test_a_differing_file_in_the_folder_is_uploaded_again_before_the_index_lists_the_tag(built):
-    b2, rec = built.b2, built.recs[0]
+def test_a_differing_file_in_the_folder_is_uploaded_again_before_the_readme_lists_the_tag(built):
+    hub, rec = built.hub, built.recs[0]
     name = f"releases/v1/{rec['file']}"
-    b2.versions[name] = [{"data": b"short", "content_type": "x", "cache_control": None}]
+    hub.versions[name] = [{"data": b"short"}]
     assert publish(built) == "published"
-    assert len(b2.versions[name]) == 2
-    assert b2.newest(name) == (built.world / "exports/releases/v1" / rec["file"]).read_bytes()
+    assert len(hub.versions[name]) == 2
+    assert hub.newest(name) == (built.world / "exports/releases/v1" / rec["file"]).read_bytes()
 
 
 def test_a_listed_tag_equal_to_the_records_is_done_and_uploads_nothing(built):
     publish(built)
-    built.b2.uploads.clear()
+    built.hub.uploads.clear()
     assert publish(built) == "already done"
-    assert built.b2.uploads == []
+    assert built.hub.uploads == []
 
 
 def test_a_listed_tag_that_differs_is_refused_and_nothing_is_uploaded(built):
     publish(built)
-    b2 = built.b2
-    listed = wr.parse_index(b2.newest("releases/index.html").decode("utf-8"))
+    hub = built.hub
+    listed = listed_tags(hub)
     listed["v1"][0]["sha256"] = "0" * 64
-    b2.versions["releases/index.html"].append(
-        {"data": wr.render_index(wr.load_settings(built.world), listed).encode("utf-8"), "content_type": "x", "cache_control": None})
-    b2.uploads.clear()
+    hub.versions["README.md"].append({"data": wr.render_readme(wr.load_settings(built.world), listed).encode("utf-8")})
+    hub.uploads.clear()
     with pytest.raises(wr.ReleaseError, match="differs from the records"):
         publish(built)
-    assert b2.uploads == []
+    assert hub.uploads == []
 
 
-def test_the_index_keeps_earlier_tags_when_a_second_tag_is_published(built):
+def test_the_readme_keeps_earlier_tags_and_the_mature_tag_when_a_second_tag_is_published(built):
     publish(built)
     recs2 = build_all(built.world, "v2")
     built.git.remote_tags["v2"] = built.git.local_tags["v2"] = recs2[0]["source_commit"]
     assert publish(built, "v2") == "published"
-    listed = wr.parse_index(built.b2.newest("releases/index.html").decode("utf-8"))
+    listed = listed_tags(built.hub)
+    assert wr.readme_has_tag(built.hub.newest("README.md").decode("utf-8"), MATURE)
     assert sorted(listed) == ["v1", "v2"] and len(listed["v1"]) == len(listed["v2"]) == 4
-    assert len(folder_names(built.b2, "v1")) == len(folder_names(built.b2, "v2")) == 4
+    assert len(folder_names(built.hub, "v1")) == len(folder_names(built.hub, "v2")) == 4
 
 
 def refuse(bt, match, **kw):
-    count = len(bt.b2.uploads)
-    other_b2 = kw.get("b2", bt.b2)
-    count_other = len(other_b2.uploads)
+    count = len(bt.hub.uploads)
+    other_hub = kw.get("hub", bt.hub)
+    count_other = len(other_hub.uploads)
     with pytest.raises(wr.ReleaseError, match=match) as e:
         publish(bt, **kw)
-    assert len(bt.b2.uploads) == count and len(other_b2.uploads) == count_other   # refused before it wrote
-    assert KEY not in str(e.value) and KEY_ID not in str(e.value)
+    assert len(bt.hub.uploads) == count and len(other_hub.uploads) == count_other   # refused before it wrote
+    assert STANDIN not in str(e.value)
 
 
 def test_publish_refuses_a_record_of_changed_files(built):
@@ -943,8 +1039,12 @@ def test_publish_refuses_a_source_tag_that_is_missing_or_at_another_commit(built
     refuse(built, "tag-source")
 
 
-def test_publish_refuses_a_key_for_another_bucket(built):
-    refuse(built, "another bucket", b2=FakeB2(buckets=(("other-bucket", "id2"),)))
+def test_publish_refuses_a_token_for_another_user(built):
+    refuse(built, "cannot write to", hub=FakeHub(user="someone-else"))
+
+
+def test_publish_refuses_a_read_only_token(built):
+    refuse(built, "cannot write to", hub=FakeHub(role="read"))
 
 
 def test_publish_refuses_a_release_file_that_changed_since_the_build(built):
@@ -953,37 +1053,32 @@ def test_publish_refuses_a_release_file_that_changed_since_the_build(built):
     refuse(built, "differs from its record")
 
 
-def test_publish_refuses_when_b2_reports_another_size_or_hash(built):
+def test_publish_refuses_when_the_hub_reports_another_size_or_hash(built):
     name = f"releases/v1/{built.recs[0]['file']}"
-    built.b2.report_wrong_sha1.add(name)
-    with pytest.raises(wr.ReleaseError, match="B2 reports"):
+    built.hub.wrong_sha.add(name)
+    with pytest.raises(wr.ReleaseError, match="the Hub reports"):
         publish(built)
-    assert "releases/index.html" not in built.b2.versions     # the tag is not listed
+    assert "v1" not in listed_tags(built.hub)     # the tag is not listed
 
 
 def test_publish_refuses_stray_files_in_the_tag_folder(built):
-    built.b2.versions["releases/v1/stray.txt"] = [{"data": b"x", "content_type": "x", "cache_control": None}]
+    built.hub.versions["releases/v1/stray.txt"] = [{"data": b"x"}]
     with pytest.raises(wr.ReleaseError, match="not in the records"):
         publish(built)
-    assert "releases/index.html" not in built.b2.versions
+    assert "v1" not in listed_tags(built.hub)
 
 
 def test_a_linked_file_that_does_not_download_with_its_bytes_is_not_listed(built):
-    def bad_fetch(urls):
-        return {u: (200, "x", b"wrong") for u in urls}
     with pytest.raises(wr.ReleaseError, match="did not serve"):
-        wr.publish_release(built.world, "v1", built.b2, built.git, fetch=bad_fetch, log=lambda *_: None,
-                           minutes=0, every=1, sleep=lambda n: None)
-    assert "releases/index.html" not in built.b2.versions
+        wr.publish_release(built.world, "v1", built.hub, built.git, fetch=served(built.hub, wrong=True),
+                           log=lambda *_: None, minutes=0, every=1, sleep=lambda n: None)
+    assert "v1" not in listed_tags(built.hub)
 
 
 def test_publish_fetches_only_the_linked_files_with_no_login(built):
     seen = []
-
-    def fetch(urls):
-        seen.extend(urls)
-        return served(built.b2)(urls)
-    wr.publish_release(built.world, "v1", built.b2, built.git, fetch=fetch, log=lambda *_: None,
+    fetch = served(built.hub, seen=seen)
+    wr.publish_release(built.world, "v1", built.hub, built.git, fetch=fetch, log=lambda *_: None,
                        minutes=0, every=1, sleep=lambda n: None)
     linked = sorted(r["file"] for r in built.recs if r["pictures"] == "linked")
     assert sorted(u.rsplit("/", 1)[1] for u in seen) == linked and len(linked) == 2
@@ -1045,16 +1140,16 @@ def test_main_reports_a_refusal_with_exit_code_one(world, capsys):
     assert wr.main(["build", "--world", str(world), "--content", "club", "--pictures", "packed", "--tag", "v1"]) == 0
 
 
-def test_the_dry_run_needs_no_key(world, capsys):
+def test_the_dry_run_needs_no_token(world, capsys):
     assert wr.main(["pictures", "--world", str(world)], environ={}) == 0
     assert "dry run" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("argv", [["pictures", "--apply"], ["publish", "--tag", "v1"]])
-def test_a_writing_subcommand_is_refused_without_the_key(world, capsys, argv):
+def test_a_writing_subcommand_is_refused_without_the_token(world, capsys, argv):
     assert wr.main([argv[0], "--world", str(world), *argv[1:]], environ={}) == 1
     err = capsys.readouterr().err
-    assert "B2_APPLICATION_KEY_ID" in err and "B2_APPLICATION_KEY" in err
+    assert "HF_TOKEN" in err
     assert not (world / "published").exists()
 
 
@@ -1063,36 +1158,36 @@ def test_the_push_flag_is_gone(world):
         wr.main(["pictures", "--world", str(world), "--push"])
 
 
-def test_no_output_record_or_file_holds_the_key_value(world, b2, capsys):
+def test_no_output_record_or_file_holds_the_token_value(world, hub, capsys):
     rc = wr.main(["pictures", "--world", str(world), "--apply"], environ=ENV,
-                 make_client=lambda settings, env: b2, fetch=served(b2))
+                 make_client=lambda settings, env: hub, fetch=served(hub))
     assert rc == 0
     out = capsys.readouterr()
     for text in (out.out, out.err, (world / "published/pictures.json").read_text(encoding="utf-8")):
-        assert KEY not in text and KEY_ID not in text
+        assert STANDIN not in text
     git(world, "add", "published")
     git(world, "commit", "-q", "-m", "r")
     build_all(world)
     for p in list(world.rglob("*.json")) + list(world.rglob("*.record.json")):
-        assert KEY not in p.read_text(encoding="utf-8", errors="replace")
-    for versions in b2.versions.values():
-        assert KEY.encode() not in versions[-1]["data"] and KEY_ID.encode() not in versions[-1]["data"]
+        assert STANDIN not in p.read_text(encoding="utf-8", errors="replace")
+    for versions in hub.versions.values():
+        assert STANDIN.encode() not in versions[-1]["data"]
 
 
-def test_main_removes_the_key_from_a_message_that_holds_it(world, capsys):
-    class Leaky(FakeB2):
-        def authorize(self):
-            raise wr.ReleaseError(f"the server said: {KEY_ID}:{KEY} is wrong")
+def test_main_removes_the_token_from_a_message_that_holds_it(world, capsys):
+    class Leaky(FakeHub):
+        def whoami(self):
+            raise wr.ReleaseError(f"the server said: {STANDIN} is wrong")
     rc = wr.main(["pictures", "--world", str(world), "--apply"], environ=ENV, make_client=lambda s, e: Leaky())
     err = capsys.readouterr().err
-    assert rc == 1 and KEY not in err and KEY_ID not in err and "is wrong" in err
+    assert rc == 1 and STANDIN not in err and "is wrong" in err
 
 
-def test_a_wrong_download_base_stops_pictures_before_any_upload(world, b2):
-    write_settings(world, lambda s: s["host"].update(download_base="https://example.com/file/" + BUCKET))
-    with pytest.raises(wr.ReleaseError, match="download_base"):
-        run_pictures(world, b2)
-    assert b2.uploads == [] and b2.mutations == 0
+def test_a_wrong_repository_stops_pictures_before_any_upload(world, hub):
+    write_settings(world, lambda s: s["host"].update(repository="not a repository"))
+    with pytest.raises(wr.ReleaseError, match="host.repository"):
+        run_pictures(world, hub)
+    assert hub.uploads == [] and hub.mutations == 0
 
 
 def test_the_digest_helpers_are_defined_once():
@@ -1102,84 +1197,74 @@ def test_the_digest_helpers_are_defined_once():
 
 # ---------------------------------------------------------------- fix wave: crash gap, verified marks, completeness
 
-def test_a_crash_between_upload_and_record_makes_no_duplicate_version(world, b2, monkeypatch):
+def test_a_crash_between_upload_and_record_makes_no_duplicate_version(world, hub, monkeypatch, one_per_commit):
     real = wr.write_record
     calls = []
 
     def crash_on_third(world_dir, record):
         calls.append(1)
         if len(calls) == 3:
-            raise RuntimeError("stopped after the upload, before the record")
+            raise RuntimeError("stopped after the commit, before the record")
         return real(world_dir, record)
     monkeypatch.setattr(wr, "write_record", crash_on_third)
     with pytest.raises(RuntimeError):
-        run_pictures(world, b2)
-    assert len(b2.uploads) == 3 and len(record_of(world)) == 2
+        run_pictures(world, hub)
+    assert len(hub.uploads) == 3 and len(record_of(world)) == 2
     monkeypatch.setattr(wr, "write_record", real)
-    run_pictures(world, b2)
-    assert len(b2.uploads) == 8 and len(set(b2.uploads)) == 8     # the third picture was not uploaded again
-    assert all(len(v) == 1 for v in b2.versions.values()) and len(record_of(world)) == 8
+    run_pictures(world, hub)
+    assert len(hub.uploads) == 8 and len(set(hub.uploads)) == 8     # the third picture was not uploaded again
+    assert all(len(v) == 1 for v in hub.versions.values() if v[0]["data"] != README_WITH_TAG.encode())
+    assert len(record_of(world)) == 8
 
 
-def test_a_changed_picture_is_still_uploaded_when_an_older_version_exists(world, b2):
-    run_pictures(world, b2)
+def test_a_changed_picture_is_still_uploaded_when_an_older_version_exists(world, hub):
+    run_pictures(world, hub)
     png(world / "art/n/aoife.png", (3, 3, 3, 255))
-    run_pictures(world, b2)
-    assert len(b2.versions["pictures/sprites/aoife/default/neutral.png"]) == 2
+    run_pictures(world, hub)
+    assert len(hub.versions["pictures/sprites/aoife/default/neutral.png"]) == 2
 
 
-def test_the_record_marks_each_address_verified_after_the_fetch_passes(world, b2):
-    run_pictures(world, b2)
+def test_the_record_marks_each_address_verified_after_the_fetch_passes(world, hub):
+    run_pictures(world, hub)
     assert all(e["verified"] is True for e in record_of(world).values())
     assert not any("replaced" in e for e in record_of(world).values())
 
 
-def test_a_failed_fetch_leaves_the_addresses_unverified_and_a_resumed_run_checks_them(world, b2):
-    bad = lambda urls: {u: (200, "x", b"wrong") for u in urls}
+def test_a_failed_fetch_leaves_the_addresses_unverified_and_a_resumed_run_checks_them(world, hub):
     with pytest.raises(wr.ReleaseError, match="did not serve"):
-        wr.cmd_pictures(world, apply=True, b2=b2, fetch=bad, minutes=0, every=1, sleep=lambda n: None,
-                        log=lambda *_: None, rng=random.Random(1))
+        wr.cmd_pictures(world, apply=True, hub=hub, fetch=served(hub, wrong=True), minutes=0, every=1,
+                        sleep=lambda n: None, log=lambda *_: None, rng=random.Random(1))
     assert all(e["verified"] is False for e in record_of(world).values())
     seen = []
-
-    def fetch(urls):
-        seen.extend(urls)
-        return served(b2)(urls)
-    b2.uploads.clear()
-    wr.cmd_pictures(world, apply=True, b2=b2, fetch=fetch, log=lambda *_: None, rng=random.Random(1))
-    assert b2.uploads == [] and len(seen) == 8                    # nothing uploaded again, all eight fetched
+    hub.uploads.clear()
+    wr.cmd_pictures(world, apply=True, hub=hub, fetch=served(hub, seen=seen), log=lambda *_: None,
+                    rng=random.Random(1))
+    assert hub.uploads == [] and len(seen) == 8                    # nothing uploaded again, all eight fetched
     assert all(e["verified"] is True for e in record_of(world).values())
 
 
-def test_a_broken_run_is_verified_by_the_resumed_run(world):
-    b2 = FakeB2(fail_at=6)
+def test_a_broken_run_is_verified_by_the_resumed_run(world, one_per_commit):
+    hub = FakeHub(fail_at=6)
     seen = []
     with pytest.raises(RuntimeError):
-        run_pictures(world, b2)
-    b2.fail_at = None
-
-    def fetch(urls):
-        seen.extend(urls)
-        return served(b2)(urls)
-    wr.cmd_pictures(world, apply=True, b2=b2, fetch=fetch, log=lambda *_: None, rng=random.Random(1))
+        run_pictures(world, hub)
+    hub.fail_at = None
+    wr.cmd_pictures(world, apply=True, hub=hub, fetch=served(hub, seen=seen), log=lambda *_: None,
+                    rng=random.Random(1))
     assert len(set(seen)) == 8                                   # the five uploaded before the break too
 
 
-def test_replaced_addresses_stay_in_the_sample_after_a_failed_fetch(world, b2):
-    run_pictures(world, b2)
+def test_replaced_addresses_stay_in_the_sample_after_a_failed_fetch(world, hub):
+    run_pictures(world, hub)
     png(world / "art/n/aoife.png", (50, 0, 0, 255))
-    bad = lambda urls: {u: (200, "x", b"wrong") for u in urls}
     with pytest.raises(wr.ReleaseError):
-        wr.cmd_pictures(world, apply=True, b2=b2, fetch=bad, minutes=0, every=1, sleep=lambda n: None,
-                        log=lambda *_: None, rng=random.Random(1))
+        wr.cmd_pictures(world, apply=True, hub=hub, fetch=served(hub, wrong=True), minutes=0, every=1,
+                        sleep=lambda n: None, log=lambda *_: None, rng=random.Random(1))
     rec = record_of(world)["sprites/aoife/default/neutral.png"]
     assert rec["verified"] is False and rec["replaced"] is True
     seen = []
-
-    def fetch(urls):
-        seen.extend(urls)
-        return served(b2)(urls)
-    wr.cmd_pictures(world, apply=True, b2=b2, fetch=fetch, log=lambda *_: None, rng=random.Random(1))
+    wr.cmd_pictures(world, apply=True, hub=hub, fetch=served(hub, seen=seen), log=lambda *_: None,
+                    rng=random.Random(1))
     assert BASE + "sprites/aoife/default/neutral.png" in seen
     assert record_of(world)["sprites/aoife/default/neutral.png"]["verified"] is True
 
@@ -1194,18 +1279,127 @@ def test_publish_refuses_a_tag_missing_a_variant(built, content, mode):
     with pytest.raises(wr.ReleaseError, match="lack these variants") as e:
         publish(built)
     assert f"{content}" in str(e.value) and mode in str(e.value)
-    assert not [n for n in built.b2.uploads if n.startswith("releases/")]   # refused before it wrote
+    assert not [n for n in built.hub.uploads if n.startswith("releases/")]   # refused before it wrote
 
 
 def test_an_already_done_tag_is_refused_when_a_remote_file_changed_or_is_missing(built):
     publish(built)
     name = f"releases/v1/{built.recs[0]['file']}"
-    built.b2.versions[name].append({"data": b"replaced", "content_type": "x", "cache_control": None})
-    built.b2.uploads.clear()
+    built.hub.versions[name].append({"data": b"replaced"})
+    built.hub.uploads.clear()
     with pytest.raises(wr.ReleaseError, match="differs"):
         publish(built)
-    assert built.b2.uploads == []
-    del built.b2.versions[name]
+    assert built.hub.uploads == []
+    del built.hub.versions[name]
     with pytest.raises(wr.ReleaseError, match="missing"):
         publish(built)
-    assert built.b2.uploads == []
+    assert built.hub.uploads == []
+
+
+# ---------------------------------------------------------------- second fix wave: the Hub host
+
+def test_every_commit_of_a_full_run_has_at_most_500_files_and_only_adds(world, hub):
+    run_pictures(world, hub)
+    git(world, "add", "published")
+    git(world, "commit", "-q", "-m", "r")
+    assert all(0 < len(c) <= 500 for c in hub.commits)
+    assert not hasattr(hub, "delete") and not hasattr(hub, "remove")
+    png(world / "art/n/aoife.png", (77, 0, 0, 255))
+    run_pictures(world, hub)
+    for path, versions in hub.versions.items():
+        assert versions                                           # nothing was ever removed
+    assert len(hub.versions["pictures/sprites/aoife/default/neutral.png"]) == 2
+
+
+def test_more_pictures_than_the_commit_limit_go_in_several_commits(world, hub, monkeypatch):
+    monkeypatch.setattr(wr, "FILES_PER_COMMIT", 3)
+    run_pictures(world, hub)
+    assert [len(c) for c in hub.commits] == [3, 3, 2]
+    assert len(record_of(world)) == 8
+
+
+def test_a_picture_with_no_sha256_from_the_hub_is_checked_by_its_fetched_bytes(world, one_per_commit, monkeypatch):
+    hub = FakeHub(no_sha="all")
+    real = wr.write_record
+    calls = []
+
+    def crash_on_third(world_dir, record):
+        calls.append(1)
+        if len(calls) == 3:
+            raise RuntimeError("stopped after the commit, before the record")
+        return real(world_dir, record)
+    monkeypatch.setattr(wr, "write_record", crash_on_third)
+    with pytest.raises(RuntimeError):
+        run_pictures(world, hub)
+    monkeypatch.setattr(wr, "write_record", real)
+    third = sorted(s.address for s in slots_of(world))[2]
+    seen = []
+    run_pictures(world, hub, fetch=served(hub, seen=seen))
+    assert BASE + third in seen                                    # the Hub gave no digest: its bytes were fetched
+    assert len(hub.uploads) == 8 and len(set(hub.uploads)) == 8    # and the third picture was not committed again
+
+
+def test_a_file_with_no_sha256_and_other_bytes_is_replaced_not_trusted(world):
+    hub = FakeHub(no_sha="all")
+    src = world / "art/menu_bg.png"
+    hub.versions["pictures/menu/background.png"] = [{"data": b"X" * src.stat().st_size}]   # same size, other bytes
+    run_pictures(world, hub)
+    assert len(hub.versions["pictures/menu/background.png"]) == 2
+    assert hub.newest("pictures/menu/background.png") == src.read_bytes()
+
+
+def test_publish_checks_a_release_file_with_no_hub_sha256_by_its_fetched_bytes(built):
+    built.hub.no_sha = {"all"}
+    seen = []
+    wr.publish_release(built.world, "v1", built.hub, built.git, fetch=served(built.hub, seen=seen),
+                       log=lambda *_: None, minutes=0, every=1, sleep=lambda n: None)
+    assert len(seen) >= 4 and all(u.startswith(RESOLVE + "releases/v1/") or u.startswith(BASE) for u in seen)
+    again = wr.publish_release(built.world, "v1", built.hub, built.git, fetch=served(built.hub),
+                               log=lambda *_: None, minutes=0, every=1, sleep=lambda n: None)
+    assert again == "already done"
+
+
+def test_a_stale_release_file_of_equal_size_with_no_hub_sha256_is_replaced_not_trusted(built):
+    built.hub.no_sha = {"all"}
+    name = f"releases/v1/{built.recs[0]['file']}"
+    built.hub.versions[name] = [{"data": b"x" * built.recs[0]["size"]}]    # same size, other bytes
+    wr.publish_release(built.world, "v1", built.hub, built.git, fetch=served(built.hub),
+                       log=lambda *_: None, minutes=0, every=1, sleep=lambda n: None)
+    assert built.hub.newest(name) == (built.world / "exports/releases/v1" / built.recs[0]["file"]).read_bytes()
+
+
+@pytest.mark.parametrize("readme", [None, "---\ntags:\n- other\n---\nx\n", "no block\n"])
+def test_pictures_apply_refuses_when_the_remote_readme_lacks_the_mature_tag(world, readme):
+    hub = FakeHub(readme=readme)
+    with pytest.raises(wr.ReleaseError, match="not-for-all-audiences"):
+        run_pictures(world, hub)
+    assert hub.uploads == [] and not (world / "published").exists()
+
+
+def test_the_mature_check_fetches_the_readme_with_no_login(world, hub):
+    seen_urls = []
+
+    def fetch(urls):
+        seen_urls.extend(urls)
+        return served(hub)(urls)
+    run_pictures(world, hub, fetch=fetch)
+    assert seen_urls[0] == RESOLVE + "README.md"
+
+
+def test_a_world_that_is_not_mature_needs_no_readme_tag(world):
+    write_settings(world, lambda s: s["host"].update(mature=False))
+    hub = FakeHub(readme=None)
+    run_pictures(world, hub)
+    assert len(record_of(world)) == 8
+
+
+def test_publish_refuses_a_missing_import_before_anything_else(world, capsys, monkeypatch):
+    real = wr.importlib.import_module
+
+    def missing(name, *a, **k):
+        if name == "PIL":
+            raise ImportError("no such package")
+        return real(name, *a, **k)
+    monkeypatch.setattr(wr.importlib, "import_module", missing)
+    assert wr.main(["publish", "--world", str(world), "--tag", "v1"], environ=ENV) == 1
+    assert "python -m pip install --user huggingface_hub Pillow" in capsys.readouterr().err
