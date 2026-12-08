@@ -320,7 +320,7 @@ class HubClient:
         self._token, self.repository, self.branch = token, repository, branch
         if api is None:
             from huggingface_hub import HfApi
-            api = HfApi()
+            api = HfApi(token=token)   # explicit: the package's own token lookup is never used
         self._api = api
 
     def _fail(self, what, exc):

@@ -1403,3 +1403,27 @@ def test_publish_refuses_a_missing_import_before_anything_else(world, capsys, mo
     monkeypatch.setattr(wr.importlib, "import_module", missing)
     assert wr.main(["publish", "--world", str(world), "--tag", "v1"], environ=ENV) == 1
     assert "python -m pip install --user huggingface_hub Pillow" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [["pictures", "--apply"], ["publish", "--tag", "v1"]])
+def test_other_hub_token_variables_and_cached_logins_are_never_used(world, capsys, monkeypatch, argv):
+    other = {"HUGGING_FACE_TOKEN": "another-account-value", "HUGGING_FACE_HUB_TOKEN": "another-account-value-2"}
+    for k, v in other.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("HF_TOKEN", raising=False)
+    assert wr.main([argv[0], "--world", str(world), *argv[1:]]) == 1       # the real environment, no stand-in
+    err = capsys.readouterr().err
+    assert "HF_TOKEN must be set" in err and not any(v in err for v in other.values())
+    with pytest.raises(wr.ReleaseError, match="HF_TOKEN must be set"):
+        wr.hub_from_env(settings_dict(), other)
+    assert not (world / "published").exists()
+    source = Path(wr.__file__).read_text(encoding="utf-8")
+    assert "HUGGING_FACE" not in source and "get_token" not in source
+
+
+def test_every_hub_call_passes_the_token_explicitly():
+    api = FakeApi({"README.md": (b"x", None), "pictures/a.png": (b"A", None)})
+    c = hub_client(api)
+    c.whoami(); c.commit([("a", b"x")], "m"); c.file_info(["README.md"]); c.list_files("pictures/"); c.read("README.md")
+    assert [n for n, _ in api.calls] == ["whoami", "create_commit", "get_paths_info", "list_repo_tree", "hf_hub_download"]
+    assert all(kw.get("token") == STANDIN for _, kw in api.calls)
