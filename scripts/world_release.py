@@ -397,9 +397,10 @@ def token_can_write(who: dict, repository: str) -> bool:
     owner = repository.split("/")[0]
     auth = (who.get("auth") or {}).get("accessToken") or {}
     role = auth.get("role")
-    own = owner == who.get("name") or owner in [o.get("name") for o in who.get("orgs") or []]
+    if owner != who.get("name"):
+        return False        # organization membership is no proof of write access; only the token owner's own repositories
     if role == "write":
-        return own
+        return True
     if role == "fineGrained":
         for scope in (auth.get("fineGrained") or {}).get("scoped") or []:
             entity = scope.get("entity") or {}
@@ -418,6 +419,10 @@ def require_repo_token(settings: dict, hub) -> None:
         raise ReleaseError(f"no token: set {TOKEN_VAR} to write to the repository")
     repository = settings["host"]["repository"]
     who = hub.whoami()
+    if repository.split("/")[0] != who.get("name"):
+        raise ReleaseError(f"the token (user {who.get('name')!r}) cannot write to {repository}: the repository is not "
+                           "owned by the token's own user, and organization membership is not accepted as proof of "
+                           "write access; use a repository under the token owner's own name")
     if not token_can_write(who, repository):
         raise ReleaseError(f"the token (user {who.get('name')!r}) cannot write to {repository}; "
                            "make a fine-grained token with write access to that repository")
@@ -784,7 +789,7 @@ def build_release(world_dir, content, pictures, tag, now=None) -> Path:
         sbtool.cmd_build(staging / "world.json", staging / "manifest.json", assets, out, False, False, False)
     finally:
         staging_ctx.cleanup()
-    problems = check_release_archive(out, pictures, base)
+    problems = check_release_archive(out, pictures, base, expect_links=bool(linked_kinds & {s.kind for s in slots}))
     if problems:
         out.unlink(missing_ok=True)
         raise ReleaseError("the release file failed its check and was removed:\n  " + "\n  ".join(problems))
@@ -802,8 +807,11 @@ def build_release(world_dir, content, pictures, tag, now=None) -> Path:
     return out
 
 
-def check_release_archive(path, mode, base) -> list[str]:
-    """Problems found re-reading a built archive; empty when it is sound."""
+def check_release_archive(path, mode, base, expect_links=True) -> list[str]:
+    """Problems found re-reading a built archive; empty when it is sound.
+
+    A linked build in which no picture falls under linked_kinds is a valid all-packed archive: its caller passes
+    expect_links=False."""
     problems = []
     with zipfile.ZipFile(path) as z:
         names = z.namelist()
@@ -846,7 +854,7 @@ def check_release_archive(path, mode, base) -> list[str]:
         for e in entries:
             if e["id"] not in used:
                 problems.append(f"manifest entry {e['id']} is not referenced by the world file")
-        if mode == "linked" and not links:
+        if mode == "linked" and expect_links and not links:
             problems.append("a linked file holds no link")
         for c in world.get("characters", []):
             if "cardId" in c:
@@ -1034,6 +1042,9 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
     if tag in listed:
         if {f["name"]: (f["size"], f["sha256"]) for f in listed[tag]} == _files_of(recs):
             on_hub = hub.list_files(folder)
+            extra = sorted(n[len(folder):] for n in set(on_hub) - {folder + n for n in by_name})
+            if extra:
+                raise ReleaseError(f"the folder {folder} holds files that are not in the records: {extra}")
             for name, rec in sorted(by_name.items()):
                 e = on_hub.get(folder + name)
                 if e is None:

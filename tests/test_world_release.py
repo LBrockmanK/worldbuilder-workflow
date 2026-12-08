@@ -299,7 +299,27 @@ def test_the_hub_client_is_not_made_without_the_token_variable():
 def test_require_repo_token_passes_for_a_token_that_can_write_to_the_repository(world, hub):
     wr.require_repo_token(wr.load_settings(world), hub)
     scoped = [{"entity": {"type": "dataset", "name": REPO}, "permissions": ["repo.content.read", "repo.write"]}]
-    wr.require_repo_token(wr.load_settings(world), FakeHub(user="elsewhere", role="fineGrained", scoped=scoped))
+    wr.require_repo_token(wr.load_settings(world), FakeHub(role="fineGrained", scoped=scoped))
+    namespace = [{"entity": {"type": "user", "name": "someowner"}, "permissions": ["repo.write"]}]
+    wr.require_repo_token(wr.load_settings(world), FakeHub(role="fineGrained", scoped=namespace))
+
+
+class OrgHub(FakeHub):
+    def whoami(self):
+        who = super().whoami()
+        who["orgs"] = [{"name": "someowner"}]     # a member of the repository's owner organization
+        return who
+
+
+@pytest.mark.parametrize("role,scoped", [
+    ("write", None),
+    ("fineGrained", [{"entity": {"type": "dataset", "name": REPO}, "permissions": ["repo.write"]}]),
+    ("fineGrained", [{"entity": {"type": "org", "name": "someowner"}, "permissions": ["repo.write"]}]),
+])
+def test_an_organization_repository_is_refused_even_for_a_member(world, role, scoped):
+    with pytest.raises(wr.ReleaseError, match="organization|own") as e:
+        wr.require_repo_token(wr.load_settings(world), OrgHub(user="member", role=role, scoped=scoped))
+    assert STANDIN not in str(e.value)
 
 
 def test_require_repo_token_is_refused_with_no_token(world):
@@ -1427,3 +1447,23 @@ def test_every_hub_call_passes_the_token_explicitly():
     c.whoami(); c.commit([("a", b"x")], "m"); c.file_info(["README.md"]); c.list_files("pictures/"); c.read("README.md")
     assert [n for n, _ in api.calls] == ["whoami", "create_commit", "get_paths_info", "list_repo_tree", "hf_hub_download"]
     assert all(kw.get("token") == STANDIN for _, kw in api.calls)
+
+
+def test_a_linked_build_with_nothing_to_link_is_a_valid_all_packed_archive(world):
+    write_settings(world, lambda s: s["pictures"].update(linked_kinds=[]))
+    git(world, "add", "release.json")
+    git(world, "commit", "-q", "-m", "no linked kinds")
+    out = wr.build_release(world, "club", "linked", "v1")
+    manifest, w, names, _ = read_archive(out)
+    assert len(manifest["bundledAssets"]) == 8 and not any(s.startswith("http") for _, s in wr._walk_strings(w))
+    assert wr.check_release_archive(out, "linked", BASE, expect_links=False) == []
+    assert any("holds no link" in p for p in wr.check_release_archive(out, "linked", BASE))   # the default still checks
+
+
+def test_an_extra_file_in_a_listed_tags_folder_makes_the_already_done_path_refuse(built):
+    publish(built)
+    built.hub.versions["releases/v1/stray.txt"] = [{"data": b"x"}]
+    built.hub.uploads.clear()
+    with pytest.raises(wr.ReleaseError, match="not in the records"):
+        publish(built)
+    assert built.hub.uploads == []
