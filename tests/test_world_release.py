@@ -1482,3 +1482,41 @@ def test_a_linked_file_with_nothing_to_link_publishes_with_a_picture_record_pres
     assert wr.publish_release(world, "v1", hub, gh, fetch=served(hub), log=lambda *_: None, minutes=0, every=1,
                               sleep=lambda n: None) == "published"
     assert len(folder_names(hub)) == 4
+
+
+def sprites_only_world(world, linked=("location",)):
+    for name in ("club", "gemini"):
+        pw = world / name / "world.json"
+        w = json.loads(pw.read_text(encoding="utf-8"))
+        w["locations"] = {}
+        w["mainMenuBackground"] = w["mainMenuBackgroundThumbnail"] = ""
+        pw.write_text(json.dumps(w), encoding="utf-8")
+    write_settings(world, lambda s: s["pictures"].update(linked_kinds=list(linked)))
+    git(world, "add", "release.json", "club", "gemini")
+    git(world, "commit", "-q", "-m", "sprites only")
+
+
+def test_a_kind_the_world_lacks_builds_all_packed_with_no_picture_record(world):
+    sprites_only_world(world)
+    assert not (world / "published").exists()
+    out = wr.build_release(world, "club", "linked", "v1")
+    manifest, w, _, _ = read_archive(out)
+    assert manifest["bundledAssets"] and not any(s.startswith("http") for _, s in wr._walk_strings(w))
+    rec = json.loads(out.with_suffix(".record.json").read_text(encoding="utf-8"))
+    assert rec["pictures_record_sha256"] is None
+
+
+def test_a_kind_the_world_lacks_records_no_dependency_on_a_present_picture_record(world, hub):
+    sprites_only_world(world)
+    (world / "published").mkdir()
+    rec_file = world / "published/pictures.json"
+    rec_file.write_text('{"pictures": {}}' + chr(10), encoding="utf-8")
+    git(world, "add", "published")
+    git(world, "commit", "-q", "-m", "record")
+    recs = build_all(world)
+    assert all(r["pictures_record_sha256"] is None for r in recs)
+    rec_file.write_text('{"pictures": {"x": {}}}' + chr(10), encoding="utf-8")     # the record changes after the build
+    commit = recs[0]["source_commit"]
+    gh = FakeGit(local_tags={"v1": commit}, remote_tags={"v1": commit})
+    assert wr.publish_release(world, "v1", hub, gh, fetch=served(hub), log=lambda *_: None, minutes=0, every=1,
+                              sleep=lambda n: None) == "published"

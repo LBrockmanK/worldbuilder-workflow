@@ -708,6 +708,8 @@ def build_release(world_dir, content, pictures, tag, now=None) -> Path:
     world = load_world(world_dir, settings, content)
     slots = picture_slots(world, world_dir)
     linked_kinds = set(settings["pictures"]["linked_kinds"]) if pictures == "linked" else set()
+    # the one predicate for 'this build links pictures': a slot of a listed kind exists in this world
+    has_links = bool(linked_kinds & {s.kind for s in slots})
     base = base_address(settings)
     out_dir = release_dir(world_dir, tag)
     stem = f"{settings['name']}_{content}_{pictures}_{tag}"
@@ -717,7 +719,7 @@ def build_release(world_dir, content, pictures, tag, now=None) -> Path:
             raise ReleaseError(f"refusing to build: {target} exists")
 
     pictures_record_sha256 = None
-    if linked_kinds:
+    if has_links:
         record = read_record(world_dir)
         for s in slots:
             if s.kind not in linked_kinds:
@@ -789,7 +791,7 @@ def build_release(world_dir, content, pictures, tag, now=None) -> Path:
         sbtool.cmd_build(staging / "world.json", staging / "manifest.json", assets, out, False, False, False)
     finally:
         staging_ctx.cleanup()
-    problems = check_release_archive(out, pictures, base, expect_links=bool(linked_kinds & {s.kind for s in slots}))
+    problems = check_release_archive(out, pictures, base, expect_links=has_links)
     if problems:
         out.unlink(missing_ok=True)
         raise ReleaseError("the release file failed its check and was removed:\n  " + "\n  ".join(problems))
