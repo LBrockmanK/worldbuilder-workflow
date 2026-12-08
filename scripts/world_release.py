@@ -84,18 +84,6 @@ SAMPLE_SIZE = 20
 
 # ------------------------------------------------------------------ helpers
 
-def sha256_bytes(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 class ReleaseError(Exception):
     """A refusal or validation failure; the message is shown to the operator."""
 
@@ -165,8 +153,10 @@ def load_settings(world_dir: Path) -> dict:
         if not BUCKET_NAME.match(host["bucket"]):
             raise ReleaseError(f"host.bucket {host['bucket']!r} is not a bucket name")
         base = host["download_base"]
-        if not (isinstance(base, str) and base.startswith("https://") and len(base) > 8):
-            raise ReleaseError("host.download_base must be an https:// address")
+        if not isinstance(base, str) or not re.fullmatch(
+                r"https://[a-z0-9-]+(\.[a-z0-9-]+)*\.backblazeb2\.com/file/" + re.escape(host["bucket"]), base.rstrip("/")):
+            raise ReleaseError("host.download_base must be https://<host>.backblazeb2.com/file/<bucket> "
+                               f"with the bucket {host['bucket']}")
         host["download_base"] = base.rstrip("/")
         check_component(s["pictures"]["prefix"], "pictures.prefix")
         check_component(s["releases"]["prefix"], "releases.prefix")
@@ -528,24 +518,37 @@ def sync_pictures(slots, record: dict, overrides=None) -> Plan:
 
 
 def apply_plan(plan: Plan, b2, settings: dict, world_dir, log=print) -> list[Item]:
-    """Upload each added or replaced picture and write the record after each, so a broken run resumes."""
+    """Upload each added or replaced picture and write the record after each, so a broken run resumes.
+
+    Before an upload the name is listed on B2: when its newest version already has the source's SHA-1 (a run stopped
+    after the upload and before the record), the picture is recorded without a second upload. New entries are
+    recorded as not yet verified anonymously."""
     record = read_record(world_dir)
     prefix = settings["pictures"]["prefix"]
     done = []
+    replaced = {i.address for i in plan.replace}
     for it in sorted(plan.add + plan.replace, key=lambda i: i.address):
-        b2.upload(f"{prefix}/{it.address}", it.source, "image/png", PICTURE_CACHE_CONTROL)
-        record[it.address] = {"sha256": it.sha256, "size": it.size,
-                              "uploaded": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        name = f"{prefix}/{it.address}"
+        have = next((f for f in b2.list_files(name) if f["name"] == name), None)
+        if have is not None and have["size"] == it.size and have["sha1"] == sha1_file(it.source):
+            log(f"{name} is already in the bucket with these bytes; recorded without an upload")
+        else:
+            b2.upload(name, it.source, "image/png", PICTURE_CACHE_CONTROL)
+        entry = {"sha256": it.sha256, "size": it.size, "verified": False,
+                 "uploaded": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        if it.address in replaced:
+            entry["replaced"] = True
+        record[it.address] = entry
         write_record(world_dir, record)
         done.append(it)
     return done
 
 
-def choose_sample(plan: Plan, rng=random) -> list[Item]:
-    """Twenty added addresses chosen at random, and every replaced address up to twenty."""
-    added = list(plan.add)
-    picked = rng.sample(added, min(SAMPLE_SIZE, len(added)))
-    return picked + list(plan.replace)[:SAMPLE_SIZE]
+def choose_sample(unverified: dict, rng=random) -> list[str]:
+    """From the addresses not yet verified: twenty chosen at random, and every replaced one up to twenty."""
+    new = sorted(a for a, e in unverified.items() if not e.get("replaced"))
+    changed = sorted(a for a, e in unverified.items() if e.get("replaced"))
+    return rng.sample(new, min(SAMPLE_SIZE, len(new))) + changed[:SAMPLE_SIZE]
 
 
 # ------------------------------------------------------------------ anonymous address checks
@@ -637,11 +640,19 @@ def cmd_pictures(world_dir, apply=False, overrides=None, b2=None, fetch=check_ad
         return plan
     require_bucket_key(settings, b2)
     done = apply_plan(plan, b2, settings, world_dir, log)
-    sample = [i for i in choose_sample(plan, rng) if i in done]
+    record = read_record(world_dir)
+    sources = {i.address: i.source for i in plan.add + plan.replace + plan.same}
+    unverified = {a: e for a, e in record.items() if e.get("verified") is False and a in sources}
     base = base_address(settings)
-    expected = {base + i.address: i.source.read_bytes() for i in sample}
+    expected = {base + a: sources[a].read_bytes() for a in choose_sample(unverified, rng)}
     if expected:
         result = wait_for_addresses(list(expected), expected, minutes, every, log, sleep, fetch)
+        good = [u[len(base):] for u, (st, _, eq, _) in result.items() if st == 200 and eq]
+        for a in good:
+            record[a]["verified"] = True
+            record[a].pop("replaced", None)
+        if good:
+            write_record(world_dir, record)
         bad = [u for u, (st, _, eq, _) in result.items() if not (st == 200 and eq)]
         if bad:
             raise ReleaseError(f"{len(bad)} sampled addresses did not serve the uploaded bytes: {bad[:3]}")
@@ -980,6 +991,11 @@ def publish_release(world_dir, tag, b2, run=default_run, fetch=check_addresses, 
         if r["pictures"] == "linked" and r.get("pictures_record_sha256") != current:
             raise ReleaseError(f"published/pictures.json differs from the one {r['file']} was built with; "
                                "build the files again")
+    have_variants = {(r["content"], r["pictures"]) for r in recs}
+    lacking = sorted((c, m) for c in settings["contents"] for m in ("linked", "packed") if (c, m) not in have_variants)
+    if lacking:
+        raise ReleaseError(f"the records of tag {tag} lack these variants: "
+                           + ", ".join(f"{c} {m}" for c, m in lacking) + "; build them first")
     commit = recs[0]["source_commit"]
     if remote_tag_commit(world_dir, tag, run) != commit:
         raise ReleaseError(f"the source repository does not hold the tag {tag} at the recorded commit {commit}; "
@@ -991,6 +1007,13 @@ def publish_release(world_dir, tag, b2, run=default_run, fetch=check_addresses, 
     listed = parse_index((b2.read(index) or b"").decode("utf-8"))
     if tag in listed:
         if {f["name"]: (f["size"], f["sha256"]) for f in listed[tag]} == _files_of(recs):
+            on_b2 = {f["name"]: f for f in b2.list_files(tag_folder(settings, tag))}
+            for name, rec in sorted(by_name.items()):
+                e = on_b2.get(tag_folder(settings, tag) + name)
+                if e is None:
+                    raise ReleaseError(f"{name} of the listed tag {tag} is missing from the bucket")
+                if e["size"] != rec["size"] or e["sha1"] != sha1_file(d / name):
+                    raise ReleaseError(f"{name} of the listed tag {tag} in the bucket differs from the records")
             log(f"release {tag} is already published with these files")
             return "already done"
         raise ReleaseError(f"the index lists {tag} and it differs from the records; "

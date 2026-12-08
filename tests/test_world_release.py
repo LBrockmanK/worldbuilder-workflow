@@ -237,7 +237,10 @@ def test_settings_have_the_b2_shape(world):
     (lambda s: s["host"].update(kind="github"), "host.kind"),
     (lambda s: s["host"].pop("bucket"), "malformed"),
     (lambda s: s["host"].update(bucket="Bad Bucket"), "bucket"),
-    (lambda s: s["host"].update(download_base="http://f000.backblazeb2.com/file/x"), "download_base"),
+    (lambda s: s["host"].update(download_base="http://f000.backblazeb2.com/file/" + BUCKET), "download_base"),
+    (lambda s: s["host"].update(download_base="https://example.com/file/" + BUCKET), "download_base"),
+    (lambda s: s["host"].update(download_base="https://f000.backblazeb2.com/file/another-bucket-zzz"), "download_base"),
+    (lambda s: s["host"].update(download_base="https://f000.backblazeb2.com"), "download_base"),
     (lambda s: s["pictures"].update(prefix="a/b"), "not plain letters"),
     (lambda s: s["releases"].update(prefix="pictures"), "different"),
     (lambda s: s["pictures"].update(linked_kinds=["video"]), "linked_kinds"),
@@ -593,18 +596,16 @@ def test_metadata_keys_counts_names(tmp_path):
     assert counts == {"Comment": 1}
 
 
-def test_the_sample_is_twenty_random_new_addresses_and_every_replaced_one_up_to_twenty():
-    mk = lambda n: wr.Item(f"a{n}", Path("x"), "d", 1)
-    plan = wr.Plan(add=[mk(n) for n in range(30)], replace=[mk(100 + n) for n in range(3)])
-    picked = wr.choose_sample(plan, random.Random(5))
-    names = [i.address for i in picked]
-    assert len(names) == 23 and len(set(names)) == 23
-    assert {"a100", "a101", "a102"} <= set(names)
-    assert len([n for n in names if n in {f"a{k}" for k in range(30)}]) == 20
-    many = wr.Plan(add=[], replace=[mk(n) for n in range(30)])
+def test_the_sample_is_twenty_random_unverified_addresses_and_every_replaced_one_up_to_twenty():
+    unverified = {f"a{n}": {"verified": False} for n in range(30)}
+    unverified.update({f"r{n}": {"verified": False, "replaced": True} for n in range(3)})
+    picked = wr.choose_sample(unverified, random.Random(5))
+    assert len(picked) == 23 and len(set(picked)) == 23 and {"r0", "r1", "r2"} <= set(picked)
+    assert len([n for n in picked if n.startswith("a")]) == 20
+    many = {f"r{n}": {"verified": False, "replaced": True} for n in range(30)}
     assert len(wr.choose_sample(many, random.Random(5))) == 20
-    small = wr.Plan(add=[mk(n) for n in range(5)])
-    assert len(wr.choose_sample(small, random.Random(5))) == 5
+    assert len(wr.choose_sample({f"a{n}": {"verified": False} for n in range(5)}, random.Random(5))) == 5
+    assert wr.choose_sample({}, random.Random(5)) == []
 
 
 def test_the_run_fetches_the_sample_with_no_login_and_fails_when_bytes_differ(world, b2):
@@ -1085,3 +1086,126 @@ def test_main_removes_the_key_from_a_message_that_holds_it(world, capsys):
     rc = wr.main(["pictures", "--world", str(world), "--apply"], environ=ENV, make_client=lambda s, e: Leaky())
     err = capsys.readouterr().err
     assert rc == 1 and KEY not in err and KEY_ID not in err and "is wrong" in err
+
+
+def test_a_wrong_download_base_stops_pictures_before_any_upload(world, b2):
+    write_settings(world, lambda s: s["host"].update(download_base="https://example.com/file/" + BUCKET))
+    with pytest.raises(wr.ReleaseError, match="download_base"):
+        run_pictures(world, b2)
+    assert b2.uploads == [] and b2.mutations == 0
+
+
+def test_the_digest_helpers_are_defined_once():
+    source = Path(wr.__file__).read_text(encoding="utf-8")
+    assert source.count("def sha256_file(") == 1 and source.count("def sha256_bytes(") == 1
+
+
+# ---------------------------------------------------------------- fix wave: crash gap, verified marks, completeness
+
+def test_a_crash_between_upload_and_record_makes_no_duplicate_version(world, b2, monkeypatch):
+    real = wr.write_record
+    calls = []
+
+    def crash_on_third(world_dir, record):
+        calls.append(1)
+        if len(calls) == 3:
+            raise RuntimeError("stopped after the upload, before the record")
+        return real(world_dir, record)
+    monkeypatch.setattr(wr, "write_record", crash_on_third)
+    with pytest.raises(RuntimeError):
+        run_pictures(world, b2)
+    assert len(b2.uploads) == 3 and len(record_of(world)) == 2
+    monkeypatch.setattr(wr, "write_record", real)
+    run_pictures(world, b2)
+    assert len(b2.uploads) == 8 and len(set(b2.uploads)) == 8     # the third picture was not uploaded again
+    assert all(len(v) == 1 for v in b2.versions.values()) and len(record_of(world)) == 8
+
+
+def test_a_changed_picture_is_still_uploaded_when_an_older_version_exists(world, b2):
+    run_pictures(world, b2)
+    png(world / "art/n/aoife.png", (3, 3, 3, 255))
+    run_pictures(world, b2)
+    assert len(b2.versions["pictures/sprites/aoife/default/neutral.png"]) == 2
+
+
+def test_the_record_marks_each_address_verified_after_the_fetch_passes(world, b2):
+    run_pictures(world, b2)
+    assert all(e["verified"] is True for e in record_of(world).values())
+    assert not any("replaced" in e for e in record_of(world).values())
+
+
+def test_a_failed_fetch_leaves_the_addresses_unverified_and_a_resumed_run_checks_them(world, b2):
+    bad = lambda urls: {u: (200, "x", b"wrong") for u in urls}
+    with pytest.raises(wr.ReleaseError, match="did not serve"):
+        wr.cmd_pictures(world, apply=True, b2=b2, fetch=bad, minutes=0, every=1, sleep=lambda n: None,
+                        log=lambda *_: None, rng=random.Random(1))
+    assert all(e["verified"] is False for e in record_of(world).values())
+    seen = []
+
+    def fetch(urls):
+        seen.extend(urls)
+        return served(b2)(urls)
+    b2.uploads.clear()
+    wr.cmd_pictures(world, apply=True, b2=b2, fetch=fetch, log=lambda *_: None, rng=random.Random(1))
+    assert b2.uploads == [] and len(seen) == 8                    # nothing uploaded again, all eight fetched
+    assert all(e["verified"] is True for e in record_of(world).values())
+
+
+def test_a_broken_run_is_verified_by_the_resumed_run(world):
+    b2 = FakeB2(fail_at=6)
+    seen = []
+    with pytest.raises(RuntimeError):
+        run_pictures(world, b2)
+    b2.fail_at = None
+
+    def fetch(urls):
+        seen.extend(urls)
+        return served(b2)(urls)
+    wr.cmd_pictures(world, apply=True, b2=b2, fetch=fetch, log=lambda *_: None, rng=random.Random(1))
+    assert len(set(seen)) == 8                                   # the five uploaded before the break too
+
+
+def test_replaced_addresses_stay_in_the_sample_after_a_failed_fetch(world, b2):
+    run_pictures(world, b2)
+    png(world / "art/n/aoife.png", (50, 0, 0, 255))
+    bad = lambda urls: {u: (200, "x", b"wrong") for u in urls}
+    with pytest.raises(wr.ReleaseError):
+        wr.cmd_pictures(world, apply=True, b2=b2, fetch=bad, minutes=0, every=1, sleep=lambda n: None,
+                        log=lambda *_: None, rng=random.Random(1))
+    rec = record_of(world)["sprites/aoife/default/neutral.png"]
+    assert rec["verified"] is False and rec["replaced"] is True
+    seen = []
+
+    def fetch(urls):
+        seen.extend(urls)
+        return served(b2)(urls)
+    wr.cmd_pictures(world, apply=True, b2=b2, fetch=fetch, log=lambda *_: None, rng=random.Random(1))
+    assert BASE + "sprites/aoife/default/neutral.png" in seen
+    assert record_of(world)["sprites/aoife/default/neutral.png"]["verified"] is True
+
+
+@pytest.mark.parametrize("content,mode", [("club", "linked"), ("club", "packed"), ("gemini", "linked"), ("gemini", "packed")])
+def test_publish_refuses_a_tag_missing_a_variant(built, content, mode):
+    d = built.world / "exports/releases/v1"
+    rec = next(p for p in d.glob("*.record.json") if f"_{content}_{mode}_" in p.name)
+    sb = d / json.loads(rec.read_text(encoding="utf-8"))["file"]
+    rec.unlink()
+    sb.unlink()
+    with pytest.raises(wr.ReleaseError, match="lack these variants") as e:
+        publish(built)
+    assert f"{content}" in str(e.value) and mode in str(e.value)
+    assert not [n for n in built.b2.uploads if n.startswith("releases/")]   # refused before it wrote
+
+
+def test_an_already_done_tag_is_refused_when_a_remote_file_changed_or_is_missing(built):
+    publish(built)
+    name = f"releases/v1/{built.recs[0]['file']}"
+    built.b2.versions[name].append({"data": b"replaced", "content_type": "x", "cache_control": None})
+    built.b2.uploads.clear()
+    with pytest.raises(wr.ReleaseError, match="differs"):
+        publish(built)
+    assert built.b2.uploads == []
+    del built.b2.versions[name]
+    with pytest.raises(wr.ReleaseError, match="missing"):
+        publish(built)
+    assert built.b2.uploads == []
