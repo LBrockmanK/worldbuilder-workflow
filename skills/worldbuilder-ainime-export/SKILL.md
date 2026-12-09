@@ -171,7 +171,7 @@ Every season carries one key per declared segment name (standard 1 in `standards
 
 **`eventCalendarSummary`** (optional) — Prose overview of the event calendar for LLM reference. Summarize the festival calendar and its emotional rhythms after all events are written.
 
-**`storyTriggers[]` (calendar events)** — Which events sit on the calendar, and which character events return with a written justification, is set by standard 2 in `standards.md`, which also sets the `playerBlurb` and `recurrence` every event carries. See `calendar.md` for how to derive `triggerOnDay` and `recurrence` from the timing language that opens each event note's What Happens section, and how to write effective `promptInjection` and `playerBlurb` content.
+**`storyTriggers[]` (calendar events)** — Which events sit on the calendar, and which character events return with a written justification, is set by standard 2 in `standards.md`, which also sets the `recurrence` every event carries and the `playerBlurb` every event the player can see carries (an event hidden from the player needs none). See `calendar.md` for how to derive `triggerOnDay` and `recurrence` from the timing language that opens each event note's What Happens section, and how to write effective `promptInjection` and `playerBlurb` content.
 
 ```json
 {
@@ -186,7 +186,7 @@ Every season carries one key per declared segment name (standard 1 in `standards
 }
 ```
 
-**`playerBlurb`** (string) — The player sees each upcoming event's `name` and `playerBlurb` on the in-game calendar; the `promptInjection` stays private. **`recurrence`** (string) — `once`, `yearly`, `seasonal`, `weekly`, or `interval` with `recurrenceIntervalDays`. The older boolean `recurring` is read by the platform only when `recurrence` is absent; the export writes `recurrence`.
+**`playerBlurb`** (string) — The player sees each upcoming event's `name` and `playerBlurb` on the in-game calendar; the `promptInjection` stays private. An event with `hiddenFromPlayer: true` is not on the calendar and needs no `playerBlurb`. **`recurrence`** (string) — `once`, `yearly`, `seasonal`, `weekly`, or `interval` with `recurrenceIntervalDays`. The older boolean `recurring` is read by the platform only when `recurrence` is absent; the export writes `recurrence`.
 
 Every trigger declares a `kind`, and a `character` trigger also carries a `justification`. Both are audit-only keys that the build strips (standard 2 in `standards.md`).
 
