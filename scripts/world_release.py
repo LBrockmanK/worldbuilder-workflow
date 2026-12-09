@@ -366,6 +366,14 @@ class HubClient:
                                               [self._token]))
             self._fail("commit", exc)
         if parent_commit is not None:
+            # Guard 1: the package's pre-upload step sets `_remote_oid` (a private attribute of the pinned
+            # huggingface_hub 1.31.0) on an add whose path already exists on the Hub, and create_commit then drops
+            # the add when it equals the local file. An add with `_remote_oid` set may have been dropped as a no-op,
+            # with no parent check, even when the history looks like a fresh child of `parent_commit`.
+            if any(getattr(op, "_remote_oid", None) is not None for op in ops):
+                raise ReleaseError(f"this call made no commit on top of revision {parent_commit}: the file already "
+                                   "existed on the Hub when the commit was prepared (an identical file may have been "
+                                   "committed meanwhile); nothing was committed by this call")
             self._require_new_child(getattr(info, "oid", None), parent_commit)
 
     def _require_new_child(self, oid, parent_commit) -> None:

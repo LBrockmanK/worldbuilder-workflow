@@ -1675,3 +1675,30 @@ def test_readme_apply_reports_a_refusal_not_success_when_the_commit_was_a_no_op(
     with pytest.raises(wr.ReleaseError, match="made no commit"):
         run_readme(world, hub, log=logged.append)
     assert not any("committed the first" in str(m) for m in logged)
+
+
+def test_a_no_op_that_is_a_direct_child_of_the_checked_head_is_refused():
+    """Another writer commits the identical README C on top of P; create_commit drops our add and returns C."""
+    class DirectChildApi(FakeApi):
+        def create_commit(self, **kw):
+            self.calls.append(("create_commit", kw))
+            for op in kw["operations"]:
+                op._remote_oid = "oid1"      # the pre-upload step sets it when the path exists on the Hub (_local_oid is computed by the package, so the test cannot set it)
+            return SimpleNamespace(oid="C")
+
+        def list_repo_commits(self, repo_id, **kw):
+            return [SimpleNamespace(commit_id="C"), SimpleNamespace(commit_id="P")]
+    with pytest.raises(wr.ReleaseError, match="nothing was committed by this call"):
+        hub_client(DirectChildApi()).commit([("README.md", b"x")], "m", parent_commit="P")
+
+
+def test_a_real_commit_with_no_remote_oid_is_accepted():
+    class GoodApi(FakeApi):
+        def create_commit(self, **kw):
+            self.calls.append(("create_commit", kw))
+            assert all(op._remote_oid is None for op in kw["operations"])
+            return SimpleNamespace(oid="N")
+
+        def list_repo_commits(self, repo_id, **kw):
+            return [SimpleNamespace(commit_id="N"), SimpleNamespace(commit_id="P")]
+    hub_client(GoodApi()).commit([("README.md", b"x")], "m", parent_commit="P")
