@@ -15,6 +15,7 @@ token is read only from the environment variable HF_TOKEN, and its value is neve
 line or an error message.
 
 Usage:
+    python world_release.py readme --world W [--apply]
     python world_release.py pictures --world W [--apply] [--override ADDRESS=FILE ...]
     python world_release.py build --world W --content NAME --pictures linked|packed --tag TAG
     python world_release.py tag-source --world W --tag TAG
@@ -26,6 +27,8 @@ file's name:
     locations/<location entry name>.png
     menu/background.png    menu/thumbnail.png
 
+`readme` commits the repository's first README.md (the empty, tagged form that `publish` later replaces), so the
+mature-tag check of `pictures --apply` can pass on a new repository. It refuses when a README.md already exists.
 `pictures` commits each added or replaced picture to <pictures prefix>/<address> in a Hugging Face dataset repository
 (at most 500 files per commit) and records it in published/pictures.json (address, SHA-256, size, upload time), tracked
 in the source repository. `publish` commits the files of one tag to <releases prefix>/<tag>/, one commit per file, and
@@ -608,6 +611,28 @@ def origin_repository(world_dir: Path, run=default_run) -> str:
     return f"{m.group(1)}/{m.group(2)}"
 
 
+# ------------------------------------------------------------------ readme command
+
+def cmd_readme(world_dir, apply=False, hub=None, fetch=check_addresses, log=print) -> str:
+    """Commit the repository's first README.md: the form `publish` writes for an empty list, which `publish` later
+    replaces. Only an add operation is made; a repository that already holds a README.md is refused, nothing written."""
+    settings = load_settings(Path(world_dir))
+    repository = settings["host"]["repository"]
+    text = render_readme(settings, {})
+    if not apply:
+        log(f"dry run: would commit the first {README} of {repository} (tag {MATURE_TAG}: "
+            f"{'yes' if settings['host']['mature'] else 'no'}); nothing committed (pass --apply to commit)")
+        return text
+    require_repo_token(settings, hub)
+    if README in hub.file_info([README]):
+        raise ReleaseError(f"{repository} already has a {README}; nothing written")
+    hub.commit([(README, text.encode("utf-8"))], f"Add {README}")
+    require_mature_readme(settings, fetch)
+    log(f"committed the first {README} of {repository}; served with no login it carries the tag {MATURE_TAG}"
+        if settings["host"]["mature"] else f"committed the first {README} of {repository}")
+    return text
+
+
 # ------------------------------------------------------------------ pictures command
 
 def metadata_keys(paths) -> Counter:
@@ -1099,6 +1124,9 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
 def main(argv=None, environ=None, make_client=None, fetch=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("readme", help="commit the repository's first README.md")
+    r.add_argument("--world", type=Path, required=True)
+    r.add_argument("--apply", action="store_true", help="commit (default: say what would be done)")
     s = sub.add_parser("pictures", help="commit the linked pictures to the repository")
     s.add_argument("--world", type=Path, required=True)
     s.add_argument("--apply", action="store_true", help="commit (default: print the plan)")
@@ -1124,7 +1152,10 @@ def main(argv=None, environ=None, make_client=None, fetch=None) -> int:
     make_client = make_client or (lambda settings, e: hub_from_env(settings, e))
     extra = {"fetch": fetch} if fetch else {}
     try:
-        if a.cmd == "pictures":
+        if a.cmd == "readme":
+            client = make_client(load_settings(a.world), env) if a.apply else None
+            cmd_readme(a.world, a.apply, client, **extra)
+        elif a.cmd == "pictures":
             overrides = {}
             for o in a.override:
                 addr, _, f = o.partition("=")

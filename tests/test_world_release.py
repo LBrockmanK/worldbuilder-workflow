@@ -1520,3 +1520,57 @@ def test_a_kind_the_world_lacks_records_no_dependency_on_a_present_picture_recor
     gh = FakeGit(local_tags={"v1": commit}, remote_tags={"v1": commit})
     assert wr.publish_release(world, "v1", hub, gh, fetch=served(hub), log=lambda *_: None, minutes=0, every=1,
                               sleep=lambda n: None) == "published"
+
+
+# ---------------------------------------------------------------- readme command
+
+def run_readme(world, hub, **kw):
+    kw.setdefault("log", lambda *_: None)
+    kw.setdefault("fetch", served(hub))
+    return wr.cmd_readme(world, apply=True, hub=hub, **kw)
+
+
+def test_readme_is_committed_once_when_the_repository_has_none(world):
+    hub = FakeHub(readme=None)
+    text = run_readme(world, hub)
+    expected = wr.render_readme(wr.load_settings(world), {})
+    assert hub.commits == [["README.md"]] and hub.newest("README.md") == expected.encode("utf-8")
+    assert text == expected and wr.readme_has_tag(expected, MATURE) and wr.parse_readme(expected) == {}
+
+
+def test_readme_is_refused_and_nothing_committed_when_one_exists(world):
+    hub = FakeHub()
+    with pytest.raises(wr.ReleaseError, match="already has a README.md"):
+        run_readme(world, hub)
+    assert hub.commits == [] and hub.mutations == 0 and hub.newest("README.md") == README_WITH_TAG.encode()
+
+
+def test_readme_dry_run_commits_nothing_and_needs_no_token(world, capsys):
+    hub = FakeHub(readme=None)
+    wr.cmd_readme(world, apply=False, hub=hub)
+    assert hub.mutations == 0 and "dry run" in capsys.readouterr().out
+    assert wr.main(["readme", "--world", str(world)], environ={}) == 0
+
+
+def test_readme_confirms_the_tag_served_with_no_login(world):
+    hub = FakeHub(readme=None)
+    with pytest.raises(wr.ReleaseError, match="not-for-all-audiences"):
+        run_readme(world, hub, fetch=lambda urls: {u: (404, "", b"") for u in urls})
+
+
+def test_readme_is_refused_for_a_token_of_another_user(world):
+    hub = FakeHub(user="someoneelse", readme=None)
+    with pytest.raises(wr.ReleaseError, match="cannot write"):
+        run_readme(world, hub)
+    assert hub.mutations == 0
+
+
+def test_readme_needs_the_token_and_never_prints_it(world, capsys):
+    assert wr.main(["readme", "--world", str(world), "--apply"], environ={}) == 1
+    assert "HF_TOKEN" in capsys.readouterr().err
+    hub = FakeHub(readme=None)
+    rc = wr.main(["readme", "--world", str(world), "--apply"], environ=ENV,
+                 make_client=lambda s, e: hub, fetch=served(hub))
+    out = capsys.readouterr()
+    assert rc == 0 and hub.commits == [["README.md"]]
+    assert STANDIN not in out.out and STANDIN not in out.err and STANDIN.encode() not in hub.newest("README.md")
