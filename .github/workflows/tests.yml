@@ -14,7 +14,9 @@ jobs:
         with:
           python-version: '3.12'
       # pyyaml: scripts/create_project_docs.py imports yaml, and tests/test_create_project_docs.py exercises it.
-      - run: python -m pip install pytest pyyaml
+      # pillow: scripts/world_release.py (the release command) converts pictures and reads PNG metadata with it.
+      # huggingface_hub: the release command's client for the Hugging Face Hub (imported only by that command).
+      - run: python -m pip install pytest pyyaml pillow huggingface_hub
       - run: python -m pytest tests -q
   skill-lint:
     # doodle-lint over this repo's skills. Strict: warnings fail the

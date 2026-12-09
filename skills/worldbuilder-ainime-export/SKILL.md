@@ -97,6 +97,8 @@ Fields the script does not cover (characters, lore entries, calendar events) are
 
 **Build the archive last.** After the checks in `export-procedure.md` pass, build as `export-procedure.md` section 7 gives. The tool refuses to overwrite an existing archive, so a build always lands under a new name. An edit that stops at `world.json` has changed nothing the platform will see until the archive is rebuilt.
 
+**World repositories.** A world kept as a world repository builds its releases per content version and picture mode with `scripts/world_release.py`; `release-procedure.md` gives the steps.
+
 ---
 
 ## Setting and Adventure Fields
