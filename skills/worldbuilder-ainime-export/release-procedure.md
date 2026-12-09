@@ -18,7 +18,7 @@ The command names no world, account or repository. All of that is in `release.js
 ```json
 {
   "name": "My-World",
-  "contents": {"club": {"world_file": "club/world.json"}, "gemini": {"world_file": "gemini/world.json"}},
+  "contents": {"club": {"world_file": "club/world.json"}, "extended": {"world_file": "extended/world.json"}},
   "host": {"kind": "huggingface", "repository": "OWNER/NAME", "branch": "main", "mature": true},
   "pictures": {"prefix": "pictures", "linked_kinds": ["sprite", "location", "menu"]},
   "releases": {"prefix": "releases"},
@@ -27,7 +27,7 @@ The command names no world, account or repository. All of that is in `release.js
     "description": "A longer description of the world.",
     "attributions": ["Music by NAME."],
     "license": {"id": "cc-by-nc-4.0"},
-    "versions": {"club": "One line on this content version.", "gemini": "One line on this content version."}
+    "versions": {"club": "One line on this content version.", "extended": "One line on this content version."}
   }
 }
 ```

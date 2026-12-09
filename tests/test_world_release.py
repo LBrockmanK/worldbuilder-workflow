@@ -2285,6 +2285,15 @@ REFUSALS = [
     ("versions missing with two versions", _s(lambda s: s["card"].pop("versions")), "versions"),
     ("versions names an unknown version", _s(lambda s: s["card"]["versions"].update(other="x")), "versions"),
     ("versions line empty", _s(lambda s: s["card"]["versions"].update(club=" ")), "versions"),
+    ("versions null", _s(lambda s: s["card"].update(versions=None)), "versions"),
+    ("license id with a trailing newline", _s(lambda s: s["card"].update(license={"id": "custom\n"})), "license"),
+    ("license name with a trailing newline",
+     _s(lambda s: s["card"].update(license={"name": "custom\n", "link": "https://a.invalid/x"})), "license"),
+    ("license link with a trailing newline",
+     _s(lambda s: s["card"].update(license={"name": "custom", "link": "https://example.invalid/license\n"})),
+     "license"),
+    ("license link with no host",
+     _s(lambda s: s["card"].update(license={"name": "custom", "link": "https:///x"})), "license"),
     ("worldName missing", _w(lambda w: w.pop("worldName")), "worldName"),
     ("settingSummary empty", _w(lambda w: w.update(settingSummary="")), "settingSummary"),
     ("genre missing", _w(lambda w: w.pop("genre")), "genre"),
@@ -2699,3 +2708,16 @@ def test_an_optional_card_part_that_is_absent_does_not_stop_publish(built):
     write_settings(built.world, lambda s: s["card"].update(art_model="x") or [s["card"].pop(k) for k in
                                                                               ("description", "attributions", "license")])
     assert publish(built) == "published" and "A longer description" not in readme_text(built)
+
+
+def test_a_null_versions_is_refused_on_a_one_version_world_too(world):
+    def edit(s):
+        s["contents"] = {"club": s["contents"]["club"]}
+        s["card"] = {"art_model": "x", "versions": None}
+    write_settings(world, edit)
+    with pytest.raises(wr.ReleaseError, match="versions"):
+        card_of(world)
+    hub = FakeHub(readme=None)
+    with pytest.raises(wr.ReleaseError, match="versions"):
+        run_readme(world, hub)
+    assert hub.commits == [] and hub.mutations == 0

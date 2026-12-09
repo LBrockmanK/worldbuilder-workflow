@@ -220,9 +220,9 @@ def load_world(world_dir: Path, settings: dict, content: str) -> dict:
 
 CARD_KEYS = ("art_model", "description", "attributions", "license", "versions")
 WORLD_CARD_FIELDS = ("worldName", "settingSummary", "genre", "authorCredit")
-LICENSE_ID = re.compile(r"^[a-z0-9.+-]+$")
-LICENSE_NAME = re.compile(r"^[a-z0-9.-]+$")
-LICENSE_LINK = re.compile(r"^https?://\S+$")
+LICENSE_ID = re.compile(r"[a-z0-9.+-]+")
+LICENSE_NAME = re.compile(r"[a-z0-9.-]+")
+LICENSE_LINK = re.compile(r"https?://\S+")
 
 
 def _card_text(value, what: str, one_line=False) -> str:
@@ -246,15 +246,16 @@ def _check_license(value) -> dict:
     if not isinstance(value, dict):
         raise ReleaseError(f'{what} must be {{"id": ...}} or {{"name": ..., "link": ...}}')
     if set(value) == {"id"}:
-        if not isinstance(value["id"], str) or not LICENSE_ID.match(value["id"]):
+        if not isinstance(value["id"], str) or not LICENSE_ID.fullmatch(value["id"]):
             raise ReleaseError(f"{what}.id must be a Hugging Face licence id: lowercase letters, digits, dots, "
                                "hyphens and plus signs")
         return {"id": value["id"]}
     if set(value) == {"name", "link"}:
-        if not isinstance(value["name"], str) or not LICENSE_NAME.match(value["name"]):
+        if not isinstance(value["name"], str) or not LICENSE_NAME.fullmatch(value["name"]):
             raise ReleaseError(f"{what}.name must be lowercase letters, digits, dots and hyphens only (the Hub "
                                "accepts no other form)")
-        if not isinstance(value["link"], str) or not LICENSE_LINK.match(value["link"]):
+        if not isinstance(value["link"], str) or not LICENSE_LINK.fullmatch(value["link"]) or \
+                not urllib.parse.urlsplit(value["link"]).hostname:
             raise ReleaseError(f"{what}.link must be one http or https address with no space")
         return {"name": value["name"], "link": value["link"]}
     raise ReleaseError(f'{what} must be exactly {{"id": ...}} or exactly {{"name": ..., "link": ...}}')
@@ -285,6 +286,8 @@ def load_card(world_dir: Path, settings: dict):
     if "license" in block:
         card["license"] = _check_license(block["license"])
     versions = block.get("versions")
+    if "versions" in block and versions is None:
+        raise ReleaseError("card.versions must be a map from content version name to one line of text, not null")
     if versions is None and len(contents) >= 2:
         raise ReleaseError(f"card.versions is missing; a world with {len(contents)} content versions needs one line "
                            f"for each of {contents}")
@@ -454,8 +457,8 @@ class RevisionConflict(Exception):
 
 
 class HubClient:
-    """The four calls to the Hugging Face Hub that the command needs: who the token belongs to, commit files,
-    read file sizes and digests, read one file. Every call goes to the settings' dataset repository on its branch.
+    """The calls to the Hugging Face Hub that the command needs: who the token belongs to, commit files,
+    read file sizes and digests, read one file, and ask the Hub to validate a card's text. Every call goes to the settings' dataset repository on its branch.
 
     A commit holds only files to add or replace: the client builds no other kind of operation, and has no call that
     deletes, moves or copies a file. Tests pass a recording stand-in with the same methods. The shape of the Hub's
