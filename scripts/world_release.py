@@ -40,8 +40,8 @@ local folder exports/releases/<tag>/ and says so: no release file is stored loca
 its source, and the pictures stay local as the master copy. A second publish of a listed tag checks the host files
 against the README listing and the commit against the source repository's remote tag, with the local folder or
 without it. A refusal or a failed check removes nothing. A folder that cannot be removed stays whole, and the next
-`publish` removes it; a folder named .removing-<tag> in exports/releases that a failed delete left behind is deleted by
-hand. A build that is never published is left in place and may be deleted by hand. The command builds only
+`publish` removes it; a folder named .removing-<tag> in exports/releases that a failed delete left behind is removed by
+the next `publish` of that tag. A build that is never published is left in place and may be deleted by hand. The command builds only
 add-or-replace commits to the host: no code path deletes or renames anything in the host repository, and none deletes
 or renames a picture address; a replaced file keeps its older versions in the repository's history. `tag-source`
 keeps its GitHub login check: the active login must own the source repository.
@@ -1124,13 +1124,13 @@ def _normalized(listed: dict) -> dict:
 
 
 def remove_release_folder(world_dir, tag, log=print) -> None:
-    """Remove the tag's local release folder after a publish that passed every check. The only code that deletes after
-    a publish. The folder is moved to the reserved name .removing-<tag> beside it (one rename, which fails with
+    """Remove the tag's local release folder after a publish that passed every check, and a leftover reserved folder
+    of the tag from an earlier failed delete. The only code that deletes after a publish. The folder is moved to the reserved name .removing-<tag> beside it (one rename, which fails with
     nothing changed when another program holds a file of it open) and then deleted there."""
     d = release_dir(world_dir, tag)
     reserved = d.parent / f".removing-{tag}"
-    held = (f"release {tag} is published and checked, but its local folder {d} could not be removed; "
-            "run publish again once the folder is free")
+    held = (f"release {tag} is published and checked, but its local folder {d if d.exists() else reserved} "
+            "could not be removed; run publish again once the folder is free")
     if d.is_symlink() or getattr(os.path, "isjunction", lambda p: False)(d):
         raise ReleaseError(f"{held} (it is a link, which the command never follows)")
     if reserved.exists():
@@ -1138,6 +1138,9 @@ def remove_release_folder(world_dir, tag, log=print) -> None:
             shutil.rmtree(reserved)
         except OSError as exc:
             raise ReleaseError(f"{held} ({exc})") from exc
+        log(f"removed the leftover folder {reserved} of release {tag}")
+    if not (d.exists() or d.is_symlink()):
+        return
     try:
         os.rename(d, reserved)
     except OSError as exc:
@@ -1163,8 +1166,23 @@ def _fill_commits(world_dir, listed: dict, run) -> None:
             listed[t]["commit"] = remote
 
 
-def _write_readme(settings, hub, listed: dict, message: str) -> None:
-    hub.commit([(README, render_readme(settings, listed).encode("utf-8"))], message)
+def _write_readme(settings, hub, world_dir, run, tag, entry: dict, message: str) -> None:
+    """Write the README with `entry` as the tag's entry, on top of the Hub revision the README was read at: when the
+    branch moves meanwhile the Hub refuses and nothing is written, so another tag's entry is never overwritten. The
+    other entries are those of that fresh read, with each missing commit filled from the remote tags."""
+    head = hub.head_revision()
+    listed = parse_readme((hub.read(README) or b"").decode("utf-8"))
+    cur = listed.get(tag)
+    if cur is not None and (sorted(cur["files"], key=lambda f: f["name"]) != sorted(entry["files"], key=lambda f: f["name"])
+                            or (cur["commit"] is not None and cur["commit"] != entry["commit"])):
+        raise ReleaseError(f"the README entry of {tag} changed while this run was working; nothing was written")
+    listed[tag] = {"commit": entry["commit"], "files": list(entry["files"])}
+    _fill_commits(world_dir, listed, run)
+    try:
+        hub.commit([(README, render_readme(settings, listed).encode("utf-8"))], message, parent_commit=head)
+    except RevisionConflict as exc:
+        raise ReleaseError(f"the repository changed while this run was working ({exc}); the README was not written "
+                           "and nothing was removed locally; run publish again") from None
     back = parse_readme((hub.read(README) or b"").decode("utf-8"))
     if _normalized(back) != _normalized(listed):
         raise ReleaseError("the README was committed but does not read back as it was written")
@@ -1238,9 +1256,10 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
             raise ReleaseError(f"the README names the commit {entry['commit']} for {tag} and the remote tag "
                                f"is at {remote}")
         if entry["commit"] is None:
-            _fill_commits(world_dir, listed, run)
-            _write_readme(settings, hub, listed, f"Name the source commit of release {tag}")
+            _write_readme(settings, hub, world_dir, run, tag, {"commit": remote, "files": entry["files"]},
+                          f"Name the source commit of release {tag}")
         log(f"release {tag} is already published with these files")
+        remove_release_folder(world_dir, tag, log)     # a reserved folder an earlier failed delete left behind
         return "already done"
     if recs is None:
         raise ReleaseError(f"no release records for tag {tag} under {d}, and the README does not list the tag either")
@@ -1256,9 +1275,8 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
                                f"{commit}; a published tag is never uploaded again")
         _check_host_files(settings, hub, tag, _files_of(recs), fetch, "records")
         if entry["commit"] is None:
-            entry["commit"] = commit
-            _fill_commits(world_dir, listed, run)
-            _write_readme(settings, hub, listed, f"Name the source commit of release {tag}")
+            _write_readme(settings, hub, world_dir, run, tag, {"commit": commit, "files": entry["files"]},
+                          f"Name the source commit of release {tag}")
         log(f"release {tag} is already published with these files")
         remove_release_folder(world_dir, tag, log)
         return "already done"
@@ -1291,9 +1309,10 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
         if bad:
             raise ReleaseError(f"{len(bad)} linked release files did not serve the recorded bytes with no login: {bad[:2]}")
 
-    listed[tag] = {"commit": commit,
-                   "files": [{"name": n, "size": r["size"], "sha256": r["sha256"]} for n, r in sorted(by_name.items())]}
-    _write_readme(settings, hub, listed, f"List release {tag}")
+    _write_readme(settings, hub, world_dir, run, tag,
+                  {"commit": commit,
+                   "files": [{"name": n, "size": r["size"], "sha256": r["sha256"]} for n, r in sorted(by_name.items())]},
+                  f"List release {tag}")
     log(f"published {tag}: {len(by_name)} files and the README of {settings['host']['repository']}")
     remove_release_folder(world_dir, tag, log)
     return "published"

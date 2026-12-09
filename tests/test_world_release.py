@@ -884,7 +884,8 @@ def built(world, hub, tmp_path):
     snapshot = tmp_path / "snapshot-v1"
     shutil.copytree(world / "exports/releases/v1", snapshot)
     return SimpleNamespace(world=world, hub=hub, recs=recs, commit=commit, snapshot=snapshot,
-                           git=FakeGit(local_tags={"v1": commit}, remote_tags={"v1": commit}))
+                           git=FakeGit(local_tags={"v1": commit}, remote_tags={"v1": commit}),
+                           snapshot_names=sorted(p.name for p in snapshot.iterdir()))
 
 
 def restore_folder(bt, tag="v1"):
@@ -1061,14 +1062,17 @@ def test_the_readme_keeps_earlier_tags_and_the_mature_tag_when_a_second_tag_is_p
     assert len(folder_names(built.hub, "v1")) == len(folder_names(built.hub, "v2")) == 4
 
 
-def refuse(bt, match, **kw):
+def refuse(bt, match, writes=False, **kw):
+    """Assert a publish is refused; with writes=False nothing reached the host first. Either way every local file of
+    the tag stays, byte for byte."""
     count = len(bt.hub.uploads)
     other_hub = kw.get("hub", bt.hub)
     count_other = len(other_hub.uploads)
     before = folder_state(bt, kw.get("tag", "v1"))
     with pytest.raises(wr.ReleaseError, match=match) as e:
         publish(bt, **kw)
-    assert len(bt.hub.uploads) == count and len(other_hub.uploads) == count_other   # refused before it wrote
+    if not writes:
+        assert len(bt.hub.uploads) == count and len(other_hub.uploads) == count_other   # refused before it wrote
     assert folder_state(bt, kw.get("tag", "v1")) == before                          # and removed nothing
     assert STANDIN not in str(e.value)
 
@@ -1333,9 +1337,7 @@ def test_publish_refuses_a_tag_missing_a_variant(built, content, mode):
     sb = d / json.loads(rec.read_text(encoding="utf-8"))["file"]
     rec.unlink()
     sb.unlink()
-    with pytest.raises(wr.ReleaseError, match="lack these variants") as e:
-        publish(built)
-    assert f"{content}" in str(e.value) and mode in str(e.value)
+    refuse(built, rf"lack these variants.*{content} {mode}")
     assert not [n for n in built.hub.uploads if n.startswith("releases/")]   # refused before it wrote
 
 
@@ -1507,9 +1509,7 @@ def test_an_extra_file_in_a_listed_tags_folder_makes_the_already_done_path_refus
     restore_folder(built)
     built.hub.versions["releases/v1/stray.txt"] = [{"data": b"x"}]
     built.hub.uploads.clear()
-    with pytest.raises(wr.ReleaseError, match="not in the records"):
-        publish(built)
-    assert built.hub.uploads == []
+    refuse(built, "not in the records")
 
 
 def test_a_linked_file_with_nothing_to_link_publishes_with_a_picture_record_present(world, hub):
@@ -1817,9 +1817,7 @@ def test_a_readme_that_does_not_read_back_as_written_removes_nothing(built, monk
         return original(path)
     built.hub.read = read
     monkeypatch.setattr(wr, "parse_readme", lambda t: real(t) if len(calls) < 2 else lossy(t))
-    with pytest.raises(wr.ReleaseError, match="read back"):
-        publish(built)
-    assert folder_state(built) == folder_state_of(built.snapshot)
+    refuse(built, "read back", writes=True)
 
 
 def test_a_move_that_fails_leaves_the_folder_whole_and_a_second_publish_removes_it(built, monkeypatch):
@@ -1850,9 +1848,11 @@ def test_a_delete_that_fails_after_the_move_names_the_reserved_folder_and_a_late
     assert not (built.world / "exports/releases/v1").exists() and reserved(built).is_dir()
     assert "v1" in listed_tags(built.hub)
     monkeypatch.setattr(wr.shutil, "rmtree", real)
-    restore_folder(built)
-    assert publish(built) == "already done"
+    assert sorted(p.name for p in reserved(built).glob("*.sbworld")) == sorted(f for f in built.snapshot_names if f.endswith(".sbworld"))
+    built.hub.uploads.clear()
+    assert publish(built) == "already done"      # no tag folder: only the reserved folder is left to remove
     assert not reserved(built).exists() and not (built.world / "exports/releases/v1").exists()
+    assert built.hub.uploads == []
 
 
 def test_a_reserved_folder_that_cannot_be_deleted_leaves_the_tags_folder_whole(built, monkeypatch):
@@ -2041,6 +2041,10 @@ def test_publishing_a_new_tag_is_refused_before_any_upload_when_an_earlier_tag_i
     assert len(built.hub.uploads) == count and folder_state(built, "v2") == before
 
 
+def folder_tree(d):
+    return {str(p.relative_to(d)): p.read_bytes() for p in sorted(Path(d).rglob("*")) if p.is_file()}
+
+
 def test_a_second_publish_leaves_the_pictures_the_record_and_other_tags_alone(built):
     publish(built)
     restore_folder(built)
@@ -2049,13 +2053,13 @@ def test_a_second_publish_leaves_the_pictures_the_record_and_other_tags_alone(bu
     built.git.remote_tags["v2"] = built.git.local_tags["v2"] = c2
     others = {"v2": folder_state(built, "v2"),
               "record": (built.world / "published/pictures.json").read_bytes(),
-              "pictures": sorted(str(p) for p in (built.world / "pictures").rglob("*")) if (built.world / "pictures").exists() else None}
+              "art": folder_tree(built.world / "art")}
+    assert others["art"], "the fixture's picture masters are under art/"
     before = {p: len(v) for p, v in built.hub.versions.items()}
     assert publish(built) == "already done"
     assert folder_state(built, "v2") == others["v2"]
     assert (built.world / "published/pictures.json").read_bytes() == others["record"]
-    if others["pictures"] is not None:
-        assert sorted(str(p) for p in (built.world / "pictures").rglob("*")) == others["pictures"]
+    assert folder_tree(built.world / "art") == others["art"]      # the picture masters, byte for byte
     assert all(p in built.hub.versions and len(built.hub.versions[p]) >= n for p, n in before.items())
 
 
@@ -2076,3 +2080,21 @@ def test_publish_refuses_a_tag_of_the_wrong_form_and_removes_nothing(built, tag)
 def test_only_publishs_checked_path_deletes_a_local_release_file():
     src = inspect.getsource(wr)
     assert src.count("rmtree(") == 2 and "def remove_release_folder" in src
+
+
+def test_a_readme_changed_meanwhile_is_not_overwritten_and_nothing_is_removed(built):
+    """Another tag's entry is written between this run's start and its README commit."""
+    other = {"commit": "7" * 40, "files": [{"name": "o.sbworld", "size": 3, "sha256": "ab" * 32}]}
+    real_commit = built.hub.commit
+    state = {"done": False}
+
+    def commit(files, message, parent_commit=None):
+        if files[0][0] == "README.md" and not state["done"]:
+            state["done"] = True
+            text = wr.render_readme(wr.load_settings(built.world), {"v7": other}).encode("utf-8")
+            real_commit([("README.md", text)], "another run lists v7")      # moves the branch past the head read
+        return real_commit(files, message, parent_commit)
+    built.hub.commit = commit
+    refuse(built, "changed while this run was working", writes=True)
+    assert list(listed_tags(built.hub)) == ["v7"]       # the other run's entry stands; ours was not written
+    assert not reserved(built).exists()
