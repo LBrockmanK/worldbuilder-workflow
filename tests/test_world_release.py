@@ -12,6 +12,7 @@ import inspect
 import json
 import random
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -128,6 +129,12 @@ class FakeHub:
     def commit(self, files, message, parent_commit=None):
         if parent_commit is not None and parent_commit != self.head_revision():
             raise wr.RevisionConflict(f"moved past {parent_commit}")
+        if parent_commit is not None:       # as HubClient.commit: an add equal to the existing file is a dropped no-op
+            for path, source in files:
+                data = Path(source).read_bytes() if isinstance(source, Path) else bytes(source)
+                if path in self.versions and self.versions[path][-1]["data"] == data:
+                    raise wr.ReleaseError("this call made no commit on top of revision "
+                                          f"{parent_commit}; nothing was committed by this call")
         self.mutations += 1
         if self.fail_at == self.mutations:
             raise RuntimeError(f"broken at commit {self.mutations}")
@@ -876,12 +883,33 @@ def build_all(world, tag="v1"):
 
 
 @pytest.fixture
-def built(world, hub):
+def built(world, hub, tmp_path):
     published_world(world, hub)
     recs = build_all(world)
     commit = recs[0]["source_commit"]
-    return SimpleNamespace(world=world, hub=hub, recs=recs, commit=commit,
-                           git=FakeGit(local_tags={"v1": commit}, remote_tags={"v1": commit}))
+    snapshot = tmp_path / "snapshot-v1"
+    shutil.copytree(world / "exports/releases/v1", snapshot)
+    return SimpleNamespace(world=world, hub=hub, recs=recs, commit=commit, snapshot=snapshot,
+                           git=FakeGit(local_tags={"v1": commit}, remote_tags={"v1": commit}),
+                           snapshot_names=sorted(p.name for p in snapshot.iterdir()))
+
+
+def restore_folder(bt, tag="v1"):
+    """Put back the tag's folder as built, after a publish removed it (the case of a listed tag with its folder)."""
+    target = bt.world / "exports/releases" / tag
+    if target.exists():
+        shutil.rmtree(target)
+    shutil.copytree(bt.snapshot, target)
+
+
+def folder_state_of(d):
+    return {str(p.relative_to(d)): p.read_bytes() for p in sorted(Path(d).rglob("*")) if p.is_file()}
+
+
+def folder_state(bt, tag="v1"):
+    """The tag's local folder as {relative name: bytes}, or None when the folder is absent."""
+    d = bt.world / "exports/releases" / tag
+    return folder_state_of(d) if d.is_dir() else None
 
 
 def test_tag_source_pushes_under_the_source_owners_login(built):
@@ -915,8 +943,9 @@ def test_require_login_follows_the_repository_owner():
 
 def test_the_readme_lists_each_tag_with_a_link_per_file_and_reads_back(world):
     s = wr.load_settings(world)
-    listed = {"v1": [{"name": "a b.sbworld", "size": 5, "sha256": "ab" * 32}, {"name": "c.sbworld", "size": 6, "sha256": "cd" * 32}],
-              "v2": [{"name": "d.sbworld", "size": 7, "sha256": "ef" * 32}]}
+    listed = {"v1": {"commit": "a" * 40, "files": [{"name": "a b.sbworld", "size": 5, "sha256": "ab" * 32},
+                                                  {"name": "c.sbworld", "size": 6, "sha256": "cd" * 32}]},
+              "v2": {"commit": None, "files": [{"name": "d.sbworld", "size": 7, "sha256": "ef" * 32}]}}
     page = wr.render_readme(s, listed)
     assert f"({RESOLVE}releases/v1/a%20b.sbworld)" in page
     assert f"({RESOLVE}releases/v2/d.sbworld)" in page
@@ -963,16 +992,17 @@ def listed_tags(hub):
 
 
 def test_publish_makes_one_folder_per_tag_and_the_readme(built):
+    local = folder_state(built)
     assert publish(built) == "published"
     hub = built.hub
     files = sorted(r["file"] for r in built.recs)
     assert len(files) == 4 and folder_names(hub) == [f"releases/v1/{f}" for f in files]
     assert [len(c) for c in hub.commits[1:]] == [1, 1, 1, 1, 1]   # after the pictures: one commit per file, then the README
     for r in built.recs:
-        assert hub.newest(f"releases/v1/{r['file']}") == (built.world / "exports/releases/v1" / r["file"]).read_bytes()
+        assert hub.newest(f"releases/v1/{r['file']}") == local[r["file"]]
     page = hub.newest("README.md").decode("utf-8")
     listed = wr.parse_readme(page)
-    assert sorted(f["name"] for f in listed["v1"]) == files
+    assert sorted(f["name"] for f in listed["v1"]["files"]) == files and listed["v1"]["commit"] == built.commit
     assert all(f"({RESOLVE}releases/v1/{f})" in page for f in files)
     assert str(built.world) not in page and "exports" not in page
     assert wr.readme_has_tag(page, MATURE)
@@ -985,6 +1015,7 @@ def test_a_broken_run_finishes_on_the_second_run(built, break_at):
     with pytest.raises(RuntimeError):
         publish(built)
     assert "v1" not in listed_tags(hub)   # the tag is not listed until the README is written
+    assert folder_state(built) == folder_state_of(built.snapshot)   # a broken run removes nothing
     hub.fail_at = None
     before = len(hub.uploads)
     assert publish(built) == "published"
@@ -999,13 +1030,15 @@ def test_a_differing_file_in_the_folder_is_uploaded_again_before_the_readme_list
     hub, rec = built.hub, built.recs[0]
     name = f"releases/v1/{rec['file']}"
     hub.versions[name] = [{"data": b"short"}]
+    local = folder_state(built)
     assert publish(built) == "published"
     assert len(hub.versions[name]) == 2
-    assert hub.newest(name) == (built.world / "exports/releases/v1" / rec["file"]).read_bytes()
+    assert hub.newest(name) == local[rec["file"]]
 
 
 def test_a_listed_tag_equal_to_the_records_is_done_and_uploads_nothing(built):
     publish(built)
+    restore_folder(built)
     built.hub.uploads.clear()
     assert publish(built) == "already done"
     assert built.hub.uploads == []
@@ -1013,14 +1046,12 @@ def test_a_listed_tag_equal_to_the_records_is_done_and_uploads_nothing(built):
 
 def test_a_listed_tag_that_differs_is_refused_and_nothing_is_uploaded(built):
     publish(built)
+    restore_folder(built)
     hub = built.hub
     listed = listed_tags(hub)
-    listed["v1"][0]["sha256"] = "0" * 64
+    listed["v1"]["files"][0]["sha256"] = "0" * 64
     hub.versions["README.md"].append({"data": wr.render_readme(wr.load_settings(built.world), listed).encode("utf-8")})
-    hub.uploads.clear()
-    with pytest.raises(wr.ReleaseError, match="differs from the records"):
-        publish(built)
-    assert hub.uploads == []
+    refuse(built, "differs from the records")
 
 
 def test_the_readme_keeps_earlier_tags_and_the_mature_tag_when_a_second_tag_is_published(built):
@@ -1030,17 +1061,22 @@ def test_the_readme_keeps_earlier_tags_and_the_mature_tag_when_a_second_tag_is_p
     assert publish(built, "v2") == "published"
     listed = listed_tags(built.hub)
     assert wr.readme_has_tag(built.hub.newest("README.md").decode("utf-8"), MATURE)
-    assert sorted(listed) == ["v1", "v2"] and len(listed["v1"]) == len(listed["v2"]) == 4
+    assert sorted(listed) == ["v1", "v2"] and len(listed["v1"]["files"]) == len(listed["v2"]["files"]) == 4
     assert len(folder_names(built.hub, "v1")) == len(folder_names(built.hub, "v2")) == 4
 
 
-def refuse(bt, match, **kw):
+def refuse(bt, match, writes=False, **kw):
+    """Assert a publish is refused; with writes=False nothing reached the host first. Either way every local file of
+    the tag stays, byte for byte."""
     count = len(bt.hub.uploads)
     other_hub = kw.get("hub", bt.hub)
     count_other = len(other_hub.uploads)
+    before = folder_state(bt, kw.get("tag", "v1"))
     with pytest.raises(wr.ReleaseError, match=match) as e:
         publish(bt, **kw)
-    assert len(bt.hub.uploads) == count and len(other_hub.uploads) == count_other   # refused before it wrote
+    if not writes:
+        assert len(bt.hub.uploads) == count and len(other_hub.uploads) == count_other   # refused before it wrote
+    assert folder_state(bt, kw.get("tag", "v1")) == before                          # and removed nothing
     assert STANDIN not in str(e.value)
 
 
@@ -1084,6 +1120,7 @@ def test_publish_refuses_when_the_hub_reports_another_size_or_hash(built):
     with pytest.raises(wr.ReleaseError, match="the Hub reports"):
         publish(built)
     assert "v1" not in listed_tags(built.hub)     # the tag is not listed
+    assert folder_state(built) == folder_state_of(built.snapshot)
 
 
 def test_publish_refuses_stray_files_in_the_tag_folder(built):
@@ -1091,6 +1128,7 @@ def test_publish_refuses_stray_files_in_the_tag_folder(built):
     with pytest.raises(wr.ReleaseError, match="not in the records"):
         publish(built)
     assert "v1" not in listed_tags(built.hub)
+    assert folder_state(built) == folder_state_of(built.snapshot)
 
 
 def test_a_linked_file_that_does_not_download_with_its_bytes_is_not_listed(built):
@@ -1098,6 +1136,7 @@ def test_a_linked_file_that_does_not_download_with_its_bytes_is_not_listed(built
         wr.publish_release(built.world, "v1", built.hub, built.git, fetch=served(built.hub, wrong=True),
                            log=lambda *_: None, minutes=0, every=1, sleep=lambda n: None)
     assert "v1" not in listed_tags(built.hub)
+    assert folder_state(built) == folder_state_of(built.snapshot)
 
 
 def test_publish_fetches_only_the_linked_files_with_no_login(built):
@@ -1301,24 +1340,25 @@ def test_publish_refuses_a_tag_missing_a_variant(built, content, mode):
     sb = d / json.loads(rec.read_text(encoding="utf-8"))["file"]
     rec.unlink()
     sb.unlink()
-    with pytest.raises(wr.ReleaseError, match="lack these variants") as e:
-        publish(built)
-    assert f"{content}" in str(e.value) and mode in str(e.value)
+    refuse(built, rf"lack these variants.*{content} {mode}")
     assert not [n for n in built.hub.uploads if n.startswith("releases/")]   # refused before it wrote
 
 
 def test_an_already_done_tag_is_refused_when_a_remote_file_changed_or_is_missing(built):
     publish(built)
+    restore_folder(built)
     name = f"releases/v1/{built.recs[0]['file']}"
     built.hub.versions[name].append({"data": b"replaced"})
     built.hub.uploads.clear()
     with pytest.raises(wr.ReleaseError, match="differs"):
         publish(built)
     assert built.hub.uploads == []
+    assert folder_state(built) == folder_state_of(built.snapshot)
     del built.hub.versions[name]
     with pytest.raises(wr.ReleaseError, match="missing"):
         publish(built)
     assert built.hub.uploads == []
+    assert folder_state(built) == folder_state_of(built.snapshot)
 
 
 # ---------------------------------------------------------------- second fix wave: the Hub host
@@ -1379,6 +1419,7 @@ def test_publish_checks_a_release_file_with_no_hub_sha256_by_its_fetched_bytes(b
     wr.publish_release(built.world, "v1", built.hub, built.git, fetch=served(built.hub, seen=seen),
                        log=lambda *_: None, minutes=0, every=1, sleep=lambda n: None)
     assert len(seen) >= 4 and all(u.startswith(RESOLVE + "releases/v1/") or u.startswith(BASE) for u in seen)
+    restore_folder(built)
     again = wr.publish_release(built.world, "v1", built.hub, built.git, fetch=served(built.hub),
                                log=lambda *_: None, minutes=0, every=1, sleep=lambda n: None)
     assert again == "already done"
@@ -1388,9 +1429,10 @@ def test_a_stale_release_file_of_equal_size_with_no_hub_sha256_is_replaced_not_t
     built.hub.no_sha = {"all"}
     name = f"releases/v1/{built.recs[0]['file']}"
     built.hub.versions[name] = [{"data": b"x" * built.recs[0]["size"]}]    # same size, other bytes
+    local = folder_state(built)
     wr.publish_release(built.world, "v1", built.hub, built.git, fetch=served(built.hub),
                        log=lambda *_: None, minutes=0, every=1, sleep=lambda n: None)
-    assert built.hub.newest(name) == (built.world / "exports/releases/v1" / built.recs[0]["file"]).read_bytes()
+    assert built.hub.newest(name) == local[built.recs[0]["file"]]
 
 
 @pytest.mark.parametrize("readme", [None, "---\ntags:\n- other\n---\nx\n", "no block\n"])
@@ -1467,11 +1509,10 @@ def test_a_linked_build_with_nothing_to_link_is_a_valid_all_packed_archive(world
 
 def test_an_extra_file_in_a_listed_tags_folder_makes_the_already_done_path_refuse(built):
     publish(built)
+    restore_folder(built)
     built.hub.versions["releases/v1/stray.txt"] = [{"data": b"x"}]
     built.hub.uploads.clear()
-    with pytest.raises(wr.ReleaseError, match="not in the records"):
-        publish(built)
-    assert built.hub.uploads == []
+    refuse(built, "not in the records")
 
 
 def test_a_linked_file_with_nothing_to_link_publishes_with_a_picture_record_present(world, hub):
@@ -1683,13 +1724,51 @@ def test_a_no_op_that_is_a_direct_child_of_the_checked_head_is_refused():
         def create_commit(self, **kw):
             self.calls.append(("create_commit", kw))
             for op in kw["operations"]:
-                op._remote_oid = "oid1"      # the pre-upload step sets it when the path exists on the Hub (_local_oid is computed by the package, so the test cannot set it)
+                op._upload_mode = "regular"
+                op._remote_oid = op._local_oid      # the identical file is already on the Hub: the package drops the add
             return SimpleNamespace(oid="C")
 
         def list_repo_commits(self, repo_id, **kw):
             return [SimpleNamespace(commit_id="C"), SimpleNamespace(commit_id="P")]
     with pytest.raises(wr.ReleaseError, match="nothing was committed by this call"):
         hub_client(DirectChildApi()).commit([("README.md", b"x")], "m", parent_commit="P")
+
+
+def test_an_update_of_an_existing_file_with_other_bytes_is_accepted():
+    """The pre-upload step sets _remote_oid on any add whose path exists; only an equal oid is a dropped no-op."""
+    class UpdateApi(FakeApi):
+        def create_commit(self, **kw):
+            self.calls.append(("create_commit", kw))
+            for op in kw["operations"]:
+                op._upload_mode = "regular"
+                op._remote_oid = "0" * 40          # the old file's oid: not the new bytes' oid
+            return SimpleNamespace(oid="N")
+
+        def list_repo_commits(self, repo_id, **kw):
+            return [SimpleNamespace(commit_id="N"), SimpleNamespace(commit_id="P")]
+    hub_client(UpdateApi()).commit([("README.md", b"new bytes")], "m", parent_commit="P")
+
+
+def test_an_update_whose_new_commit_is_not_on_top_of_the_parent_is_still_refused():
+    class MovedApi(FakeApi):
+        def create_commit(self, **kw):
+            self.calls.append(("create_commit", kw))
+            for op in kw["operations"]:
+                op._upload_mode = "regular"
+                op._remote_oid = "0" * 40
+            return SimpleNamespace(oid="N")
+
+        def list_repo_commits(self, repo_id, **kw):
+            return [SimpleNamespace(commit_id="N"), SimpleNamespace(commit_id="other")]
+    with pytest.raises(wr.ReleaseError, match="nothing was committed by this call"):
+        hub_client(MovedApi()).commit([("README.md", b"new bytes")], "m", parent_commit="P")
+
+
+def test_the_fake_hub_refuses_a_guarded_add_equal_to_the_existing_file():
+    hub = FakeHub(readme="same")
+    with pytest.raises(wr.ReleaseError, match="nothing was committed by this call"):
+        hub.commit([("README.md", b"same")], "m", parent_commit=hub.head_revision())
+    hub.commit([("README.md", b"other")], "m", parent_commit=hub.head_revision())
 
 
 def test_a_real_commit_with_no_remote_oid_is_accepted():
@@ -1702,3 +1781,386 @@ def test_a_real_commit_with_no_remote_oid_is_accepted():
         def list_repo_commits(self, repo_id, **kw):
             return [SimpleNamespace(commit_id="N"), SimpleNamespace(commit_id="P")]
     hub_client(GoodApi()).commit([("README.md", b"x")], "m", parent_commit="P")
+
+
+# ---------------------------------------------------------------- no local release files after a checked publish
+
+LEGACY_README = (
+    "---\ntags:\n- not-for-all-audiences\n---\n\n# The-World releases\n\n"
+    "Release files of The-World, a world for Ainime, and the pictures its linked files load.\n\n"
+    f"## v1\n\n- [a.sbworld]({RESOLVE}releases/v1/a.sbworld) (5 bytes, sha256 {'ab' * 32})\n"
+    f"- [b.sbworld]({RESOLVE}releases/v1/b.sbworld) (1,234 bytes, sha256 {'cd' * 32})\n")
+
+
+def reserved(bt, tag="v1"):
+    return bt.world / "exports/releases" / f".removing-{tag}"
+
+
+def list_legacy(bt, commit_of_v1=None):
+    """Put the host README in today's form (no commit line) for v1 with the files of the built records."""
+    listed = {"v1": {"commit": commit_of_v1,
+                     "files": [{"name": r["file"], "size": r["size"], "sha256": r["sha256"]} for r in bt.recs]}}
+    text = wr.render_readme(wr.load_settings(bt.world), listed)
+    if commit_of_v1 is None:
+        assert "Source commit" not in text
+    bt.hub.versions["README.md"].append({"data": text.encode("utf-8")})
+    for r in bt.recs:       # the files are on the host too
+        bt.hub.versions.setdefault(f"releases/v1/{r['file']}", [{"data": (bt.snapshot / r["file"]).read_bytes()}])
+
+
+def readme_text(bt):
+    return bt.hub.newest("README.md").decode("utf-8")
+
+
+def test_a_first_publish_removes_the_tags_local_folder_and_says_so(built):
+    local = folder_state(built)
+    messages = []
+    assert wr.publish_release(built.world, "v1", built.hub, built.git, fetch=served(built.hub), log=messages.append,
+                              minutes=0, every=1, sleep=lambda n: None) == "published"
+    assert not (built.world / "exports/releases/v1").exists() and not reserved(built).exists()
+    assert any("removed" in str(m) and "v1" in str(m) for m in messages)
+    for name, data in local.items():
+        if name.endswith(".sbworld"):
+            assert built.hub.newest(f"releases/v1/{name}") == data
+    assert listed_tags(built.hub)["v1"]["commit"] == built.commit
+    assert f"Source commit: {built.commit}" in readme_text(built)
+
+
+@pytest.mark.parametrize("break_at", [1, 3, 5])
+def test_a_run_broken_at_a_commit_removes_nothing(built, break_at):
+    built.hub.fail_at = built.hub.mutations + break_at
+    with pytest.raises(RuntimeError):
+        publish(built)
+    assert folder_state(built) == folder_state_of(built.snapshot) and not reserved(built).exists()
+
+
+def test_a_hub_that_reports_another_digest_removes_nothing(built):
+    built.hub.wrong_sha.add(f"releases/v1/{built.recs[0]['file']}")
+    with pytest.raises(wr.ReleaseError, match="the Hub reports"):
+        publish(built)
+    assert folder_state(built) == folder_state_of(built.snapshot)
+
+
+def test_a_readme_that_does_not_read_back_as_written_removes_nothing(built, monkeypatch):
+    real = wr.parse_readme
+
+    def lossy(text):
+        out = real(text)
+        for entry in out.values():
+            entry["commit"] = None
+        return out
+    calls = []
+    original = built.hub.read
+
+    def read(path):
+        if path == "README.md":
+            calls.append(1)
+        return original(path)
+    built.hub.read = read
+    monkeypatch.setattr(wr, "parse_readme", lambda t: real(t) if len(calls) < 2 else lossy(t))
+    refuse(built, "read back", writes=True)
+
+
+def test_a_move_that_fails_leaves_the_folder_whole_and_a_second_publish_removes_it(built, monkeypatch):
+    real = wr.os.rename
+
+    def refuse_rename(src, dst):
+        raise PermissionError("held open")
+    monkeypatch.setattr(wr.os, "rename", refuse_rename)
+    with pytest.raises(wr.ReleaseError, match="published") as e:
+        publish(built)
+    assert "could not be removed" in str(e.value)
+    assert folder_state(built) == folder_state_of(built.snapshot) and not reserved(built).exists()
+    assert "v1" in listed_tags(built.hub)
+    monkeypatch.setattr(wr.os, "rename", real)
+    built.hub.uploads.clear()
+    assert publish(built) == "already done"
+    assert not (built.world / "exports/releases/v1").exists() and built.hub.uploads == []
+
+
+def test_a_delete_that_fails_after_the_move_names_the_reserved_folder_and_a_later_publish_clears_it(built, monkeypatch):
+    real = wr.shutil.rmtree
+
+    def broken(path, *a, **k):
+        raise OSError("held open")
+    monkeypatch.setattr(wr.shutil, "rmtree", broken)
+    with pytest.raises(wr.ReleaseError, match=r"\.removing-v1") as e:
+        publish(built)
+    assert "next publish of v1 removes it" in str(e.value) and "by hand" not in str(e.value)
+    assert not (built.world / "exports/releases/v1").exists() and reserved(built).is_dir()
+    assert "v1" in listed_tags(built.hub)
+    monkeypatch.setattr(wr.shutil, "rmtree", real)
+    assert sorted(p.name for p in reserved(built).glob("*.sbworld")) == sorted(f for f in built.snapshot_names if f.endswith(".sbworld"))
+    built.hub.uploads.clear()
+    assert publish(built) == "already done"      # no tag folder: only the reserved folder is left to remove
+    assert not reserved(built).exists() and not (built.world / "exports/releases/v1").exists()
+    assert built.hub.uploads == []
+
+
+def test_a_tag_folder_that_appears_after_the_no_folder_decision_is_left_whole_and_reported(built, monkeypatch):
+    publish(built)
+    assert not (built.world / "exports/releases/v1").exists()
+    original = wr._check_host_files
+
+    def appear(*a, **k):
+        original(*a, **k)
+        restore_folder(built)       # a build of the tag appears after publish decided there was no local folder
+    monkeypatch.setattr(wr, "_check_host_files", appear)
+    messages = []
+    assert wr.publish_release(built.world, "v1", built.hub, built.git, fetch=served(built.hub), log=messages.append,
+                              minutes=0, every=1, sleep=lambda n: None) == "already done"
+    assert folder_state(built) == folder_state_of(built.snapshot) and not reserved(built).exists()
+    assert any("v1" in str(m) and "left" in str(m) for m in messages)
+
+
+def test_a_leftover_reserved_folder_is_still_removed_when_no_tag_folder_exists(built):
+    publish(built)
+    reserved(built).mkdir()
+    (reserved(built) / "x.sbworld").write_bytes(b"x")
+    assert publish(built) == "already done"
+    assert not reserved(built).exists()
+
+
+def test_a_reserved_folder_that_cannot_be_deleted_leaves_the_tags_folder_whole(built, monkeypatch):
+    publish(built)
+    restore_folder(built)
+    reserved(built).mkdir()
+    (reserved(built) / "x").write_bytes(b"x")
+
+    def broken(path, *a, **k):
+        raise OSError("held open")
+    monkeypatch.setattr(wr.shutil, "rmtree", broken)
+    with pytest.raises(wr.ReleaseError, match="could not be removed"):
+        publish(built)
+    assert folder_state(built) == folder_state_of(built.snapshot)
+
+
+def test_a_listed_tag_with_its_folder_is_done_and_the_folder_removed(built):
+    publish(built)
+    restore_folder(built)
+    built.hub.uploads.clear()
+    assert publish(built) == "already done"
+    assert built.hub.uploads == [] and not (built.world / "exports/releases/v1").exists()
+
+
+def test_a_listed_tag_with_a_changed_local_file_is_refused_and_nothing_removed(built):
+    publish(built)
+    restore_folder(built)
+    f = next((built.world / "exports/releases/v1").glob("*.sbworld"))
+    f.write_bytes(f.read_bytes() + b"x")
+    before = folder_state(built)
+    with pytest.raises(wr.ReleaseError, match="differs from its record"):
+        publish(built)
+    assert folder_state(built) == before
+
+
+def test_a_listed_tag_whose_record_differs_from_the_readme_is_refused_and_nothing_removed(built):
+    publish(built)
+    restore_folder(built)
+    rec_file = next((built.world / "exports/releases/v1").glob("*.record.json"))
+    data = json.loads(rec_file.read_text(encoding="utf-8"))
+    data["sha256"] = "0" * 64
+    rec_file.write_text(json.dumps(data), encoding="utf-8")
+    before = folder_state(built)
+    with pytest.raises(wr.ReleaseError):
+        publish(built)
+    assert folder_state(built) == before
+
+
+def test_a_listed_tag_whose_commit_differs_from_the_records_is_refused_and_nothing_removed(built):
+    publish(built)
+    restore_folder(built)
+    other = "9" * 40
+    built.hub.versions["README.md"].append({"data": readme_text(built).replace(built.commit, other).encode("utf-8")})
+    built.git.remote_tags["v1"] = other
+    with pytest.raises(wr.ReleaseError, match="commit"):
+        publish(built)
+    assert folder_state(built) == folder_state_of(built.snapshot)
+
+
+def test_a_listed_tag_whose_host_file_differs_is_refused_with_the_folder_whole(built):
+    publish(built)
+    restore_folder(built)
+    built.hub.versions[f"releases/v1/{built.recs[0]['file']}"].append({"data": b"replaced"})
+    built.hub.uploads.clear()
+    with pytest.raises(wr.ReleaseError, match="differs"):
+        publish(built)
+    assert built.hub.uploads == [] and folder_state(built) == folder_state_of(built.snapshot)
+
+
+def test_a_listed_tag_with_no_folder_is_done_with_nothing_uploaded(built):
+    publish(built)
+    built.hub.uploads.clear()
+    count = len(built.hub.commits)
+    assert publish(built) == "already done"
+    assert built.hub.uploads == [] and len(built.hub.commits) == count     # the entry names its commit: no write
+
+
+@pytest.mark.parametrize("damage", ["differs", "missing", "extra"])
+def test_a_listed_tag_with_no_folder_is_refused_when_the_host_files_differ(built, damage):
+    publish(built)
+    name = f"releases/v1/{built.recs[0]['file']}"
+    if damage == "differs":
+        built.hub.versions[name].append({"data": b"replaced"})
+    elif damage == "missing":
+        del built.hub.versions[name]
+    else:
+        built.hub.versions["releases/v1/stray.txt"] = [{"data": b"x"}]
+    built.hub.uploads.clear()
+    with pytest.raises(wr.ReleaseError):
+        publish(built)
+    assert built.hub.uploads == []
+
+
+@pytest.mark.parametrize("remote", [{}, {"v1": "e" * 40}])
+def test_a_listed_tag_with_no_folder_is_refused_when_the_remote_tag_is_missing_or_moved(built, remote):
+    publish(built)
+    built.git.remote_tags = dict(remote)
+    with pytest.raises(wr.ReleaseError, match="tag"):
+        publish(built)
+
+
+def test_a_tag_that_is_neither_built_nor_listed_is_refused(built):
+    with pytest.raises(wr.ReleaseError, match="no release records.*README"):
+        publish(built, "v9")
+
+
+def test_a_second_publish_does_not_repeat_the_record_only_checks_with_no_folder(built):
+    publish(built)
+    p = built.world / "published/pictures.json"
+    p.write_text(p.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    assert publish(built) == "already done"
+
+
+def test_the_legacy_readme_parses_and_renders_back_unchanged(world):
+    parsed = wr.parse_readme(LEGACY_README)
+    assert parsed["v1"]["commit"] is None and [f["name"] for f in parsed["v1"]["files"]] == ["a.sbworld", "b.sbworld"]
+    assert parsed["v1"]["files"][1]["size"] == 1234
+    assert wr.render_readme(wr.load_settings(world), parsed) == LEGACY_README
+
+
+def test_a_readme_with_a_commit_parses_and_renders_back_unchanged(world):
+    text = LEGACY_README.replace("## v1\n\n", f"## v1\n\nSource commit: {'a' * 40}\n\n")
+    parsed = wr.parse_readme(text)
+    assert parsed["v1"]["commit"] == "a" * 40 and len(parsed["v1"]["files"]) == 2
+    assert wr.render_readme(wr.load_settings(world), parsed) == text
+
+
+@pytest.mark.parametrize("with_folder", [True, False])
+def test_a_second_publish_fills_the_commit_of_a_listed_tag_that_names_none(built, with_folder):
+    publish(built)
+    list_legacy(built)
+    if with_folder:
+        restore_folder(built)
+    built.hub.uploads.clear()
+    before = listed_tags(built.hub)["v1"]["files"]
+    assert publish(built) == "already done"
+    after = listed_tags(built.hub)["v1"]
+    assert after["commit"] == built.commit and after["files"] == before and built.hub.uploads == ["README.md"]
+    assert (built.world / "exports/releases/v1").exists() is False
+
+
+def test_a_second_publish_with_the_remote_tag_missing_is_refused_and_the_readme_not_written(built):
+    publish(built)
+    list_legacy(built)
+    restore_folder(built)
+    written = len(built.hub.versions["README.md"])
+    built.git.remote_tags = {}
+    with pytest.raises(wr.ReleaseError, match="tag"):
+        publish(built)
+    assert len(built.hub.versions["README.md"]) == written
+    assert folder_state(built) == folder_state_of(built.snapshot)
+
+
+def test_a_second_publish_without_a_folder_refuses_a_missing_remote_tag_for_an_entry_with_no_commit(built):
+    publish(built)
+    list_legacy(built)
+    built.git.remote_tags = {}
+    written = len(built.hub.versions["README.md"])
+    with pytest.raises(wr.ReleaseError, match="tag"):
+        publish(built)
+    assert len(built.hub.versions["README.md"]) == written
+
+
+def test_publishing_a_new_tag_fills_an_earlier_entry_that_names_no_commit(built):
+    publish(built)
+    list_legacy(built)
+    recs2 = build_all(built.world, "v2")
+    c2 = recs2[0]["source_commit"]
+    built.git.remote_tags["v2"] = built.git.local_tags["v2"] = c2
+    assert publish(built, "v2") == "published"
+    listed = listed_tags(built.hub)
+    assert listed["v1"]["commit"] == built.commit and listed["v2"]["commit"] == c2
+
+
+def test_publishing_a_new_tag_is_refused_before_any_upload_when_an_earlier_tag_is_missing_on_the_remote(built):
+    publish(built)
+    list_legacy(built)
+    recs2 = build_all(built.world, "v2")
+    c2 = recs2[0]["source_commit"]
+    built.git.remote_tags = {"v2": c2}
+    built.git.local_tags["v2"] = c2
+    before = folder_state(built, "v2")
+    count = len(built.hub.uploads)
+    with pytest.raises(wr.ReleaseError, match="v1"):
+        publish(built, "v2")
+    assert len(built.hub.uploads) == count and folder_state(built, "v2") == before
+
+
+def folder_tree(d):
+    return {str(p.relative_to(d)): p.read_bytes() for p in sorted(Path(d).rglob("*")) if p.is_file()}
+
+
+def test_a_second_publish_leaves_the_pictures_the_record_and_other_tags_alone(built):
+    publish(built)
+    restore_folder(built)
+    recs2 = build_all(built.world, "v2")
+    c2 = recs2[0]["source_commit"]
+    built.git.remote_tags["v2"] = built.git.local_tags["v2"] = c2
+    others = {"v2": folder_state(built, "v2"),
+              "record": (built.world / "published/pictures.json").read_bytes(),
+              "art": folder_tree(built.world / "art")}
+    assert others["art"], "the fixture's picture masters are under art/"
+    before = {p: len(v) for p, v in built.hub.versions.items()}
+    assert publish(built) == "already done"
+    assert folder_state(built, "v2") == others["v2"]
+    assert (built.world / "published/pictures.json").read_bytes() == others["record"]
+    assert folder_tree(built.world / "art") == others["art"]      # the picture masters, byte for byte
+    assert all(p in built.hub.versions and len(built.hub.versions[p]) >= n for p, n in before.items())
+
+
+def test_a_build_that_is_never_published_is_left_in_place(built):
+    recs2 = build_all(built.world, "v2")
+    publish(built)
+    assert (built.world / "exports/releases/v2").is_dir() and len(list((built.world / "exports/releases/v2").iterdir())) == 8
+
+
+@pytest.mark.parametrize("tag", ["..", "a/b", "", ".hidden", "a\\b"])
+def test_publish_refuses_a_tag_of_the_wrong_form_and_removes_nothing(built, tag):
+    before = folder_state(built)
+    with pytest.raises(wr.ReleaseError, match="not a usable tag"):
+        publish(built, tag)
+    assert folder_state(built) == before and (built.world / "exports").is_dir()
+
+
+def test_only_publishs_checked_path_deletes_a_local_release_file():
+    src = inspect.getsource(wr)
+    assert src.count("rmtree(") == 2 and "def remove_release_folder" in src
+
+
+def test_a_readme_changed_meanwhile_is_not_overwritten_and_nothing_is_removed(built):
+    """Another tag's entry is written between this run's start and its README commit."""
+    other = {"commit": "7" * 40, "files": [{"name": "o.sbworld", "size": 3, "sha256": "ab" * 32}]}
+    real_commit = built.hub.commit
+    state = {"done": False}
+
+    def commit(files, message, parent_commit=None):
+        if files[0][0] == "README.md" and not state["done"]:
+            state["done"] = True
+            text = wr.render_readme(wr.load_settings(built.world), {"v7": other}).encode("utf-8")
+            real_commit([("README.md", text)], "another run lists v7")      # moves the branch past the head read
+        return real_commit(files, message, parent_commit)
+    built.hub.commit = commit
+    refuse(built, "changed while this run was working", writes=True)
+    assert list(listed_tags(built.hub)) == ["v7"]       # the other run's entry stands; ours was not written
+    assert not reserved(built).exists()
