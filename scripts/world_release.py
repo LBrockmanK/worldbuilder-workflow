@@ -254,9 +254,13 @@ def _check_license(value) -> dict:
         if not isinstance(value["name"], str) or not LICENSE_NAME.fullmatch(value["name"]):
             raise ReleaseError(f"{what}.name must be lowercase letters, digits, dots and hyphens only (the Hub "
                                "accepts no other form)")
-        if not isinstance(value["link"], str) or not LICENSE_LINK.fullmatch(value["link"]) or \
-                not urllib.parse.urlsplit(value["link"]).hostname:
-            raise ReleaseError(f"{what}.link must be one http or https address with no space")
+        link = value["link"]
+        try:
+            host = urllib.parse.urlsplit(link).hostname if isinstance(link, str) else None
+        except ValueError:
+            host = None
+        if not isinstance(link, str) or not LICENSE_LINK.fullmatch(link) or not host:
+            raise ReleaseError(f"{what}.link must be one http or https address with a host and no space")
         return {"name": value["name"], "link": value["link"]}
     raise ReleaseError(f'{what} must be exactly {{"id": ...}} or exactly {{"name": ..., "link": ...}}')
 
@@ -306,6 +310,8 @@ def load_card(world_dir: Path, settings: dict):
     first = contents[0]
     world_file = settings["contents"][first]["world_file"]
     world = load_world(world_dir, settings, first)
+    if not isinstance(world, dict):
+        raise ReleaseError(f"{world_file} is not a JSON object")
     for key in ("worldName", "settingSummary", "genre"):
         _card_text(world.get(key), f"{key} in {world_file}")
     if "authorCredit" in world and world["authorCredit"] is not None:
@@ -328,6 +334,8 @@ def load_card(world_dir: Path, settings: dict):
     warnings = []
     for other in contents[1:]:
         other_world = load_world(world_dir, settings, other)
+        if not isinstance(other_world, dict):
+            raise ReleaseError(f"{settings['contents'][other]['world_file']} is not a JSON object")
         for key in WORLD_CARD_FIELDS:
             if other_world.get(key) != world.get(key):
                 warnings.append(f"{key} of the content version {other!r} differs from that of {first!r}; "

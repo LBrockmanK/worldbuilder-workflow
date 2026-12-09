@@ -2294,6 +2294,10 @@ REFUSALS = [
      "license"),
     ("license link with no host",
      _s(lambda s: s["card"].update(license={"name": "custom", "link": "https:///x"})), "license"),
+    ("license link with a bad bracket authority",
+     _s(lambda s: s["card"].update(license={"name": "custom", "link": "https://[x]"})), "license"),
+    ("license link with an open bracket",
+     _s(lambda s: s["card"].update(license={"name": "custom", "link": "https://["})), "license"),
     ("worldName missing", _w(lambda w: w.pop("worldName")), "worldName"),
     ("settingSummary empty", _w(lambda w: w.update(settingSummary="")), "settingSummary"),
     ("genre missing", _w(lambda w: w.pop("genre")), "genre"),
@@ -2721,3 +2725,9 @@ def test_a_null_versions_is_refused_on_a_one_version_world_too(world):
     with pytest.raises(wr.ReleaseError, match="versions"):
         run_readme(world, hub)
     assert hub.commits == [] and hub.mutations == 0
+
+
+def test_a_world_file_that_is_not_an_object_is_the_commands_own_refusal(world):
+    (world / "club" / "world.json").write_text("[1, 2]", encoding="utf-8")
+    with pytest.raises(wr.ReleaseError, match="club/world.json"):
+        card_of(world)
