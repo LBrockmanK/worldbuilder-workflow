@@ -8,7 +8,12 @@ release.json at its root:
      "contents": {"club": {"world_file": "club/world.json"}},
      "host": {"kind": "huggingface", "repository": "OWNER/NAME", "branch": "main", "mature": true},
      "pictures": {"prefix": "pictures", "linked_kinds": ["sprite", "location", "menu"]},
-     "releases": {"prefix": "releases"}}
+     "releases": {"prefix": "releases"},
+     "card": {"art_model": "Sprites: [model name]. Locations and menu pictures: [model name].",
+              "description": "A longer description of the world (optional).",
+              "attributions": ["Music by NAME (optional)."],
+              "license": {"id": "cc-by-nc-4.0"},
+              "versions": {"club": "One line on this content version."}}}
 
 The command names no world, account or repository: all of that is in release.json. The settings hold no token. The
 token is read only from the environment variable HF_TOKEN, and its value is never written to a file, a record, a log
@@ -27,12 +32,19 @@ file's name:
     locations/<location entry name>.png
     menu/background.png    menu/thumbnail.png
 
-`readme` commits the repository's first README.md (the empty, tagged form that `publish` later replaces), so the
-mature-tag check of `pictures --apply` can pass on a new repository. It refuses when a README.md already exists.
+`readme` writes the repository's card, its README.md, whole from the `card` block of release.json and the world file of
+the first content version in `contents`: on a new repository it commits the first card, so the mature-tag check of
+`pictures --apply` can pass, and on a repository that has a card it rewrites it. The only part it keeps from an
+existing card is the published version list, which `publish` writes; it checks the files of every listed version on
+the host first. Without --apply it prints the card it would write and commits nothing. The Hub validates the full
+card before every write, and a card that is already current is left alone. `card` fields: art_model (text, required),
+description (text), attributions (a list of one-line texts), license ({"id": ...} or {"name": ..., "link": ...}) and
+versions (a content version name to one line of text; an entry for every content version when there are two or more).
+A missing required field, a wrong shape or an unknown key refuses the write.
 `pictures` commits each added or replaced picture to <pictures prefix>/<address> in a Hugging Face dataset repository
 (at most 500 files per commit) and records it in published/pictures.json (address, SHA-256, size, upload time), tracked
 in the source repository. `publish` commits the files of one tag to <releases prefix>/<tag>/, one commit per file, and
-then lists the tag in the repository's README.md with the tag's source commit. The source commit of a release is the
+then lists the tag in the repository's README.md, the same card `readme` writes, with the tag's source commit. The source commit of a release is the
 source repository's git tag of that name, and the README names it. `publish` runs only on Kevin's approval. When a
 publish has passed every check (the Hub reports the recorded size and SHA-256 of every file, each linked file is served
 with no login with the recorded bytes, and the README read back lists the tag with its commit), it removes the tag's
@@ -202,6 +214,122 @@ def load_world(world_dir: Path, settings: dict, content: str) -> dict:
         raise ReleaseError(f"no content version {content!r}; known: {sorted(settings['contents'])}")
     raw = sbtool.normalize_eol((Path(world_dir) / settings["contents"][content]["world_file"]).read_bytes())
     return json.loads(raw.decode("utf-8"))
+
+
+# ------------------------------------------------------------------ the dataset card's source
+
+CARD_KEYS = ("art_model", "description", "attributions", "license", "versions")
+WORLD_CARD_FIELDS = ("worldName", "settingSummary", "genre", "authorCredit")
+LICENSE_ID = re.compile(r"^[a-z0-9.+-]+$")
+LICENSE_NAME = re.compile(r"^[a-z0-9.-]+$")
+LICENSE_LINK = re.compile(r"^https?://\S+$")
+
+
+def _card_text(value, what: str, one_line=False) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ReleaseError(f"{what} must be non-empty text")
+    if one_line and ("\n" in value or "\r" in value):
+        raise ReleaseError(f"{what} must be one line of text, with no line break")
+    return value
+
+
+def _check_reader_lines(text: str, what: str) -> None:
+    """Refuse a card text that holds a line the version list's reader would read: a version heading or a file entry."""
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if _TAG_LINE.match(line) or _FILE_LINE.match(line):
+            raise ReleaseError(f"{what} holds the line {line!r}, which the published version list's reader would "
+                               "read as part of the list; change that line (a heading of two or more words is fine)")
+
+
+def _check_license(value) -> dict:
+    what = "card.license"
+    if not isinstance(value, dict):
+        raise ReleaseError(f'{what} must be {{"id": ...}} or {{"name": ..., "link": ...}}')
+    if set(value) == {"id"}:
+        if not isinstance(value["id"], str) or not LICENSE_ID.match(value["id"]):
+            raise ReleaseError(f"{what}.id must be a Hugging Face licence id: lowercase letters, digits, dots, "
+                               "hyphens and plus signs")
+        return {"id": value["id"]}
+    if set(value) == {"name", "link"}:
+        if not isinstance(value["name"], str) or not LICENSE_NAME.match(value["name"]):
+            raise ReleaseError(f"{what}.name must be lowercase letters, digits, dots and hyphens only (the Hub "
+                               "accepts no other form)")
+        if not isinstance(value["link"], str) or not LICENSE_LINK.match(value["link"]):
+            raise ReleaseError(f"{what}.link must be one http or https address with no space")
+        return {"name": value["name"], "link": value["link"]}
+    raise ReleaseError(f'{what} must be exactly {{"id": ...}} or exactly {{"name": ..., "link": ...}}')
+
+
+def load_card(world_dir: Path, settings: dict):
+    """What the dataset card is made from, checked, and the warnings to show: (card, warnings).
+
+    The card's own words come from the world file of the first content version in `contents` (world name, setting
+    summary, genre and the optional author credit) and from the `card` block of release.json. Every refusal names the
+    field. Nothing is written or fetched here, and this is the only reader of the `card` block."""
+    block = settings.get("card")
+    if not isinstance(block, dict):
+        raise ReleaseError('release.json has no "card" block (an object holding at least art_model); '
+                           "the release procedure describes it")
+    unknown = sorted(set(block) - set(CARD_KEYS))
+    if unknown:
+        raise ReleaseError(f"card holds the unknown key {unknown[0]!r}; the keys are {list(CARD_KEYS)}")
+    contents = list(settings["contents"])
+    card = {"art_model": _card_text(block.get("art_model"), "card.art_model"), "description": None,
+            "attributions": [], "license": None, "versions": {}}
+    if "description" in block:
+        card["description"] = _card_text(block["description"], "card.description")
+    if "attributions" in block:
+        if not isinstance(block["attributions"], list):
+            raise ReleaseError("card.attributions must be a list of text lines")
+        card["attributions"] = [_card_text(a, "card.attributions line", one_line=True) for a in block["attributions"]]
+    if "license" in block:
+        card["license"] = _check_license(block["license"])
+    versions = block.get("versions")
+    if versions is None and len(contents) >= 2:
+        raise ReleaseError(f"card.versions is missing; a world with {len(contents)} content versions needs one line "
+                           f"for each of {contents}")
+    if versions is not None:
+        if not isinstance(versions, dict):
+            raise ReleaseError("card.versions must be a map from content version name to one line of text")
+        stray = sorted(set(versions) - set(contents))
+        if stray:
+            raise ReleaseError(f"card.versions names {stray[0]!r}, which is not a content version of this world")
+        missing = [c for c in contents if c not in versions] if len(contents) >= 2 else []
+        if missing:
+            raise ReleaseError(f"card.versions has no entry for the content version {missing[0]!r}")
+        card["versions"] = {c: _card_text(versions[c], f"card.versions[{c!r}]", one_line=True)
+                            for c in contents if c in versions}
+
+    first = contents[0]
+    world_file = settings["contents"][first]["world_file"]
+    world = load_world(world_dir, settings, first)
+    for key in ("worldName", "settingSummary", "genre"):
+        _card_text(world.get(key), f"{key} in {world_file}")
+    if "authorCredit" in world and world["authorCredit"] is not None:
+        _card_text(world["authorCredit"], f"authorCredit in {world_file}")
+    card["world"] = {key: world.get(key) for key in WORLD_CARD_FIELDS}
+    if "menu" in settings["pictures"]["linked_kinds"] and not world.get("mainMenuBackgroundThumbnail"):
+        raise ReleaseError(f"{world_file} names no mainMenuBackgroundThumbnail, and the card shows the main-menu "
+                           "thumbnail from its linked address because menu is in linked_kinds; add the thumbnail "
+                           "to the world, or take menu out of linked_kinds")
+
+    texts = [(f"{key} in {world_file}", world[key]) for key in WORLD_CARD_FIELDS if world.get(key)]
+    texts += [("card.art_model", card["art_model"])]
+    if card["description"]:
+        texts.append(("card.description", card["description"]))
+    texts += [("card.attributions line", a) for a in card["attributions"]]
+    texts += [(f"card.versions[{c!r}]", v) for c, v in card["versions"].items()]
+    for what, text in texts:
+        _check_reader_lines(text, what)
+
+    warnings = []
+    for other in contents[1:]:
+        other_world = load_world(world_dir, settings, other)
+        for key in WORLD_CARD_FIELDS:
+            if other_world.get(key) != world.get(key):
+                warnings.append(f"{key} of the content version {other!r} differs from that of {first!r}; "
+                                f"the card shows the text of {first!r}")
+    return card, warnings
 
 
 # ------------------------------------------------------------------ slots
@@ -441,6 +569,19 @@ class HubClient:
                 self._fail(f"read of {path}", exc)
             return Path(got).read_bytes()
 
+    def validate_card(self, text) -> None:
+        """Ask the Hub whether it accepts the card's text (the package's own validation call). It sends the text and
+        no token, and writes nothing to the repository. A card the Hub refuses, and a call that fails for any other
+        reason, are both the command's own refusal: a card the Hub has not accepted is never written."""
+        from huggingface_hub import DatasetCard
+        try:
+            DatasetCard(text).validate()
+        except ValueError as exc:
+            raise ReleaseError(redact(f"Hugging Face refused the card: {str(exc)[:500]}", [self._token]))
+        except Exception as exc:
+            raise ReleaseError(redact(f"the card could not be validated by Hugging Face ({type(exc).__name__}: "
+                                      f"{str(exc)[:300]}); nothing is written without that check", [self._token]))
+
 
 def hub_from_env(settings: dict, environ=None) -> HubClient:
     """The client for the settings' repository, with the token read only from the environment variable HF_TOKEN."""
@@ -669,36 +810,74 @@ def origin_repository(world_dir: Path, run=default_run) -> str:
 
 # ------------------------------------------------------------------ readme command
 
+def write_card(settings: dict, card: dict, hub, listed: dict, head: str, message: str) -> str:
+    """The one place that commits a card. Renders it from `listed`, has the Hub validate the exact text, commits it on
+    top of the Hub revision `head` (the Hub refuses when the branch moved, so another writer's change is never
+    overwritten) and reads it back with the token: the list read back must equal the list written. Returns the text."""
+    text = render_readme(settings, card, listed)
+    hub.validate_card(text)
+    try:
+        hub.commit([(README, text.encode("utf-8"))], message, parent_commit=head)
+    except RevisionConflict as exc:
+        raise ReleaseError(f"the repository changed while this run was working ({exc}); the {README} was not "
+                           "written and nothing was removed locally; run the same command again") from None
+    back = parse_readme((hub.read(README) or b"").decode("utf-8"))
+    if _normalized(back) != _normalized(listed):
+        raise ReleaseError(f"the {README} was committed but does not read back as it was written")
+    return text
+
+
 def cmd_readme(world_dir, apply=False, hub=None, fetch=check_addresses, log=print, minutes=10, every=30,
                sleep=time.sleep) -> str:
-    """Commit the repository's first README.md: the form `publish` writes for an empty list, which `publish` later
-    replaces. Only an add operation is made, based on the revision seen when the README was found absent, so a
-    README added meanwhile is never overwritten. A repository that already holds a README.md is refused, nothing
-    written. The anonymous fetch that confirms the tag is retried like the picture check."""
-    settings = load_settings(Path(world_dir))
+    """Write the repository's card (README.md) whole from release.json and the world file, keeping only the published
+    version list of a card that exists. Without `apply` it reads the current card with no login, prints what it would
+    do and the full text, and commits nothing. With `apply` it checks the card's source first, then the token, reads
+    the Hub revision and the current card, checks the files of every listed version on the host, and commits on top of
+    that revision, so a change made meanwhile is never overwritten. A card that is already current is left alone.
+    The anonymous fetch that confirms the written card is retried like the picture check."""
+    world_dir = Path(world_dir)
+    settings = load_settings(world_dir)
     repository = settings["host"]["repository"]
-    text = render_readme(settings, {})
+    card, warnings = load_card(world_dir, settings)
+    for w in warnings:
+        log(f"warning: {w}")
     if not apply:
-        log(f"dry run: would commit the first {README} of {repository} (tag {MATURE_TAG}: "
-            f"{'yes' if settings['host']['mature'] else 'no'}); nothing committed (pass --apply to commit)")
+        url = file_url(settings, README)
+        status, ctype, body = fetch([url])[url]
+        if status not in (200, 404):
+            raise ReleaseError(f"the current {README} of {repository} could not be read with no login "
+                               f"(status {status}, {ctype})")
+        current = body.decode("utf-8", errors="replace") if status == 200 else None
+        text = render_readme(settings, card, parse_readme(current or ""))
+        what = ("write the first card" if current is None
+                else "leave the card, which is already current" if current == text else "rewrite the card")
+        log(f"dry run: would {what} of {repository} (tag {MATURE_TAG}: "
+            f"{'yes' if settings['host']['mature'] else 'no'}); nothing committed (pass --apply to commit). "
+            f"The card would be:\n{text}")
         return text
     require_repo_token(settings, hub)
     head = hub.head_revision()
-    if README in hub.file_info([README]):
-        raise ReleaseError(f"{repository} already has a {README}; nothing written")
-    try:
-        hub.commit([(README, text.encode("utf-8"))], f"Add {README}", parent_commit=head)
-    except RevisionConflict as exc:
-        raise ReleaseError(f"{repository} changed after the check that it has no {README} ({exc}); "
-                           "nothing was committed; run the command again") from None
+    raw = hub.read(README)
+    current = raw.decode("utf-8") if raw is not None else None
+    listed = parse_readme(current or "")
+    for tag, entry in sorted(listed.items()):
+        if not entry["files"]:
+            raise ReleaseError(f"the {README} lists {tag} with no file; publish never writes such an entry, so this "
+                               "card was not written by this command; nothing written")
+        _check_host_files(settings, hub, tag, _listing_files(entry), fetch, f"{README} listing")
+    text = render_readme(settings, card, listed)
+    if current == text:
+        log(f"the {README} of {repository} is already current; nothing committed")
+        return text
+    write_card(settings, card, hub, listed, head, f"Add {README}" if current is None else f"Rewrite {README}")
     url = file_url(settings, README)
     result = wait_for_addresses([url], text.encode("utf-8"), minutes, every, log, sleep, fetch)
     status, _ctype, same, _secs = result[url]
     if status != 200 or not same:
         raise ReleaseError(f"the {README} was committed, but served with no login it did not match within "
                            f"{minutes} minutes (status {status}); do not run readme again, check the repository")
-    log(f"committed the first {README} of {repository}; served with no login it matches"
-        + (f" and carries the tag {MATURE_TAG}" if settings["host"]["mature"] else ""))
+    log(f"committed the {'first ' if current is None else ''}{README} of {repository}; served with no login it "
+        "matches" + (f" and carries the tag {MATURE_TAG}" if settings["host"]["mature"] else ""))
     return text
 
 
@@ -1053,23 +1232,65 @@ def readme_has_tag(text: str, tag: str) -> bool:
     return tag in metadata_tags(text)
 
 
-def render_readme(settings: dict, listed: dict) -> str:
-    """The repository's README.md: the metadata block (with the mature tag when set), one line saying what the
-    repository is, and each published version with its source commit (when known) and a link to each of its files.
-    `listed` is {tag: {"commit": hash or None, "files": [...]}}. No local path appears in it."""
-    tags = [MATURE_TAG] if settings["host"]["mature"] else []
-    lines = ["---", "tags:" if tags else "tags: []", *[f"- {t}" for t in tags], "---", "",
-             f"# {settings['name']} releases", "",
-             f"Release files of {settings['name']}, a world for Ainime, and the pictures its linked files load.", ""]
+PUBLISHED_HEADING = "## Published versions"
+LINKED_PACKED_TEXT = (
+    "Each release comes in two forms that hold the same world. A file with `packed` in its name holds every picture "
+    "inside the file, so it is large. A file with `linked` in its name holds the web addresses of pictures in this "
+    "repository instead of the pictures, so it is small, and Ainime needs an internet connection to show those "
+    "pictures. Take either one.")
+INSTALL_TEXT = (
+    "Download one `.sbworld` file from the list of published versions below. Then go to "
+    "[Ainime](https://ainime-games.com) and follow Ainime's own instructions for importing a world file.")
+
+
+def _metadata_block(settings: dict, card: dict) -> str:
+    """The card's metadata block, written by the package's own class so every value is quoted safely."""
+    from huggingface_hub import DatasetCardData
+    fields = {}
+    lic = card.get("license")
+    if lic and "id" in lic:
+        fields["license"] = lic["id"]
+    elif lic:
+        fields.update(license="other", license_name=lic["name"], license_link=lic["link"])
+    fields["tags"] = [MATURE_TAG] if settings["host"]["mature"] else []
+    return "---\n" + DatasetCardData(**fields).to_yaml() + "\n---"
+
+
+def render_readme(settings: dict, card: dict, listed: dict) -> str:
+    """The repository's README.md, the dataset card, written whole from the settings, the card's data (`load_card`)
+    and the published version list `listed`, {tag: {"commit": hash or None, "files": [...]}}. It reads no file and
+    makes no call. Every part is in the order of the release procedure; a part whose source is absent is left out.
+    No local path appears in it."""
+    world = card["world"]
+    out = [_metadata_block(settings, card), ""]
+    if "menu" in settings["pictures"]["linked_kinds"]:
+        out += [f"![Main menu picture]({base_address(settings)}menu/thumbnail.png)", ""]
+    out += [f"# {world['worldName']}", "", world["settingSummary"], "", f"Genre: {world['genre']}", ""]
+    if card["description"]:
+        out += [card["description"], ""]
+    if world.get("authorCredit") or card["attributions"]:
+        out += ["## Who made what", ""]
+        if world.get("authorCredit"):
+            out += [world["authorCredit"], ""]
+        if card["attributions"]:
+            out += [f"- {a}" for a in card["attributions"]] + [""]
+    out += ["## Art model", "", card["art_model"], ""]
+    if len(settings["contents"]) >= 2:
+        out += ["## Content versions", "", "Each file's name holds the name of its content version.", ""]
+        out += [f"- `{c}`: {card['versions'][c]}" for c in settings["contents"]] + [""]
+    out += ["## Linked and packed files", "", LINKED_PACKED_TEXT, "", "## Download and install", "", INSTALL_TEXT, "",
+            PUBLISHED_HEADING, ""]
+    if not listed:
+        out += ["No version is published yet.", ""]
     for tag in sorted(listed):
-        lines += [f"## {tag}", ""]
+        out += [f"## {tag}", ""]
         if listed[tag].get("commit"):
-            lines += [f"Source commit: {listed[tag]['commit']}", ""]
+            out += [f"Source commit: {listed[tag]['commit']}", ""]
         for f in sorted(listed[tag]["files"], key=lambda f: f["name"]):
-            lines.append(f"- [{f['name']}]({release_url(settings, tag, f['name'])}) "
-                         f"({f['size']:,} bytes, sha256 {f['sha256']})")
-        lines.append("")
-    return "\n".join(lines).rstrip("\n") + "\n"
+            out.append(f"- [{f['name']}]({release_url(settings, tag, f['name'])}) "
+                       f"({f['size']:,} bytes, sha256 {f['sha256']})")
+        out.append("")
+    return "\n".join(out).rstrip("\n") + "\n"
 
 
 _TAG_LINE = re.compile(r"^## (\S+)$")
@@ -1079,9 +1300,14 @@ _FILE_LINE = re.compile(r"^- \[([^\]]+)\]\([^)]*\) \(([\d,]+) bytes, sha256 ([0-
 
 def parse_readme(text: str) -> dict:
     """{tag: {"commit": hash or None, "files": [{"name", "size", "sha256"}]}} read back from a README; empty for no
-    README. An entry without a "Source commit:" line has the commit None."""
+    README. An entry without a "Source commit:" line has the commit None. When the text holds a line equal to
+    "## Published versions", only the lines after the last such line are read; a README written before that heading
+    existed is read whole."""
     listed, tag = {}, None
-    for line in (text or "").replace("\r\n", "\n").split("\n"):
+    lines = (text or "").replace("\r\n", "\n").split("\n")
+    if PUBLISHED_HEADING in lines:
+        lines = lines[len(lines) - lines[::-1].index(PUBLISHED_HEADING):]
+    for line in lines:
         m = _TAG_LINE.match(line)
         if m:
             tag = m.group(1)
@@ -1174,7 +1400,7 @@ def _fill_commits(world_dir, listed: dict, run) -> None:
             listed[t]["commit"] = remote
 
 
-def _write_readme(settings, hub, world_dir, run, tag, entry: dict, message: str) -> None:
+def _write_readme(settings, card, hub, world_dir, run, tag, entry: dict, message: str) -> None:
     """Write the README with `entry` as the tag's entry, on top of the Hub revision the README was read at: when the
     branch moves meanwhile the Hub refuses and nothing is written, so another tag's entry is never overwritten. The
     other entries are those of that fresh read, with each missing commit filled from the remote tags."""
@@ -1186,14 +1412,7 @@ def _write_readme(settings, hub, world_dir, run, tag, entry: dict, message: str)
         raise ReleaseError(f"the README entry of {tag} changed while this run was working; nothing was written")
     listed[tag] = {"commit": entry["commit"], "files": list(entry["files"])}
     _fill_commits(world_dir, listed, run)
-    try:
-        hub.commit([(README, render_readme(settings, listed).encode("utf-8"))], message, parent_commit=head)
-    except RevisionConflict as exc:
-        raise ReleaseError(f"the repository changed while this run was working ({exc}); the README was not written "
-                           "and nothing was removed locally; run publish again") from None
-    back = parse_readme((hub.read(README) or b"").decode("utf-8"))
-    if _normalized(back) != _normalized(listed):
-        raise ReleaseError("the README was committed but does not read back as it was written")
+    write_card(settings, card, hub, listed, head, message)
 
 
 def _check_host_files(settings, hub, tag, expected: dict, fetch, source: str) -> None:
@@ -1223,6 +1442,9 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
         raise ReleaseError(f"{tag!r} is not a usable tag")
     d = release_dir(world_dir, tag)
     settings = load_settings(world_dir)
+    card, warnings = load_card(world_dir, settings)      # a refusal here writes nothing and removes nothing
+    for w in warnings:
+        log(f"warning: {w}")
     recs = None
     if d.is_dir():
         recs = read_release_records(world_dir, tag)
@@ -1264,7 +1486,7 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
             raise ReleaseError(f"the README names the commit {entry['commit']} for {tag} and the remote tag "
                                f"is at {remote}")
         if entry["commit"] is None:
-            _write_readme(settings, hub, world_dir, run, tag, {"commit": remote, "files": entry["files"]},
+            _write_readme(settings, card, hub, world_dir, run, tag, {"commit": remote, "files": entry["files"]},
                           f"Name the source commit of release {tag}")
         log(f"release {tag} is already published with these files")
         remove_release_folder(world_dir, tag, log, leftover_only=True)     # only a reserved folder an earlier failed delete left
@@ -1283,7 +1505,7 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
                                f"{commit}; a published tag is never uploaded again")
         _check_host_files(settings, hub, tag, _files_of(recs), fetch, "records")
         if entry["commit"] is None:
-            _write_readme(settings, hub, world_dir, run, tag, {"commit": commit, "files": entry["files"]},
+            _write_readme(settings, card, hub, world_dir, run, tag, {"commit": commit, "files": entry["files"]},
                           f"Name the source commit of release {tag}")
         log(f"release {tag} is already published with these files")
         remove_release_folder(world_dir, tag, log)
@@ -1291,6 +1513,9 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
 
     # the earlier entries that name no commit are filled before anything is uploaded
     _fill_commits(world_dir, listed, run)
+    new_entry = {"commit": commit,
+                 "files": [{"name": n, "size": r["size"], "sha256": r["sha256"]} for n, r in sorted(by_name.items())]}
+    hub.validate_card(render_readme(settings, card, {**listed, tag: new_entry}))     # before any upload
     existing = hub.list_files(folder)
     extra = sorted(n[len(folder):] for n in set(existing) - {folder + n for n in by_name})
     if extra:
@@ -1317,10 +1542,7 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
         if bad:
             raise ReleaseError(f"{len(bad)} linked release files did not serve the recorded bytes with no login: {bad[:2]}")
 
-    _write_readme(settings, hub, world_dir, run, tag,
-                  {"commit": commit,
-                   "files": [{"name": n, "size": r["size"], "sha256": r["sha256"]} for n, r in sorted(by_name.items())]},
-                  f"List release {tag}")
+    _write_readme(settings, card, hub, world_dir, run, tag, new_entry, f"List release {tag}")
     log(f"published {tag}: {len(by_name)} files and the README of {settings['host']['repository']}")
     remove_release_folder(world_dir, tag, log)
     return "published"
@@ -1331,7 +1553,7 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
 def main(argv=None, environ=None, make_client=None, fetch=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("readme", help="commit the repository's first README.md")
+    r = sub.add_parser("readme", help="write the repository's card (README.md) whole, keeping its published version list")
     r.add_argument("--world", type=Path, required=True)
     r.add_argument("--apply", action="store_true", help="commit (default: say what would be done)")
     s = sub.add_parser("pictures", help="commit the linked pictures to the repository")
