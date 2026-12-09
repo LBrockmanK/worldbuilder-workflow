@@ -2911,8 +2911,9 @@ def test_a_client_made_for_reading_with_no_login_passes_the_token_false_on_every
     anon = REAL_ANONYMOUS_HUB(settings_dict())
     assert anon.repository == REPO and anon.branch == "main" and anon._token is False
     c = wr.HubClient(False, REPO, "main", api=api)
-    c.file_info(["a"]); c.list_files("pictures/"); c.read("a")
-    assert all(kw.get("token") is False for _, kw in api.calls) and len(api.calls) == 3
+    api.files["a"] = (b"x", None, "2026-12-01T00:00:00.000Z")
+    c.file_info(["a"]); c.list_files("pictures/"); c.read("a"); c.last_commit_times(["a"])
+    assert all(kw.get("token") is False for _, kw in api.calls) and len(api.calls) == 4
 
 
 # ================================================================ publish: the record file and the card in one commit
@@ -2968,6 +2969,14 @@ def test_a_first_publish_ends_with_one_commit_of_the_record_file_and_the_card(bu
     assert hub.events[first:] == ["validate"] + ["commit"] * 4 + ["validate", "commit"]
     assert hub.validated[0] == hub.validated[1] == readme_text(built)       # the exact text, before and at the commit
     assert str(built.world) not in readme_text(built)
+
+
+def test_the_card_that_is_committed_was_validated_even_when_the_clock_crosses_utc_midnight_between_its_reads(built):
+    times = iter([clock_of("2026-12-08T23:59:59Z")(), clock_of("2026-12-09T00:00:01Z")()])
+    assert publish(built, clock=lambda: next(times)) == "published"
+    assert "Published 2026-12-09" in readme_text(built) and "Published 2026-12-08" in built.hub.validated[0]
+    assert built.hub.validated[-1] == readme_text(built)          # the exact committed text, validated before its commit
+    assert built.hub.events[-2:] == ["validate", "commit"]
 
 
 def test_a_second_version_adds_to_the_record_file_and_the_card_shows_only_it(built):
@@ -3280,8 +3289,8 @@ def test_a_move_then_checks_the_files_of_the_newest_version_and_refuses_a_differ
     if damage == "differs":
         hub.versions["releases/v2/a.sbworld"].append({"data": b"replaced"})
     else:
-        hub.versions["releases/v2/stray.txt"] = [{"data": b"x"}]
-    with pytest.raises(wr.ReleaseError, match="a.sbworld|stray"):
+        del hub.versions["releases/v2/b.sbworld"]
+    with pytest.raises(wr.ReleaseError, match="a.sbworld|b.sbworld"):
         run_readme(world, hub, run=FakeGit(remote_tags={"v1": C1}))
     assert hub.commits == [] and INDEX not in hub.versions
 
