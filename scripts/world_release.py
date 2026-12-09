@@ -356,15 +356,31 @@ class HubClient:
         ops = [CommitOperationAdd(path_in_repo=path, path_or_fileobj=source if isinstance(source, bytes) else Path(source))
                for path, source in files]
         try:
-            self._api.create_commit(repo_id=self.repository, repo_type="dataset", operations=ops,
-                                    commit_message=message, revision=self.branch, token=self._token,
-                                    parent_commit=parent_commit)
+            info = self._api.create_commit(repo_id=self.repository, repo_type="dataset", operations=ops,
+                                           commit_message=message, revision=self.branch, token=self._token,
+                                           parent_commit=parent_commit)
         except Exception as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
             if parent_commit is not None and status in (409, 412):
                 raise RevisionConflict(redact(f"the branch moved after revision {parent_commit}: {str(exc)[:300]}",
                                               [self._token]))
             self._fail("commit", exc)
+        if parent_commit is not None:
+            self._require_new_child(getattr(info, "oid", None), parent_commit)
+
+    def _require_new_child(self, oid, parent_commit) -> None:
+        """The package drops an add whose bytes equal the remote file and, when nothing is left, returns the current
+        head with no parent check. So a commit made with `parent_commit` is accepted only when the commit list shows
+        the returned commit as the newest one, directly on top of `parent_commit`."""
+        try:
+            ids = [c.commit_id for c in self._api.list_repo_commits(
+                self.repository, repo_type="dataset", revision=oid, token=self._token)[:2]] if oid else []
+        except Exception as exc:
+            self._fail("commit list", exc)
+        if ids != [oid, parent_commit]:
+            raise ReleaseError(f"this call made no commit on top of revision {parent_commit}: the Hub answered "
+                               "with a commit that is not directly on top of it (an identical file may have been "
+                               "committed meanwhile); nothing was committed by this call")
 
     @staticmethod
     def _entry(item) -> dict:

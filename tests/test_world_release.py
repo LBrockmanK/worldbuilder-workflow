@@ -1622,14 +1622,21 @@ def test_readme_commit_is_based_on_the_revision_seen_at_the_absence_check(world)
 
 def test_the_client_passes_the_parent_commit_and_turns_a_stale_one_into_a_conflict():
     class Api(FakeApi):
+        head = "abc123"
+
         def repo_info(self, repo_id, **kw):
             self.calls.append(("repo_info", kw))
-            return SimpleNamespace(sha="abc123")
+            return SimpleNamespace(sha=self.head)
 
         def create_commit(self, **kw):
             super().create_commit(**kw)
             if kw["parent_commit"] == "stale":
                 raise Stale()
+            return SimpleNamespace(oid="new456")
+
+        def list_repo_commits(self, repo_id, **kw):
+            self.calls.append(("list_repo_commits", {"repo_id": repo_id, **kw}))
+            return [SimpleNamespace(commit_id=kw["revision"]), SimpleNamespace(commit_id="abc123")]
 
     class Stale(Exception):
         response = SimpleNamespace(status_code=412)
@@ -1637,6 +1644,34 @@ def test_the_client_passes_the_parent_commit_and_turns_a_stale_one_into_a_confli
     c = hub_client(api)
     assert c.head_revision() == "abc123" and api.calls[-1][1]["token"] == STANDIN
     c.commit([("README.md", b"x")], "m", parent_commit="abc123")
-    assert api.calls[-1][1]["parent_commit"] == "abc123" and api.calls[-1][1]["token"] == STANDIN
+    kinds = [k for k, _ in api.calls]
+    assert api.calls[kinds.index("create_commit")][1]["parent_commit"] == "abc123"
+    assert api.calls[-1][0] == "list_repo_commits" and api.calls[-1][1]["token"] == STANDIN
     with pytest.raises(wr.RevisionConflict):
         c.commit([("README.md", b"x")], "m", parent_commit="stale")
+
+
+def test_a_no_op_commit_answered_with_the_current_head_is_refused_by_the_client_and_the_readme_path():
+    """The package drops an add equal to the remote file and returns the head without checking the parent."""
+    class NoOpApi(FakeApi):
+        def create_commit(self, **kw):
+            self.calls.append(("create_commit", kw))      # no operation recorded as sent
+            return SimpleNamespace(oid="head999")
+
+        def list_repo_commits(self, repo_id, **kw):
+            self.calls.append(("list_repo_commits", {"repo_id": repo_id, **kw}))
+            return [SimpleNamespace(commit_id="head999"), SimpleNamespace(commit_id="winner1")]
+    c = hub_client(NoOpApi())
+    with pytest.raises(wr.ReleaseError, match="nothing was committed by this call"):
+        c.commit([("README.md", b"x")], "m", parent_commit="abc123")
+
+
+def test_readme_apply_reports_a_refusal_not_success_when_the_commit_was_a_no_op(world):
+    class NoOpHub(FakeHub):
+        def commit(self, files, message, parent_commit=None):
+            raise wr.ReleaseError("this call made no commit on top of revision x; nothing was committed by this call")
+    hub = NoOpHub(readme=None)
+    logged = []
+    with pytest.raises(wr.ReleaseError, match="made no commit"):
+        run_readme(world, hub, log=logged.append)
+    assert not any("committed the first" in str(m) for m in logged)
