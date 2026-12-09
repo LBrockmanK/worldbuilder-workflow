@@ -129,6 +129,12 @@ class FakeHub:
     def commit(self, files, message, parent_commit=None):
         if parent_commit is not None and parent_commit != self.head_revision():
             raise wr.RevisionConflict(f"moved past {parent_commit}")
+        if parent_commit is not None:       # as HubClient.commit: an add equal to the existing file is a dropped no-op
+            for path, source in files:
+                data = Path(source).read_bytes() if isinstance(source, Path) else bytes(source)
+                if path in self.versions and self.versions[path][-1]["data"] == data:
+                    raise wr.ReleaseError("this call made no commit on top of revision "
+                                          f"{parent_commit}; nothing was committed by this call")
         self.mutations += 1
         if self.fail_at == self.mutations:
             raise RuntimeError(f"broken at commit {self.mutations}")
@@ -1045,10 +1051,7 @@ def test_a_listed_tag_that_differs_is_refused_and_nothing_is_uploaded(built):
     listed = listed_tags(hub)
     listed["v1"]["files"][0]["sha256"] = "0" * 64
     hub.versions["README.md"].append({"data": wr.render_readme(wr.load_settings(built.world), listed).encode("utf-8")})
-    hub.uploads.clear()
-    with pytest.raises(wr.ReleaseError, match="differs from the records"):
-        publish(built)
-    assert hub.uploads == []
+    refuse(built, "differs from the records")
 
 
 def test_the_readme_keeps_earlier_tags_and_the_mature_tag_when_a_second_tag_is_published(built):
@@ -1721,13 +1724,51 @@ def test_a_no_op_that_is_a_direct_child_of_the_checked_head_is_refused():
         def create_commit(self, **kw):
             self.calls.append(("create_commit", kw))
             for op in kw["operations"]:
-                op._remote_oid = "oid1"      # the pre-upload step sets it when the path exists on the Hub (_local_oid is computed by the package, so the test cannot set it)
+                op._upload_mode = "regular"
+                op._remote_oid = op._local_oid      # the identical file is already on the Hub: the package drops the add
             return SimpleNamespace(oid="C")
 
         def list_repo_commits(self, repo_id, **kw):
             return [SimpleNamespace(commit_id="C"), SimpleNamespace(commit_id="P")]
     with pytest.raises(wr.ReleaseError, match="nothing was committed by this call"):
         hub_client(DirectChildApi()).commit([("README.md", b"x")], "m", parent_commit="P")
+
+
+def test_an_update_of_an_existing_file_with_other_bytes_is_accepted():
+    """The pre-upload step sets _remote_oid on any add whose path exists; only an equal oid is a dropped no-op."""
+    class UpdateApi(FakeApi):
+        def create_commit(self, **kw):
+            self.calls.append(("create_commit", kw))
+            for op in kw["operations"]:
+                op._upload_mode = "regular"
+                op._remote_oid = "0" * 40          # the old file's oid: not the new bytes' oid
+            return SimpleNamespace(oid="N")
+
+        def list_repo_commits(self, repo_id, **kw):
+            return [SimpleNamespace(commit_id="N"), SimpleNamespace(commit_id="P")]
+    hub_client(UpdateApi()).commit([("README.md", b"new bytes")], "m", parent_commit="P")
+
+
+def test_an_update_whose_new_commit_is_not_on_top_of_the_parent_is_still_refused():
+    class MovedApi(FakeApi):
+        def create_commit(self, **kw):
+            self.calls.append(("create_commit", kw))
+            for op in kw["operations"]:
+                op._upload_mode = "regular"
+                op._remote_oid = "0" * 40
+            return SimpleNamespace(oid="N")
+
+        def list_repo_commits(self, repo_id, **kw):
+            return [SimpleNamespace(commit_id="N"), SimpleNamespace(commit_id="other")]
+    with pytest.raises(wr.ReleaseError, match="nothing was committed by this call"):
+        hub_client(MovedApi()).commit([("README.md", b"new bytes")], "m", parent_commit="P")
+
+
+def test_the_fake_hub_refuses_a_guarded_add_equal_to_the_existing_file():
+    hub = FakeHub(readme="same")
+    with pytest.raises(wr.ReleaseError, match="nothing was committed by this call"):
+        hub.commit([("README.md", b"same")], "m", parent_commit=hub.head_revision())
+    hub.commit([("README.md", b"other")], "m", parent_commit=hub.head_revision())
 
 
 def test_a_real_commit_with_no_remote_oid_is_accepted():
@@ -1843,8 +1884,9 @@ def test_a_delete_that_fails_after_the_move_names_the_reserved_folder_and_a_late
     def broken(path, *a, **k):
         raise OSError("held open")
     monkeypatch.setattr(wr.shutil, "rmtree", broken)
-    with pytest.raises(wr.ReleaseError, match=r"\.removing-v1"):
+    with pytest.raises(wr.ReleaseError, match=r"\.removing-v1") as e:
         publish(built)
+    assert "next publish of v1 removes it" in str(e.value) and "by hand" not in str(e.value)
     assert not (built.world / "exports/releases/v1").exists() and reserved(built).is_dir()
     assert "v1" in listed_tags(built.hub)
     monkeypatch.setattr(wr.shutil, "rmtree", real)
@@ -1853,6 +1895,30 @@ def test_a_delete_that_fails_after_the_move_names_the_reserved_folder_and_a_late
     assert publish(built) == "already done"      # no tag folder: only the reserved folder is left to remove
     assert not reserved(built).exists() and not (built.world / "exports/releases/v1").exists()
     assert built.hub.uploads == []
+
+
+def test_a_tag_folder_that_appears_after_the_no_folder_decision_is_left_whole_and_reported(built, monkeypatch):
+    publish(built)
+    assert not (built.world / "exports/releases/v1").exists()
+    original = wr._check_host_files
+
+    def appear(*a, **k):
+        original(*a, **k)
+        restore_folder(built)       # a build of the tag appears after publish decided there was no local folder
+    monkeypatch.setattr(wr, "_check_host_files", appear)
+    messages = []
+    assert wr.publish_release(built.world, "v1", built.hub, built.git, fetch=served(built.hub), log=messages.append,
+                              minutes=0, every=1, sleep=lambda n: None) == "already done"
+    assert folder_state(built) == folder_state_of(built.snapshot) and not reserved(built).exists()
+    assert any("v1" in str(m) and "left" in str(m) for m in messages)
+
+
+def test_a_leftover_reserved_folder_is_still_removed_when_no_tag_folder_exists(built):
+    publish(built)
+    reserved(built).mkdir()
+    (reserved(built) / "x.sbworld").write_bytes(b"x")
+    assert publish(built) == "already done"
+    assert not reserved(built).exists()
 
 
 def test_a_reserved_folder_that_cannot_be_deleted_leaves_the_tags_folder_whole(built, monkeypatch):

@@ -379,9 +379,10 @@ class HubClient:
         if parent_commit is not None:
             # Guard 1: the package's pre-upload step sets `_remote_oid` (a private attribute of the pinned
             # huggingface_hub 1.31.0) on an add whose path already exists on the Hub, and create_commit then drops
-            # the add when it equals the local file. An add with `_remote_oid` set may have been dropped as a no-op,
-            # with no parent check, even when the history looks like a fresh child of `parent_commit`.
-            if any(getattr(op, "_remote_oid", None) is not None for op in ops):
+            # the add when it equals the local file (`_remote_oid == _local_oid`). Such an add may have been dropped as
+            # a no-op, with no parent check, even when the history looks like a fresh child of `parent_commit`. An add
+            # whose `_remote_oid` differs replaces the file with other bytes and is checked below as a new child.
+            if any(getattr(op, "_remote_oid", None) is not None and op._remote_oid == op._local_oid for op in ops):
                 raise ReleaseError(f"this call made no commit on top of revision {parent_commit}: the file already "
                                    "existed on the Hub when the commit was prepared (an identical file may have been "
                                    "committed meanwhile); nothing was committed by this call")
@@ -1123,10 +1124,13 @@ def _normalized(listed: dict) -> dict:
             for t, e in listed.items()}
 
 
-def remove_release_folder(world_dir, tag, log=print) -> None:
+def remove_release_folder(world_dir, tag, log=print, leftover_only=False) -> None:
     """Remove the tag's local release folder after a publish that passed every check, and a leftover reserved folder
     of the tag from an earlier failed delete. The only code that deletes after a publish. The folder is moved to the reserved name .removing-<tag> beside it (one rename, which fails with
-    nothing changed when another program holds a file of it open) and then deleted there."""
+    nothing changed when another program holds a file of it open) and then deleted there.
+
+    With `leftover_only`, used when publish decided there was no local folder, only the reserved folder is removed:
+    a tag folder found now appeared after that decision, was not checked, and is left in place and reported."""
     d = release_dir(world_dir, tag)
     reserved = d.parent / f".removing-{tag}"
     held = (f"release {tag} is published and checked, but its local folder {d if d.exists() else reserved} "
@@ -1141,6 +1145,10 @@ def remove_release_folder(world_dir, tag, log=print) -> None:
         log(f"removed the leftover folder {reserved} of release {tag}")
     if not (d.exists() or d.is_symlink()):
         return
+    if leftover_only:
+        log(f"the local folder {d} of release {tag} appeared after the check and was left in place; "
+            "run publish again to check and remove it")
+        return
     try:
         os.rename(d, reserved)
     except OSError as exc:
@@ -1150,7 +1158,7 @@ def remove_release_folder(world_dir, tag, log=print) -> None:
         shutil.rmtree(reserved)
     except OSError as exc:
         raise ReleaseError(f"release {tag} is published and checked, and its local folder was moved to {reserved}, "
-                           f"but the files in it could not be deleted ({exc}); delete that folder by hand") from exc
+                           f"but the files in it could not be deleted ({exc}); the next publish of {tag} removes it") from exc
     log(f"removed the local folder {d} ({count} files): release {tag} is published and checked")
 
 
@@ -1259,7 +1267,7 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
             _write_readme(settings, hub, world_dir, run, tag, {"commit": remote, "files": entry["files"]},
                           f"Name the source commit of release {tag}")
         log(f"release {tag} is already published with these files")
-        remove_release_folder(world_dir, tag, log)     # a reserved folder an earlier failed delete left behind
+        remove_release_folder(world_dir, tag, log, leftover_only=True)     # only a reserved folder an earlier failed delete left
         return "already done"
     if recs is None:
         raise ReleaseError(f"no release records for tag {tag} under {d}, and the README does not list the tag either")
