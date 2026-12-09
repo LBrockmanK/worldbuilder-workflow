@@ -3409,3 +3409,13 @@ def test_the_command_description_and_the_procedure_describe_the_record_file_and_
         assert "list of published versions" not in text.replace("an old card's list of published versions", "")
     assert "The picture record" in procedure and "\n**The record.**" not in procedure
     assert "Newest release" in wr.RELEASE_HEADING and "readme" in wr.__doc__
+
+
+def test_the_plugin_version_paragraph_holds_exactly_one_commit_hash_and_the_steps_say_to_update_first():
+    nl = chr(10)
+    procedure = PROCEDURE.read_text(encoding="utf-8").replace(chr(13), "")
+    paragraph = next(p for p in procedure.split(nl * 2) if p.startswith("**Plugin version.**"))
+    hashes = re.findall(r"(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])", paragraph)
+    assert len(hashes) >= 1 and len(set(hashes)) == 1          # one commit, named in the text and in the check command
+    steps = procedure.split("## Steps", 1)[1].lstrip().split(nl, 1)[0]
+    assert "update the plugin" in steps.lower()
