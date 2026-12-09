@@ -5,6 +5,7 @@ The tests use a tiny world fixture built in a temporary folder, real git on loca
 the Hugging Face client (FakeHub) and for the git/GitHub commands (FakeGit), and a local http.server for the address
 checks. They never reach the Hub, the network or GitHub. The token value in them is a stand-in.
 """
+import datetime as dt
 import functools
 import hashlib
 import http.server
@@ -27,6 +28,8 @@ from PIL import Image
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import world_release as wr  # noqa: E402
 
+REAL_ANONYMOUS_HUB = wr.anonymous_hub       # the autouse guard below replaces wr.anonymous_hub in every test
+
 REPO = "someowner/the-world-test"
 RESOLVE = f"https://huggingface.co/datasets/{REPO}/resolve/main/"
 BASE = f"{RESOLVE}pictures/"
@@ -35,6 +38,8 @@ STANDIN = "stand-in-hub-secret-222333"
 ENV = {"HF_TOKEN": STANDIN}
 GIT_ENV = ["-c", "user.name=T", "-c", "user.email=t@example.invalid"]
 MATURE = wr.MATURE_TAG
+INDEX = "releases/index.json"         # the record file's path in the settings_dict() world
+C1, C2 = "9a" * 20, "5b" * 20
 README_WITH_TAG = f"---\ntags:\n- {MATURE}\n---\nOne line about the repository.\n"
 
 
@@ -123,6 +128,10 @@ class FakeHub:
         self.validated = []     # the text of each card given to validate_card
         self.refuse_card = None  # a message: validate_card refuses every card with it
         self.events = []        # "validate" and "commit", in order
+        self.times = {}         # path -> the UTC time of its last commit, as the Hub would give it
+        self.tick = 0           # a counter that stamps each commit one second later than the one before
+        self.listed = []        # the folder prefixes asked of list_files
+        self.time_calls = []    # the path lists asked of last_commit_times
         if readme is not None:
             self.versions["README.md"] = [{"data": readme.encode("utf-8")}]
 
@@ -161,6 +170,17 @@ class FakeHub:
             self.versions.setdefault(path, []).append({"data": data})
             self.uploads.append(path)
         self.commits.append([p for p, _ in files])
+        self.tick += 1
+        for path, _ in files:
+            self.times[path] = self.stamp(self.tick)
+
+    @staticmethod
+    def stamp(n):
+        return f"2026-11-01T00:{n // 60 % 60:02d}:{n % 60:02d}Z"
+
+    def last_commit_times(self, paths):
+        self.time_calls.append(list(paths))
+        return {p: self.times.get(p, "2026-01-01T00:00:00Z") for p in paths if p in self.versions}
 
     def _info(self, path):
         data = self.versions[path][-1]["data"]
@@ -176,6 +196,7 @@ class FakeHub:
         return {p: self._info(p) for p in paths if p in self.versions}
 
     def list_files(self, prefix):
+        self.listed.append(prefix)
         return {p: self._info(p) for p in sorted(self.versions) if p.startswith(prefix)}
 
     def read(self, path):
@@ -238,6 +259,23 @@ class FakeGit:
             self.remote_tags[tag] = self.local_tags[tag]
             return self.ok()
         raise AssertionError(f"unexpected call {a}")
+
+
+@pytest.fixture(autouse=True)
+def no_real_network(monkeypatch):
+    """No test reaches the Hub or any other network service: the client with no login is never made for real, and
+    only the local test server may be fetched. (Every test client gets a stand-in package API.)"""
+    def refuse_anonymous_hub(settings):
+        raise AssertionError("a test made the real client with no login; give cmd_readme a reader stand-in")
+
+    real_urlopen = wr.urllib.request.urlopen
+
+    def local_only(req, *a, **kw):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        assert url.startswith("http://127.0.0.1"), f"a test reached the network: {url}"
+        return real_urlopen(req, *a, **kw)
+    monkeypatch.setattr(wr, "anonymous_hub", refuse_anonymous_hub)
+    monkeypatch.setattr(wr.urllib.request, "urlopen", local_only)
 
 
 @pytest.fixture
@@ -388,9 +426,10 @@ class FakeApi:
 
     def _repo_file(self, path):
         from huggingface_hub.hf_api import RepoFile
-        data, sha = self.files[path]
+        data, sha, *when = self.files[path]
         lfs = {"size": len(data), "oid": sha, "pointerSize": 130} if sha else None
-        return RepoFile(path=path, size=len(data), oid="b" * 40, lfs=lfs)
+        extra = {"lastCommit": {"id": "c" * 40, "title": "t", "date": when[0]}} if when else {}
+        return RepoFile(path=path, size=len(data), oid="b" * 40, lfs=lfs, **extra)
 
     def get_paths_info(self, repo_id, paths, **kw):
         self.calls.append(("get_paths_info", {"repo_id": repo_id, "paths": paths, **kw}))
@@ -437,7 +476,8 @@ def test_the_client_commits_only_add_operations_to_the_dataset_branch(tmp_path):
 
 def test_the_client_has_no_way_to_delete_or_move_a_file():
     public = {n for n, _ in inspect.getmembers(wr.HubClient, inspect.isfunction) if not n.startswith("_")}
-    assert public == {"whoami", "head_revision", "commit", "file_info", "list_files", "read", "validate_card"}
+    assert public == {"whoami", "head_revision", "commit", "file_info", "list_files", "last_commit_times", "read",
+                      "validate_card"}
     source = Path(wr.__file__).read_text(encoding="utf-8")
     for word in ("CommitOperationDelete", "CommitOperationCopy", "delete_file", "delete_folder", "delete_repo",
                  "super_squash", "move_repo", "rename_repo"):
@@ -957,12 +997,11 @@ def test_require_login_follows_the_repository_owner():
         wr.require_login(SOURCE, FakeGit(login="other"))
 
 
-def test_the_readme_lists_each_tag_with_a_link_per_file_and_reads_back(world):
-    s = wr.load_settings(world)
+def test_a_card_in_the_old_form_lists_each_tag_with_a_link_per_file_and_the_old_reader_reads_it_back(world):
     listed = {"v1": {"commit": "a" * 40, "files": [{"name": "a b.sbworld", "size": 5, "sha256": "ab" * 32},
                                                   {"name": "c.sbworld", "size": 6, "sha256": "cd" * 32}]},
               "v2": {"commit": None, "files": [{"name": "d.sbworld", "size": 7, "sha256": "ef" * 32}]}}
-    page = render(world, listed)
+    page = old_render(world, listed)
     assert f"({RESOLVE}releases/v1/a%20b.sbworld)" in page
     assert f"({RESOLVE}releases/v2/d.sbworld)" in page
     assert wr.parse_readme(page) == listed
@@ -972,10 +1011,10 @@ def test_the_readme_lists_each_tag_with_a_link_per_file_and_reads_back(world):
 def test_the_readme_carries_the_mature_tag_when_set_and_not_otherwise(world):
     s = wr.load_settings(world)
     card, _ = wr.load_card(world, s)
-    page = wr.render_readme(s, card, {})
+    page = wr.render_readme(s, card, [])
     assert wr.readme_has_tag(page, MATURE) and page.startswith("---\n")
     s["host"]["mature"] = False
-    off = wr.render_readme(s, card, {})
+    off = wr.render_readme(s, card, [])
     assert not wr.readme_has_tag(off, MATURE) and "tags: []" in off
 
 
@@ -994,9 +1033,31 @@ def test_the_mature_tag_is_read_from_the_metadata_block_only(text, has):
 
 # ---------------------------------------------------------------- publish_release
 
+T0 = "2026-12-08T17:42:10Z"
+
+
+def at(text, minutes=0):
+    when = dt.datetime.strptime(text, wr.INDEX_TIME_FORMAT) + dt.timedelta(minutes=minutes)
+    return when.strftime(wr.INDEX_TIME_FORMAT)
+
+
+def clock_of(text):
+    when = dt.datetime.strptime(text, wr.INDEX_TIME_FORMAT).replace(tzinfo=dt.timezone.utc)
+    return lambda: when
+
+
+def auto_clock(hub):
+    """A clock one minute after the newest recorded publish time on the stand-in, or T0 when none is recorded."""
+    def clock():
+        newest = max((v["published"] for v in index_of(hub).values()), default=None)
+        return clock_of(at(newest, 1) if newest else T0)()
+    return clock
+
+
 def publish(bt, tag="v1", **kw):
     kw.setdefault("hub", bt.hub)
     kw.setdefault("run", bt.git)
+    kw.setdefault("clock", auto_clock(kw["hub"]))
     return wr.publish_release(bt.world, tag, fetch=served(kw["hub"]), log=lambda *_: None, minutes=0, every=1,
                               sleep=lambda n: None, **kw)
 
@@ -1005,8 +1066,14 @@ def folder_names(hub, tag="v1"):
     return sorted(n for n in hub.versions if n.startswith(f"releases/{tag}/"))
 
 
+def index_of(hub):
+    """The stand-in's record file as {tag: version}, or {} when it holds none."""
+    return {v["tag"]: v for v in wr.parse_index(hub.newest(INDEX))} if INDEX in hub.versions else {}
+
+
 def listed_tags(hub):
-    return wr.parse_readme(hub.newest("README.md").decode("utf-8"))
+    """The published versions in the record file, as {tag: {"commit", "files"}}."""
+    return {t: {"commit": v["source_commit"], "files": v["files"]} for t, v in index_of(hub).items()}
 
 
 def test_publish_makes_one_folder_per_tag_and_the_readme(built):
@@ -1015,13 +1082,13 @@ def test_publish_makes_one_folder_per_tag_and_the_readme(built):
     hub = built.hub
     files = sorted(r["file"] for r in built.recs)
     assert len(files) == 4 and folder_names(hub) == [f"releases/v1/{f}" for f in files]
-    assert [len(c) for c in hub.commits[1:]] == [1, 1, 1, 1, 1]   # after the pictures: one commit per file, then the README
+    assert [len(c) for c in hub.commits[1:]] == [1, 1, 1, 1, 2]   # after the pictures: one commit per file, then both
     for r in built.recs:
         assert hub.newest(f"releases/v1/{r['file']}") == local[r["file"]]
     page = hub.newest("README.md").decode("utf-8")
-    listed = wr.parse_readme(page)
+    listed = listed_tags(hub)
     assert sorted(f["name"] for f in listed["v1"]["files"]) == files and listed["v1"]["commit"] == built.commit
-    assert all(f"({RESOLVE}releases/v1/{f})" in page for f in files)
+    assert all(f"({RESOLVE}releases/v1/{f})" in page for f in files if "_linked_" in f or "_packed_" in f)
     assert str(built.world) not in page and "exports" not in page
     assert wr.readme_has_tag(page, MATURE)
 
@@ -1032,14 +1099,14 @@ def test_a_broken_run_finishes_on_the_second_run(built, break_at):
     hub.fail_at = hub.mutations + break_at
     with pytest.raises(RuntimeError):
         publish(built)
-    assert "v1" not in listed_tags(hub)   # the tag is not listed until the README is written
+    assert "v1" not in listed_tags(hub)   # the tag is not recorded until the record file is written
     assert folder_state(built) == folder_state_of(built.snapshot)   # a broken run removes nothing
     hub.fail_at = None
     before = len(hub.uploads)
     assert publish(built) == "published"
     names = [n for n in hub.uploads[before:]]
     assert len(names) == len(set(names))                      # no name uploaded twice in the second run
-    assert len(hub.uploads[before:]) == (4 - (break_at - 1) if break_at <= 4 else 0) + 1
+    assert len(hub.uploads[before:]) == (4 - (break_at - 1) if break_at <= 4 else 0) + 2
     assert all(len(hub.versions[n]) == 1 for n in folder_names(hub))   # nothing in the folder was uploaded again
     assert "v1" in listed_tags(hub) and wr.readme_has_tag(hub.newest("README.md").decode("utf-8"), MATURE)
 
@@ -1066,9 +1133,9 @@ def test_a_listed_tag_that_differs_is_refused_and_nothing_is_uploaded(built):
     publish(built)
     restore_folder(built)
     hub = built.hub
-    listed = listed_tags(hub)
-    listed["v1"]["files"][0]["sha256"] = "0" * 64
-    hub.versions["README.md"].append({"data": render(built.world, listed).encode("utf-8")})
+    versions = wr.parse_index(hub.newest(INDEX))
+    versions[0]["files"][0]["sha256"] = "0" * 64
+    hub.versions[INDEX].append({"data": wr.render_index(versions)})
     refuse(built, "differs from the records")
 
 
@@ -1507,10 +1574,12 @@ def test_other_hub_token_variables_and_cached_logins_are_never_used(world, capsy
 
 
 def test_every_hub_call_passes_the_token_explicitly():
-    api = FakeApi({"README.md": (b"x", None), "pictures/a.png": (b"A", None)})
+    api = FakeApi({"README.md": (b"x", None, "2026-12-01T00:00:00.000Z"), "pictures/a.png": (b"A", None)})
     c = hub_client(api)
     c.whoami(); c.commit([("a", b"x")], "m"); c.file_info(["README.md"]); c.list_files("pictures/"); c.read("README.md")
-    assert [n for n, _ in api.calls] == ["whoami", "create_commit", "get_paths_info", "list_repo_tree", "hf_hub_download"]
+    c.last_commit_times(["README.md"])
+    assert [n for n, _ in api.calls] == ["whoami", "create_commit", "get_paths_info", "list_repo_tree", "hf_hub_download",
+                                         "get_paths_info"]
     assert all(kw.get("token") == STANDIN for _, kw in api.calls)
 
 
@@ -1530,7 +1599,7 @@ def test_an_extra_file_in_a_listed_tags_folder_makes_the_already_done_path_refus
     restore_folder(built)
     built.hub.versions["releases/v1/stray.txt"] = [{"data": b"x"}]
     built.hub.uploads.clear()
-    refuse(built, "not in the records")
+    refuse(built, "not in the record file")
 
 
 def test_a_linked_file_with_nothing_to_link_publishes_with_a_picture_record_present(world, hub):
@@ -1590,6 +1659,7 @@ def test_a_kind_the_world_lacks_records_no_dependency_on_a_present_picture_recor
 
 def run_readme(world, hub, **kw):
     kw.setdefault("log", lambda *_: None)
+    kw.setdefault("run", FakeGit())
     kw.setdefault("fetch", served(hub))
     return wr.cmd_readme(world, apply=True, hub=hub, **kw)
 
@@ -1805,7 +1875,7 @@ def test_a_first_publish_removes_the_tags_local_folder_and_says_so(built):
         if name.endswith(".sbworld"):
             assert built.hub.newest(f"releases/v1/{name}") == data
     assert listed_tags(built.hub)["v1"]["commit"] == built.commit
-    assert f"Source commit: {built.commit}" in readme_text(built)
+    assert built.commit not in readme_text(built)       # the card names no source commit
 
 
 @pytest.mark.parametrize("break_at", [1, 3, 5])
@@ -1821,26 +1891,6 @@ def test_a_hub_that_reports_another_digest_removes_nothing(built):
     with pytest.raises(wr.ReleaseError, match="the Hub reports"):
         publish(built)
     assert folder_state(built) == folder_state_of(built.snapshot)
-
-
-def test_a_readme_that_does_not_read_back_as_written_removes_nothing(built, monkeypatch):
-    real = wr.parse_readme
-
-    def lossy(text):
-        out = real(text)
-        for entry in out.values():
-            entry["commit"] = None
-        return out
-    calls = []
-    original = built.hub.read
-
-    def read(path):
-        if path == "README.md":
-            calls.append(1)
-        return original(path)
-    built.hub.read = read
-    monkeypatch.setattr(wr, "parse_readme", lambda t: real(t) if len(calls) < 2 else lossy(t))
-    refuse(built, "read back", writes=True)
 
 
 def test_a_move_that_fails_leaves_the_folder_whole_and_a_second_publish_removes_it(built, monkeypatch):
@@ -2002,77 +2052,11 @@ def test_a_listed_tag_with_no_folder_is_refused_when_the_remote_tag_is_missing_o
         publish(built)
 
 
-def test_a_tag_that_is_neither_built_nor_listed_is_refused(built):
-    with pytest.raises(wr.ReleaseError, match="no release records.*README"):
-        publish(built, "v9")
-
-
 def test_a_second_publish_does_not_repeat_the_record_only_checks_with_no_folder(built):
     publish(built)
     p = built.world / "published/pictures.json"
     p.write_text(p.read_text(encoding="utf-8") + "\n", encoding="utf-8")
     assert publish(built) == "already done"
-
-
-@pytest.mark.parametrize("with_folder", [True, False])
-def test_a_second_publish_fills_the_commit_of_a_listed_tag_that_names_none(built, with_folder):
-    publish(built)
-    list_legacy(built)
-    if with_folder:
-        restore_folder(built)
-    built.hub.uploads.clear()
-    before = listed_tags(built.hub)["v1"]["files"]
-    assert publish(built) == "already done"
-    after = listed_tags(built.hub)["v1"]
-    assert after["commit"] == built.commit and after["files"] == before and built.hub.uploads == ["README.md"]
-    assert (built.world / "exports/releases/v1").exists() is False
-
-
-def test_a_second_publish_with_the_remote_tag_missing_is_refused_and_the_readme_not_written(built):
-    publish(built)
-    list_legacy(built)
-    restore_folder(built)
-    written = len(built.hub.versions["README.md"])
-    built.git.remote_tags = {}
-    with pytest.raises(wr.ReleaseError, match="tag"):
-        publish(built)
-    assert len(built.hub.versions["README.md"]) == written
-    assert folder_state(built) == folder_state_of(built.snapshot)
-
-
-def test_a_second_publish_without_a_folder_refuses_a_missing_remote_tag_for_an_entry_with_no_commit(built):
-    publish(built)
-    list_legacy(built)
-    built.git.remote_tags = {}
-    written = len(built.hub.versions["README.md"])
-    with pytest.raises(wr.ReleaseError, match="tag"):
-        publish(built)
-    assert len(built.hub.versions["README.md"]) == written
-
-
-def test_publishing_a_new_tag_fills_an_earlier_entry_that_names_no_commit(built):
-    publish(built)
-    list_legacy(built)
-    recs2 = build_all(built.world, "v2")
-    c2 = recs2[0]["source_commit"]
-    built.git.remote_tags["v2"] = built.git.local_tags["v2"] = c2
-    assert publish(built, "v2") == "published"
-    listed = listed_tags(built.hub)
-    assert listed["v1"]["commit"] == built.commit and listed["v2"]["commit"] == c2
-
-
-def test_publishing_a_new_tag_is_refused_before_any_upload_when_an_earlier_tag_is_missing_on_the_remote(built):
-    publish(built)
-    list_legacy(built)
-    recs2 = build_all(built.world, "v2")
-    c2 = recs2[0]["source_commit"]
-    built.git.remote_tags = {"v2": c2}
-    built.git.local_tags["v2"] = c2
-    before = folder_state(built, "v2")
-    count = len(built.hub.uploads)
-    with pytest.raises(wr.ReleaseError, match="v1"):
-        publish(built, "v2")
-    assert len(built.hub.uploads) == count and folder_state(built, "v2") == before
 
 
 def folder_tree(d):
@@ -2116,24 +2100,6 @@ def test_only_publishs_checked_path_deletes_a_local_release_file():
     assert src.count("rmtree(") == 2 and "def remove_release_folder" in src
 
 
-def test_a_readme_changed_meanwhile_is_not_overwritten_and_nothing_is_removed(built):
-    """Another tag's entry is written between this run's start and its README commit."""
-    other = {"commit": "7" * 40, "files": [{"name": "o.sbworld", "size": 3, "sha256": "ab" * 32}]}
-    real_commit = built.hub.commit
-    state = {"done": False}
-
-    def commit(files, message, parent_commit=None):
-        if files[0][0] == "README.md" and not state["done"]:
-            state["done"] = True
-            text = render(built.world, {"v7": other}).encode("utf-8")
-            real_commit([("README.md", text)], "another run lists v7")      # moves the branch past the head read
-        return real_commit(files, message, parent_commit)
-    built.hub.commit = commit
-    refuse(built, "changed while this run was working", writes=True)
-    assert list(listed_tags(built.hub)) == ["v7"]       # the other run's entry stands; ours was not written
-    assert not reserved(built).exists()
-
-
 # ---------------------------------------------------------------- the dataset card: its source and its text
 
 THUMB = f"{BASE}menu/thumbnail.png"
@@ -2162,9 +2128,27 @@ def minimal_world(world):
     return world
 
 
-def render(world, listed=None):
+def render(world, versions=None):
     card, _warnings = card_of(world)
-    return wr.render_readme(wr.load_settings(world), card, listed or {})
+    return wr.render_readme(wr.load_settings(world), card, versions or [])
+
+
+def old_render(world, listed):
+    """A full card in the form written before this change: the same parts, then the list of every published version
+    ({tag: {"commit", "files"}}) under the heading `## Published versions`."""
+    text = render(world)
+    head = text[:text.index(wr.RELEASE_HEADING)]
+    lines = [wr.PUBLISHED_HEADING, ""]
+    if not listed:
+        lines += ["No version is published yet.", ""]
+    for tag in sorted(listed):
+        lines += [f"## {tag}", ""]
+        if listed[tag].get("commit"):
+            lines += [f"Source commit: {listed[tag]['commit']}", ""]
+        lines += [f"- [{f['name']}]({wr.release_url(wr.load_settings(world), tag, f['name'])}) "
+                  f"({f['size']:,} bytes, sha256 {f['sha256']})" for f in sorted(listed[tag]["files"], key=lambda f: f["name"])]
+        lines.append("")
+    return head + chr(10).join(lines).rstrip(chr(10)) + chr(10)
 
 
 def test_a_full_card_holds_every_part_in_order(world):
@@ -2174,7 +2158,7 @@ def test_a_full_card_holds_every_part_in_order(world):
              "## Who made what", "Made by the test author.", "- Music by a test composer.", "## Art model",
              "Sprites and locations: a test model.", "## Content versions", "- `club`: The club version.",
              "- `gemini`: The gemini version.", "## Linked and packed files", "## Download and install",
-             "(https://ainime-games.com)", "## Published versions", "No version is published yet."]
+             "(https://ainime-games.com)", "## Newest release", "No version is published yet."]
     positions = [text.index(p) for p in parts]
     assert positions == sorted(positions) and len(set(positions)) == len(positions)
     assert text.startswith("---\n") and text.endswith("\n") and not text.endswith("\n\n")
@@ -2186,7 +2170,7 @@ def test_the_two_standard_texts_are_the_same_on_every_card(world):
               "picture inside the file, so it is large. A file with `linked` in its name holds the web addresses of "
               "pictures in this repository instead of the pictures, so it is small, and Ainime needs an internet "
               "connection to show those pictures. Take either one.")
-    install = ("Download one `.sbworld` file from the list of published versions below. Then go to "
+    install = ("Download one `.sbworld` file of the newest release below. Then go to "
                "[Ainime](https://ainime-games.com) and follow Ainime's own instructions for importing a world file.")
     assert linked in render(world) and install in render(world)
     assert linked in render(minimal_world(world)) and install in render(world)
@@ -2211,7 +2195,7 @@ def test_a_minimal_card_leaves_out_every_optional_part(world):
     assert "![" not in text and "A longer" not in text and "## Who made what" not in text
     assert "## Content versions" not in text
     for present in ("# The World", "club text", "Genre: A test genre.", "## Art model", "A minimal model line.",
-                    "## Linked and packed files", "## Download and install", "## Published versions"):
+                    "## Linked and packed files", "## Download and install", "## Newest release"):
         assert present in text
 
 
@@ -2229,7 +2213,7 @@ def test_the_who_made_what_section_follows_what_is_present(world):
 def test_the_card_shows_the_first_content_versions_text_and_warns_of_a_different_one(world):
     card, warnings = card_of(world)
     assert len(warnings) == 1 and "settingSummary" in warnings[0] and "gemini" in warnings[0] and "club" in warnings[0]
-    assert "club text" in wr.render_readme(wr.load_settings(world), card, {})
+    assert "club text" in wr.render_readme(wr.load_settings(world), card, [])
     edit_world(world, "gemini", lambda w: w.update(settingSummary="club text"))
     assert card_of(world)[1] == []
     edit_world(world, "gemini", lambda w: w.pop("authorCredit"))
@@ -2399,22 +2383,24 @@ LISTED = {"v1": {"commit": "a" * 40, "files": [{"name": "a b.sbworld", "size": 5
           "v2": {"commit": None, "files": [{"name": "d.sbworld", "size": 7, "sha256": "ef" * 32}]}}
 
 
-def test_a_rendered_card_reads_back_the_same_list_under_the_new_and_the_old_reader(world):
+def test_a_card_in_the_old_form_reads_back_the_same_list_under_the_new_and_the_old_reader(world):
     for listed in (LISTED, {}):
-        text = render(world, listed)
+        text = old_render(world, listed)
         assert wr.parse_readme(text) == listed and old_reader(text) == listed
 
 
-def test_in_a_full_card_the_one_word_headings_are_exactly_the_version_headings(world):
-    heads = [line for line in render(world, LISTED).split("\n") if re.match(r"^## \S+$", line)]
+def test_in_a_full_card_the_one_word_headings_are_exactly_the_version_headings_of_an_old_list(world):
+    heads = [line for line in old_render(world, LISTED).split("\n") if re.match(r"^## \S+$", line)]
     assert heads == ["## v1", "## v2"]
     assert [line for line in render(world).split("\n") if re.match(r"^## \S+$", line)] == []
 
 
-def test_the_readme_with_no_version_says_so_and_parses_to_nothing(world):
+def test_the_card_with_no_version_says_so_and_parses_to_nothing(world):
     text = render(world)
-    assert text.rstrip().endswith("## Published versions\n\nNo version is published yet.")
+    assert text.rstrip().endswith("## Newest release\n\nNo version is published yet.")
     assert wr.parse_readme(text) == {} and wr.parse_readme("") == {}
+    old = old_render(world, {})
+    assert old.rstrip().endswith("## Published versions\n\nNo version is published yet.") and wr.parse_readme(old) == {}
 
 
 def test_the_new_reader_reads_only_after_the_last_published_versions_line():
@@ -2430,7 +2416,7 @@ def test_a_card_from_before_this_change_still_parses_and_a_new_card_keeps_its_li
     parsed = wr.parse_readme(LEGACY_README)
     assert parsed["v1"]["commit"] is None and [f["name"] for f in parsed["v1"]["files"]] == ["a.sbworld", "b.sbworld"]
     assert parsed["v1"]["files"][1]["size"] == 1234
-    assert wr.parse_readme(render(world, parsed)) == parsed
+    assert wr.parse_readme(old_render(world, parsed)) == parsed
 
 
 # ---------------------------------------------------------------- the card's validation by the Hub (the client)
@@ -2479,14 +2465,29 @@ def test_a_validation_call_that_fails_is_a_refusal_too_and_never_shows_the_token
 
 # ---------------------------------------------------------------- readme: the card of a new repository and a rewrite
 
-def host_files(hub, tag="v1", names=("a.sbworld", "b.sbworld")):
-    """Put release files on the stand-in host and return the card's list entry for them."""
-    entry = {"commit": None, "files": []}
+def host_files(hub, tag="v1", names=("a.sbworld", "b.sbworld"), at=None, commit=None):
+    """Put release files on the stand-in host and return the old card's list entry for them. `at` is the time of the
+    files' last commit: one text for every file, or a map from file name to text."""
+    entry = {"commit": commit, "files": []}
     for n in names:
         data = f"bytes of {n}".encode()
         hub.versions[f"releases/{tag}/{n}"] = [{"data": data}]
+        when = at.get(n) if isinstance(at, dict) else at
+        if when:
+            hub.times[f"releases/{tag}/{n}"] = when
         entry["files"].append({"name": n, "size": len(data), "sha256": sha256_of(data)})
     return {tag: entry}
+
+
+def recorded(world, hub, tags_times, commit=C1):
+    """Put release files on the stand-in host and write the record file and the card for them; returns the versions."""
+    versions = []
+    for tag, when in tags_times:
+        entry = host_files(hub, tag)[tag]
+        versions.append({"tag": tag, "published": when, "source_commit": commit, "files": entry["files"]})
+    hub.versions[INDEX] = [{"data": wr.render_index(versions)}]
+    hub.versions["README.md"] = [{"data": render(world, versions).encode("utf-8")}]
+    return versions
 
 
 def legacy_card(settings, listed):
@@ -2507,19 +2508,6 @@ def test_readme_on_a_new_repository_writes_the_full_card_in_one_commit_and_pictu
     assert text == render(world) and wr.readme_has_tag(text, MATURE) and wr.parse_readme(text) == {}
     assert hub.validated == [text]
     run_pictures(world, hub)        # the mature-tag check of pictures --apply passes against the new card
-
-
-def test_readme_rewrites_an_existing_card_in_the_old_form_and_keeps_its_list(world):
-    hub = FakeHub(readme=None)
-    listed = host_files(hub)
-    s = wr.load_settings(world)
-    hub.versions["README.md"] = [{"data": legacy_card(s, listed).encode("utf-8")}]
-    before = len(hub.commits)
-    text = run_readme(world, hub)
-    assert len(hub.commits) == before + 1 and hub.commits[-1] == ["README.md"]
-    assert wr.parse_readme(text) == listed and text == render(world, listed)
-    assert wr.parse_readme(hub.newest("README.md").decode("utf-8")) == listed
-    assert "# The World" in hub.newest("README.md").decode("utf-8") and "# The-World releases" not in text
 
 
 def test_readme_rewrites_a_card_of_the_new_form_after_a_change_of_the_card_block(world):
@@ -2553,34 +2541,11 @@ def test_readme_refuses_a_branch_that_moved_between_the_read_and_the_commit(worl
     assert hub.newest("README.md") == b"theirs" and hub.mutations == 0
 
 
-def test_readme_checks_the_files_of_every_listed_version_against_the_host_before_it_writes(world):
-    for damage in ("differs", "missing"):
-        hub = FakeHub(readme=None)
-        listed = host_files(hub)
-        hub.versions["README.md"] = [{"data": legacy_card(wr.load_settings(world), listed).encode("utf-8")}]
-        if damage == "differs":
-            hub.versions["releases/v1/a.sbworld"] = [{"data": b"another"}]
-        else:
-            del hub.versions["releases/v1/b.sbworld"]
-        before = len(hub.commits)
-        with pytest.raises(wr.ReleaseError, match="a.sbworld|b.sbworld"):
-            run_readme(world, hub)
-        assert len(hub.commits) == before and hub.mutations == 0
-
-
 def test_readme_refuses_an_entry_with_no_file_and_writes_nothing(world):
     hub = FakeHub(readme="---\ntags: []\n---\n\n## v1\n\nSource commit: " + "a" * 40 + "\n")
     with pytest.raises(wr.ReleaseError, match="v1.*no file"):
         run_readme(world, hub)
     assert hub.mutations == 0 and hub.validated == []
-
-
-def test_readme_carries_an_entry_with_no_source_commit_as_read(world):
-    hub = FakeHub(readme=None)
-    listed = host_files(hub)
-    hub.versions["README.md"] = [{"data": legacy_card(wr.load_settings(world), listed).encode("utf-8")}]
-    run_readme(world, hub)
-    assert wr.parse_readme(hub.newest("README.md").decode("utf-8"))["v1"]["commit"] is None
 
 
 @pytest.mark.parametrize("name,case,match", REFUSALS, ids=[r[0] for r in REFUSALS])
@@ -2616,12 +2581,12 @@ def test_the_hub_validates_the_exact_text_readme_commits_before_it_commits(world
 def test_a_card_the_hub_refuses_stops_readme_with_nothing_committed(world, existing):
     hub = FakeHub(readme=None)
     if existing:
-        listed = host_files(hub)
+        listed = host_files(hub, at=T_OLD1)
         hub.versions["README.md"] = [{"data": legacy_card(wr.load_settings(world), listed).encode("utf-8")}]
     hub.refuse_card = '"license" must be a license identifier'
     before = list(hub.commits)
     with pytest.raises(wr.ReleaseError, match="refused the card.*license identifier"):
-        run_readme(world, hub)
+        run_readme(world, hub, run=FakeGit(remote_tags={"v1": C1}))
     assert hub.commits == before and hub.mutations == 0
 
 
@@ -2636,13 +2601,14 @@ def test_the_dry_run_prints_the_card_commits_nothing_and_needs_no_token(world, c
 
 def test_the_dry_run_says_whether_it_would_rewrite_or_leave_the_card(world, capsys):
     hub = FakeHub(readme=None)
-    listed = host_files(hub)
-    hub.versions["README.md"] = [{"data": legacy_card(wr.load_settings(world), listed).encode("utf-8")}]
-    text = wr.cmd_readme(world, apply=False, hub=hub, fetch=served(hub))
-    assert "rewrite" in capsys.readouterr().out and wr.parse_readme(text) == listed
-    hub.versions["README.md"].append({"data": text.encode("utf-8")})
+    versions = recorded(world, hub, [("v1", T_OLD1)])
     wr.cmd_readme(world, apply=False, hub=hub, fetch=served(hub))
     assert "already current" in capsys.readouterr().out
+    write_settings(world, lambda s: s["card"].update(art_model="Another model line."))
+    text = wr.cmd_readme(world, apply=False, hub=hub, fetch=served(hub))
+    out = capsys.readouterr().out
+    assert "rewrite" in out and "record file exists" in out and "Another model line." in text
+    assert hub.mutations == 0 and hub.validated == [] and hub.newest(INDEX) == wr.render_index(versions)
 
 
 def test_the_dry_run_refuses_a_wrong_card_source_and_an_unreadable_card(world):
@@ -2658,8 +2624,8 @@ def test_the_dry_run_refuses_a_wrong_card_source_and_an_unreadable_card(world):
 
 def test_publish_writes_the_same_card_with_the_new_version_added(built):
     publish(built)
-    listed = listed_tags(built.hub)
-    assert readme_text(built) == render(built.world, listed) and list(listed) == ["v1"]
+    versions = list(index_of(built.hub).values())
+    assert readme_text(built) == render(built.world, versions) and [v["tag"] for v in versions] == ["v1"]
 
 
 def test_publish_keeps_every_earlier_version_after_a_rewrite_of_the_card(built):
@@ -2682,8 +2648,7 @@ def test_publish_has_the_card_validated_before_its_first_upload(built):
     publish(built)
     events = hub.events[first:]
     assert events == ["validate"] + ["commit"] * 4 + ["validate", "commit"]    # check, four files, check, card
-    assert list(wr.parse_readme(hub.validated[0])) == ["v1"] and hub.validated[0] == hub.validated[1]
-    assert len(wr.parse_readme(hub.validated[0])["v1"]["files"]) == 4
+    assert hub.validated[0] == hub.validated[1] and hub.validated[0].count("_v1.sbworld](") == 4
 
 
 def test_a_card_the_hub_refuses_stops_publish_before_any_upload(built):
@@ -2731,3 +2696,726 @@ def test_a_world_file_that_is_not_an_object_is_the_commands_own_refusal(world):
     (world / "club" / "world.json").write_text("[1, 2]", encoding="utf-8")
     with pytest.raises(wr.ReleaseError, match="club/world.json"):
         card_of(world)
+
+
+# ================================================================ the record file and the newest-only card
+
+
+
+def ver(tag="v1", published="2026-12-08T17:42:10Z", commit=C1, files=None):
+    files = files if files is not None else [
+        {"name": f"My-World_club_linked_{tag}.sbworld", "size": 50000, "sha256": "ab" * 32},
+        {"name": f"My-World_club_packed_{tag}.sbworld", "size": 31400000, "sha256": "cd" * 32}]
+    return {"tag": tag, "published": published, "source_commit": commit, "files": files}
+
+
+@pytest.mark.parametrize("size,text", [(31_400_000, "31.40 MB"), (50_000, "0.05 MB"), (5_000, "0.01 MB"),
+                                       (4_999, "0.00 MB"), (1_234_567_890, "1234.57 MB"), (0, "0.00 MB")])
+def test_a_size_is_written_in_decimal_megabytes_with_two_places_rounded_half_up(size, text):
+    assert wr.format_mb(size) == text
+
+
+def test_the_record_file_has_one_fixed_form():
+    sample = [ver("v1", "2026-12-08T17:42:10Z"), ver("v2", "2026-12-09T08:00:00Z", C2)]
+    expected = (
+        '{\n  "format": 1,\n  "versions": [\n    {\n      "tag": "v1",\n      "published": "2026-12-08T17:42:10Z",\n'
+        f'      "source_commit": "{C1}",\n      "files": [\n        {{\n          "name": "My-World_club_linked_v1.sbworld",\n'
+        '          "size": 50000,\n          "sha256": "' + "ab" * 32 + '"\n        },\n        {\n'
+        '          "name": "My-World_club_packed_v1.sbworld",\n          "size": 31400000,\n          "sha256": "'
+        + "cd" * 32 + '"\n        }\n      ]\n    },\n    {\n      "tag": "v2",\n      "published": "2026-12-09T08:00:00Z",\n'
+        f'      "source_commit": "{C2}",\n      "files": [\n        {{\n          "name": "My-World_club_linked_v2.sbworld",\n'
+        '          "size": 50000,\n          "sha256": "' + "ab" * 32 + '"\n        },\n        {\n'
+        '          "name": "My-World_club_packed_v2.sbworld",\n          "size": 31400000,\n          "sha256": "'
+        + "cd" * 32 + '"\n        }\n      ]\n    }\n  ]\n}\n')
+    assert wr.render_index(sample).decode("utf-8") == expected
+
+
+def test_the_same_versions_in_another_order_give_the_same_bytes_and_read_back_in_the_fixed_order():
+    a, b = ver("v1", "2026-12-08T17:42:10Z"), ver("v2", "2026-12-09T08:00:00Z", C2)
+    shuffled_b = {**b, "files": list(reversed(b["files"]))}
+    assert wr.render_index([b, a]) == wr.render_index([a, shuffled_b]) == wr.render_index([a, b])
+    assert wr.parse_index(wr.render_index([b, a])) == [a, b]
+    assert wr.INDEX_NAME == "index.json" and wr.index_path(settings_dict()) == "releases/index.json"
+
+
+def _drop(path):
+    def edit(root):
+        node = root
+        for key in path[:-1]:
+            node = node[key]
+        node.pop(path[-1])
+    return edit
+
+
+def _set(path, value):
+    def edit(root):
+        node = root
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = value
+    return edit
+
+
+def _two_versions(root):
+    root["versions"].append(json.loads(json.dumps(root["versions"][0])))
+    root["versions"][1]["tag"] = "v2"
+    root["versions"][1]["published"] = "2026-12-09T08:00:00Z"
+
+
+def _good_root():
+    return json.loads(wr.render_index([ver()]))
+
+
+INDEX_REFUSALS = [
+    ("not json", None, "not JSON"),
+    ("root is a list", lambda r: [r], "object"),
+    ("root key missing", _drop(["format"]), "format"),
+    ("root key unknown", _set(["extra"], 1), "extra"),
+    ("version key missing", _drop(["versions", 0, "source_commit"]), "source_commit"),
+    ("version key unknown", _set(["versions", 0, "extra"], 1), "extra"),
+    ("file key missing", _drop(["versions", 0, "files", 0, "size"]), "size"),
+    ("file key unknown", _set(["versions", 0, "files", 0, "extra"], 1), "extra"),
+    ("format is 2", _set(["format"], 2), "format"),
+    ("format is true", _set(["format"], True), "format"),
+    ("versions is not a list", _set(["versions"], {}), "versions"),
+    ("two versions with one tag", lambda r: (_two_versions(r), _set(["versions", 1, "tag"], "v1")(r)), "v1"),
+    ("the tag index.json", _set(["versions", 0, "tag"], "index.json"), "index.json"),
+    ("a tag of the wrong form", _set(["versions", 0, "tag"], "a/b"), "tag"),
+    ("publish time in another form", _set(["versions", 0, "published"], "2026-12-08 17:42:10"), "published"),
+    ("publish time that is no date", _set(["versions", 0, "published"], "2026-13-40T99:00:00Z"), "published"),
+    ("two versions with one publish time",
+     lambda r: (_two_versions(r), _set(["versions", 1, "published"], "2026-12-08T17:42:10Z")(r)), "published"),
+    ("source commit too short", _set(["versions", 0, "source_commit"], "ab12"), "source_commit"),
+    ("source commit in capitals", _set(["versions", 0, "source_commit"], "9A" * 20), "source_commit"),
+    ("empty files", _set(["versions", 0, "files"], []), "files"),
+    ("a file name used twice",
+     lambda r: _set(["versions", 0, "files", 1, "name"], r["versions"][0]["files"][0]["name"])(r), "name"),
+    ("a file name with a folder", _set(["versions", 0, "files", 0, "name"], "a/b.sbworld"), "name"),
+    ("a negative size", _set(["versions", 0, "files", 0, "size"], -1), "size"),
+    ("a fractional size", _set(["versions", 0, "files", 0, "size"], 1.5), "size"),
+    ("a truth value for a size", _set(["versions", 0, "files", 0, "size"], True), "size"),
+    ("a SHA-256 of the wrong form", _set(["versions", 0, "files", 0, "sha256"], "AB" * 32), "sha256"),
+    ("a short SHA-256", _set(["versions", 0, "files", 0, "sha256"], "ab" * 31), "sha256"),
+]
+
+
+@pytest.mark.parametrize("name,edit,match", INDEX_REFUSALS, ids=[r[0] for r in INDEX_REFUSALS])
+def test_a_record_file_that_breaks_a_rule_is_refused_naming_the_fault(name, edit, match):
+    if edit is None:
+        data = b"{not json"
+    else:
+        root = _good_root()
+        replaced = edit(root)
+        data = json.dumps(replaced if isinstance(replaced, list) else root).encode("utf-8")
+    with pytest.raises(wr.ReleaseError, match=match):
+        wr.parse_index(data)
+
+
+def test_the_newest_version_is_the_one_with_the_latest_publish_time():
+    a, b = ver("v2", "2026-12-08T17:42:10Z"), ver("v1", "2026-12-09T00:00:00Z", C2)
+    assert wr.newest_version([a, b]) == b and wr.newest_version([b, a]) == b and wr.newest_version([]) is None
+
+
+def render_new(world, versions=None):
+    card, _w = card_of(world)
+    return wr.render_readme(wr.load_settings(world), card, versions or [])
+
+
+def test_the_card_shows_only_the_newest_release_with_dates_links_and_decimal_megabytes(world):
+    older = ver("v2", "2026-12-07T09:00:00Z", C2)      # the lower publish time has the higher tag and stands first
+    newest = ver("v1", "2026-12-08T23:59:59Z")
+    text = render_new(world, [older, newest])
+    section = text.split("## Newest release\n", 1)[1]
+    assert text.rstrip().endswith(section.rstrip()) and "## Published versions" not in text
+    assert [ln for ln in text.split("\n") if ln.startswith("Published ")] == ["Published 2026-12-08"]
+    lines = [ln for ln in section.split("\n") if ln]
+    assert lines == [
+        "Published 2026-12-08",
+        f"- [My-World_club_linked_v1.sbworld]({RESOLVE}releases/v1/My-World_club_linked_v1.sbworld) (0.05 MB)",
+        f"- [My-World_club_packed_v1.sbworld]({RESOLVE}releases/v1/My-World_club_packed_v1.sbworld) (31.40 MB)"]
+    visible = re.sub(r"\]\([^)]*\)", "](...)", section)
+    assert visible.replace("My-World_club_linked_v1.sbworld", "").replace("My-World_club_packed_v1.sbworld", "")\
+        .count("v1") == 0
+    for banned in ("bytes", "sha256", "Source commit", C1, C2, "ab" * 32, "v2"):
+        assert banned not in visible
+    assert not re.search(r"\b[0-9a-f]{40}\b|\b[0-9a-f]{64}\b", visible)
+    assert "My-World_club_linked_v2" not in text and "My-World_club_packed_v2" not in text
+
+
+def test_the_files_of_the_newest_release_are_in_name_order(world):
+    files = [{"name": "z.sbworld", "size": 1, "sha256": "ab" * 32}, {"name": "a.sbworld", "size": 2, "sha256": "ab" * 32}]
+    text = render_new(world, [ver(files=files)])
+    assert text.index("[a.sbworld]") < text.index("[z.sbworld]")
+
+
+def test_with_no_version_the_card_says_none_is_published_yet(world):
+    text = render_new(world, [])
+    assert text.rstrip().endswith("## Newest release\n\nNo version is published yet.")
+
+
+def test_the_download_text_no_longer_names_a_list_of_published_versions(world):
+    text = render_new(world, [ver()])
+    assert "Download one `.sbworld` file of the newest release below." in text
+    assert "list of published versions" not in text and "Published versions" not in text
+    assert "list of published versions" not in wr.INSTALL_TEXT
+
+
+@pytest.mark.parametrize("versions", [[], [ver()]])
+def test_a_card_in_the_new_form_is_read_as_empty_by_both_readers(world, versions):
+    text = render_new(world, versions)
+    assert wr.parse_readme(text) == {} and old_reader(text) == {}
+
+
+def test_the_client_reads_last_commit_times_in_batches_of_fifty_and_combines_the_answers():
+    class TimedApi(FakeApi):
+        def _repo_file(self, path):
+            from huggingface_hub.hf_api import RepoFile
+            data, sha, when = self.files[path]
+            return RepoFile(path=path, size=len(data), oid="b" * 40, lfs=None,
+                            lastCommit={"id": "c" * 40, "title": "t", "date": when})
+    paths = [f"releases/v1/f{i:03d}.sbworld" for i in range(120)]
+    api = TimedApi({p: (b"x", None, f"2026-12-0{1 + i % 8}T10:20:30.000Z") for i, p in enumerate(paths)})
+    got = hub_client(api).last_commit_times(paths)
+    assert len(got) == 120
+    assert got[paths[0]] == "2026-12-01T10:20:30Z" and got[paths[7]] == "2026-12-08T10:20:30Z"
+    calls = [kw for name, kw in api.calls if name == "get_paths_info"]
+    assert [len(c["paths"]) for c in calls] == [50, 50, 20]
+    assert all(c["expand"] is True and c["repo_type"] == "dataset" and c["revision"] == "main"
+               and c["token"] == STANDIN and c["repo_id"] == REPO for c in calls)
+
+
+def test_a_missing_path_is_left_out_of_the_last_commit_times():
+    class TimedApi(FakeApi):
+        def _repo_file(self, path):
+            from huggingface_hub.hf_api import RepoFile
+            return RepoFile(path=path, size=1, oid="b" * 40, lfs=None,
+                            lastCommit={"id": "c" * 40, "title": "t", "date": "2026-12-08T10:00:00.000Z"})
+    got = hub_client(TimedApi({"a": (b"x", None)})).last_commit_times(["a", "missing"])
+    assert got == {"a": "2026-12-08T10:00:00Z"}
+
+
+def test_a_time_with_an_offset_is_given_in_utc():
+    import datetime as dt
+
+    class OffsetApi(FakeApi):
+        def _repo_file(self, path):
+            from huggingface_hub.hf_api import RepoFile
+            item = RepoFile(path=path, size=1, oid="b" * 40, lfs=None)
+            item.last_commit = SimpleNamespace(date=dt.datetime(2026, 12, 8, 23, 30, tzinfo=dt.timezone(dt.timedelta(hours=2))))
+            return item
+    assert hub_client(OffsetApi({"a": (b"x", None)})).last_commit_times(["a"]) == {"a": "2026-12-08T21:30:00Z"}
+
+
+def test_a_client_made_for_reading_with_no_login_passes_the_token_false_on_every_call():
+    api = FakeApi({"a": (b"x", None)})
+    anon = REAL_ANONYMOUS_HUB(settings_dict())
+    assert anon.repository == REPO and anon.branch == "main" and anon._token is False
+    c = wr.HubClient(False, REPO, "main", api=api)
+    api.files["a"] = (b"x", None, "2026-12-01T00:00:00.000Z")
+    c.file_info(["a"]); c.list_files("pictures/"); c.read("a"); c.last_commit_times(["a"])
+    assert all(kw.get("token") is False for _, kw in api.calls) and len(api.calls) == 4
+
+
+# ================================================================ publish: the record file and the card in one commit
+
+class HookHub(FakeHub):
+    """A stand-in whose branch another writer changes at chosen moments: `hooks` maps the number of a head_revision
+    call to a function that is run just before that call answers; `move_at` makes another writer commit just before
+    the card is validated for the n-th time (after this run's reads)."""
+    hooks, move_at, head_calls = None, None, 0
+
+    def head_revision(self):
+        self.head_calls += 1
+        hook = (self.hooks or {}).get(self.head_calls)
+        if hook:
+            hook(self)
+        return super().head_revision()
+
+    def validate_card(self, text):
+        super().validate_card(text)
+        if len(self.validated) == self.move_at:
+            FakeHub.commit(self, [("another-writer.txt", b"theirs")], "another writer")
+
+
+class LyingHub(FakeHub):
+    """After the guarded commit, serves other bytes for the path in `lie`."""
+    lie, armed = None, False
+
+    def commit(self, files, message, parent_commit=None):
+        super().commit(files, message, parent_commit)
+        if parent_commit is not None and any(p == self.lie for p, _ in files):
+            self.armed = True
+
+    def read(self, path):
+        return b"other bytes" if self.armed and path == self.lie else super().read(path)
+
+
+def test_a_first_publish_ends_with_one_commit_of_the_record_file_and_the_card(built):
+    hub, first = built.hub, len(built.hub.events)
+    local = folder_state(built)
+    assert publish(built, clock=clock_of(T0)) == "published"
+    files = sorted(r["file"] for r in built.recs)
+    assert folder_names(hub) == [f"releases/v1/{f}" for f in files]
+    assert [len(c) for c in hub.commits[1:]] == [1, 1, 1, 1, 2]       # after the pictures: four files, then both
+    assert sorted(hub.commits[-1]) == sorted([INDEX, "README.md"])
+    entry = index_of(hub)["v1"]
+    assert entry == {"tag": "v1", "published": T0, "source_commit": built.commit,
+                     "files": [{"name": r["file"], "size": r["size"], "sha256": r["sha256"]}
+                               for r in sorted(built.recs, key=lambda r: r["file"])]}
+    assert hub.newest(INDEX) == wr.render_index([entry]) and readme_text(built) == render(built.world, [entry])
+    assert "Published 2026-12-08" in readme_text(built) and wr.readme_has_tag(readme_text(built), MATURE)
+    for r in built.recs:
+        assert hub.newest(f"releases/v1/{r['file']}") == local[r["file"]]
+    assert hub.events[first:] == ["validate"] + ["commit"] * 4 + ["validate", "commit"]
+    assert hub.validated[0] == hub.validated[1] == readme_text(built)       # the exact text, before and at the commit
+    assert str(built.world) not in readme_text(built)
+
+
+def test_the_card_that_is_committed_was_validated_even_when_the_clock_crosses_utc_midnight_between_its_reads(built):
+    times = iter([clock_of("2026-12-08T23:59:59Z")(), clock_of("2026-12-09T00:00:01Z")()])
+    assert publish(built, clock=lambda: next(times)) == "published"
+    assert "Published 2026-12-09" in readme_text(built) and "Published 2026-12-08" in built.hub.validated[0]
+    assert built.hub.validated[-1] == readme_text(built)          # the exact committed text, validated before its commit
+    assert built.hub.events[-2:] == ["validate", "commit"]
+
+
+def test_a_second_version_adds_to_the_record_file_and_the_card_shows_only_it(built):
+    publish(built)
+    first = index_of(built.hub)["v1"]
+    recs2 = build_all(built.world, "v2")
+    built.git.remote_tags["v2"] = built.git.local_tags["v2"] = recs2[0]["source_commit"]
+    assert publish(built, "v2") == "published"
+    index = index_of(built.hub)
+    assert sorted(index) == ["v1", "v2"] and index["v1"] == first and index["v2"]["published"] > first["published"]
+    page = readme_text(built)
+    assert "_v2.sbworld" in page and "_v1.sbworld" not in page
+    assert len(folder_names(built.hub, "v1")) == len(folder_names(built.hub, "v2")) == 4
+    assert all(len(built.hub.versions[n]) == 1 for n in folder_names(built.hub, "v1"))   # the first files stand
+
+
+def test_publish_refuses_when_the_branch_moved_and_overwrites_nothing(built):
+    built.hub.__class__ = HookHub
+    built.hub.move_at = 2           # the second validation is the one before the commit of the record file and card
+    refuse(built, "changed while this run was working.*run the same command again", writes=True)
+    assert built.hub.newest("another-writer.txt") == b"theirs" and INDEX not in built.hub.versions
+    assert "Published" not in readme_text(built).replace("## Published versions", "")
+
+
+@pytest.mark.parametrize("path", [INDEX, "README.md"])
+def test_a_stand_in_that_serves_other_bytes_after_the_commit_makes_publish_refuse_with_the_folder_whole(built, path):
+    built.hub.__class__ = LyingHub
+    built.hub.lie = path
+    refuse(built, "read back", writes=True)
+
+
+def test_a_clock_not_later_than_the_newest_recorded_time_is_refused_after_the_uploads_and_a_later_clock_finishes(built):
+    publish(built, clock=clock_of(T0))
+    recs2 = build_all(built.world, "v2")
+    built.git.remote_tags["v2"] = built.git.local_tags["v2"] = recs2[0]["source_commit"]
+    index_bytes, hub = built.hub.newest(INDEX), built.hub
+    for bad in (T0, at(T0, -5)):
+        with pytest.raises(wr.ReleaseError, match=rf"{T0}.*clock|clock.*{T0}") as e:
+            publish(built, "v2", clock=clock_of(bad))
+        assert hub.newest(INDEX) == index_bytes and "v2" not in index_of(hub)
+        assert len(folder_names(hub, "v2")) == 4 and (built.world / "exports/releases/v2").is_dir()
+        assert STANDIN not in str(e.value)
+    uploads = len(hub.uploads)
+    assert publish(built, "v2", clock=clock_of(at(T0, 1))) == "published"
+    assert hub.uploads[uploads:] == [INDEX, "README.md"] or sorted(hub.uploads[uploads:]) == sorted([INDEX, "README.md"])
+    assert all(len(hub.versions[n]) == 1 for n in folder_names(hub, "v2"))
+
+
+def test_a_release_file_replaced_before_the_revision_read_is_refused_and_never_recorded(built):
+    name = f"releases/v1/{built.recs[0]['file']}"
+    built.hub.__class__ = HookHub
+    built.hub.hooks = {2: lambda h: FakeHub.commit(h, [(name, b"replaced meanwhile")], "replace")}
+    with pytest.raises(wr.ReleaseError, match="differs"):
+        publish(built)
+    assert INDEX not in built.hub.versions and built.hub.commits[-1] == [name]      # nothing committed after it
+    assert folder_state(built) == folder_state_of(built.snapshot)
+
+
+def other_run_records(bt, **change):
+    """What another run of the same publish writes between this run's first read and its revision read."""
+    entry = {"tag": "v1", "published": "2026-12-08T16:00:00Z", "source_commit": bt.commit,
+             "files": [{"name": r["file"], "size": r["size"], "sha256": r["sha256"]}
+                       for r in sorted(bt.recs, key=lambda r: r["file"])]}
+    entry.update(change)
+
+    def hook(h):
+        FakeHub.commit(h, [(INDEX, wr.render_index([entry])), ("README.md", render(bt.world, [entry]).encode("utf-8"))],
+                       "another run lists v1")
+    return entry, hook
+
+
+def test_the_same_version_published_meanwhile_is_reported_as_already_published_and_adds_nothing(built):
+    entry, hook = other_run_records(built)
+    built.hub.__class__ = HookHub
+    built.hub.hooks = {2: hook}
+    mine = "2026-12-08T17:42:10Z"
+    assert publish(built, clock=clock_of(mine)) == "already done"
+    assert index_of(built.hub) == {"v1": entry} and mine not in built.hub.newest(INDEX).decode("utf-8")
+    assert built.hub.commits[-1] == [INDEX, "README.md"] and built.hub.commits.count([INDEX, "README.md"]) == 1
+    assert not (built.world / "exports/releases/v1").exists()
+    assert len([c for c in built.git.calls if c[:2] == ["git", "ls-remote"]]) >= 2      # the remote tag was checked again
+
+
+@pytest.mark.parametrize("change", [{"source_commit": "7" * 40}, {"files": "one file differs"}])
+def test_a_version_published_meanwhile_with_other_figures_is_refused_with_the_folder_whole(built, change):
+    if change.get("files"):
+        entry, _ = other_run_records(built)
+        files = [dict(f) for f in entry["files"]]
+        files[0]["size"] += 1
+        change = {"files": files}
+    _entry, hook = other_run_records(built, **change)
+    built.hub.__class__ = HookHub
+    built.hub.hooks = {2: hook}
+    with pytest.raises(wr.ReleaseError):
+        publish(built, clock=clock_of(T0))
+    assert built.hub.commits[-1] == [INDEX, "README.md"] and built.hub.commits.count([INDEX, "README.md"]) == 1
+    assert folder_state(built) == folder_state_of(built.snapshot)
+
+
+@pytest.mark.parametrize("with_folder", [True, False])
+def test_a_second_publish_of_a_recorded_tag_uploads_and_commits_nothing(built, with_folder):
+    publish(built)
+    if with_folder:
+        restore_folder(built)
+    commits, uploads = len(built.hub.commits), len(built.hub.uploads)
+    assert publish(built) == "already done"
+    assert len(built.hub.commits) == commits and len(built.hub.uploads) == uploads
+    assert not (built.world / "exports/releases/v1").exists()
+
+
+@pytest.mark.parametrize("with_folder", [True, False])
+@pytest.mark.parametrize("damage", ["differs", "missing", "extra"])
+def test_a_second_publish_of_a_recorded_tag_refuses_a_host_file_that_differs_is_missing_or_is_extra(built, damage, with_folder):
+    publish(built)
+    if with_folder:
+        restore_folder(built)
+    name = f"releases/v1/{built.recs[0]['file']}"
+    if damage == "differs":
+        built.hub.versions[name].append({"data": b"replaced"})
+    elif damage == "missing":
+        del built.hub.versions[name]
+    else:
+        built.hub.versions["releases/v1/stray.txt"] = [{"data": b"x"}]
+    commits = len(built.hub.commits)
+    with pytest.raises(wr.ReleaseError):
+        publish(built)
+    assert len(built.hub.commits) == commits
+    if with_folder:
+        assert folder_state(built) == folder_state_of(built.snapshot)
+
+
+@pytest.mark.parametrize("with_folder", [True, False])
+@pytest.mark.parametrize("remote", [{}, {"v1": "e" * 40}])
+def test_a_second_publish_of_a_recorded_tag_refuses_a_remote_tag_that_is_missing_or_at_another_commit(built, remote, with_folder):
+    publish(built)
+    if with_folder:
+        restore_folder(built)
+    built.git.remote_tags = dict(remote)
+    with pytest.raises(wr.ReleaseError, match="tag"):
+        publish(built)
+    if with_folder:
+        assert folder_state(built) == folder_state_of(built.snapshot)
+
+
+def test_a_second_publish_with_the_folder_refuses_build_records_that_differ_from_the_record_file(built):
+    publish(built)
+    restore_folder(built)
+    rec_file = next((built.world / "exports/releases/v1").glob("*.record.json"))
+    data = json.loads(rec_file.read_text(encoding="utf-8"))
+    data["sha256"] = "0" * 64
+    rec_file.write_text(json.dumps(data), encoding="utf-8")
+    before = folder_state(built)
+    with pytest.raises(wr.ReleaseError):
+        publish(built)
+    assert folder_state(built) == before
+
+
+def test_a_tag_neither_built_nor_recorded_is_refused(built):
+    with pytest.raises(wr.ReleaseError, match="no release records.*record file"):
+        publish(built, "v9")
+
+
+def test_the_tag_index_json_is_refused_by_build_tag_source_and_publish_before_anything_is_read_or_written(built):
+    commits, git_calls = len(built.hub.commits), FakeGit()
+    with pytest.raises(wr.ReleaseError, match="index.json"):
+        wr.build_release(built.world, "club", "linked", "index.json")
+    assert not (built.world / "exports/releases/index.json").exists()
+    with pytest.raises(wr.ReleaseError, match="index.json"):
+        wr.tag_source(built.world, "index.json", git_calls, log=lambda *_: None)
+    assert git_calls.calls == []
+    with pytest.raises(wr.ReleaseError, match="index.json"):
+        publish(built, "index.json")
+    assert len(built.hub.commits) == commits and built.hub.listed == [] and built.git.calls == []
+
+
+# ---------------------------------------------------------------- the record file is the only source of the published versions
+
+def test_with_a_record_file_the_card_is_never_read_for_versions_by_readme_or_publish(built):
+    publish(built)
+    hub = built.hub
+    other = host_files(hub, "v7", at="2026-10-01T10:00:00Z", commit=C2)
+    hub.versions["README.md"].append({"data": old_render(built.world, other).encode("utf-8")})   # an old card lists v7
+    commits = len(hub.commits)
+    assert publish(built) == "already done" and len(hub.commits) == commits and hub.time_calls == []
+    text = run_readme(built.world, hub)
+    assert hub.time_calls == [] and "_v1.sbworld" in text and "v7" not in text and "_v7" not in readme_text(built)
+    assert sorted(index_of(hub)) == ["v1"] and hub.commits[-1] == ["README.md"]
+
+
+def test_a_record_file_that_breaks_its_form_stops_readme_and_publish_and_the_card_is_not_used(built):
+    hub = built.hub
+    hub.versions[INDEX] = [{"data": b'{"format": 1}'}]
+    other = host_files(hub, "v7", at="2026-10-01T10:00:00Z", commit=C2)
+    hub.versions["README.md"].append({"data": old_render(built.world, other).encode("utf-8")})
+    commits = len(hub.commits)
+    with pytest.raises(wr.ReleaseError, match="record file"):
+        run_readme(built.world, hub)
+    with pytest.raises(wr.ReleaseError, match="record file"):
+        publish(built)
+    assert len(hub.commits) == commits and folder_state(built) == folder_state_of(built.snapshot)
+
+
+# ---------------------------------------------------------------- readme --apply with recorded versions
+
+@pytest.mark.parametrize("damage", ["differs", "missing", "extra"])
+def test_readme_apply_checks_the_files_of_the_newest_version_only(world, damage):
+    hub = FakeHub(readme=None)
+    recorded(world, hub, [("v1", "2026-10-01T10:00:00Z"), ("v2", "2026-10-02T10:00:00Z")])
+    write_settings(world, lambda s: s["card"].update(art_model="A different art model line."))
+    index_bytes = hub.newest(INDEX)
+    older = {"differs": lambda: hub.versions["releases/v1/a.sbworld"].append({"data": b"x"}),
+             "missing": lambda: hub.versions.pop("releases/v1/b.sbworld"),
+             "extra": lambda: hub.versions.update({"releases/v1/stray.txt": [{"data": b"x"}]})}[damage]
+    older()
+    text = run_readme(world, hub)
+    assert hub.listed == ["releases/v2/"] and hub.commits == [["README.md"]]       # the older version is not looked at
+    assert hub.newest(INDEX) == index_bytes and "A different art model line." in text and "_v1" not in text
+    # the same damage to the newest version is refused with nothing committed
+    hub2 = FakeHub(readme=None)
+    recorded(world, hub2, [("v1", "2026-10-01T10:00:00Z"), ("v2", "2026-10-02T10:00:00Z")])
+    {"differs": lambda: hub2.versions["releases/v2/a.sbworld"].append({"data": b"x"}),
+     "missing": lambda: hub2.versions.pop("releases/v2/b.sbworld"),
+     "extra": lambda: hub2.versions.update({"releases/v2/stray.txt": [{"data": b"x"}]})}[damage]()
+    with pytest.raises(wr.ReleaseError, match="a.sbworld|b.sbworld|stray"):
+        run_readme(world, hub2)
+    assert hub2.commits == [] and hub2.mutations == 0
+
+
+def test_readme_apply_leaves_a_current_card_and_record_file_alone_with_no_validation(world):
+    hub = FakeHub(readme=None)
+    recorded(world, hub, [("v1", "2026-10-01T10:00:00Z")])
+    logged = []
+    run_readme(world, hub, log=logged.append)
+    assert hub.commits == [] and hub.validated == [] and any("already current" in str(m) for m in logged)
+
+
+def test_readme_apply_refuses_when_the_branch_moved_before_the_commit_of_the_card(world):
+    hub = FakeHub(readme=None)
+    recorded(world, hub, [("v1", "2026-10-01T10:00:00Z")])
+    write_settings(world, lambda s: s["card"].update(art_model="Another model line."))
+    hub.__class__ = HookHub
+    hub.move_at = 1
+    with pytest.raises(wr.ReleaseError, match="changed while this run was working.*run the same command again"):
+        run_readme(world, hub)
+    assert hub.newest("another-writer.txt") == b"theirs" and "Another model line." not in hub.newest("README.md").decode()
+
+
+# ---------------------------------------------------------------- the move of an old list
+
+T_OLD1, T_OLD2, T_OLD3 = "2026-10-01T10:00:00Z", "2026-10-02T11:30:00Z", "2026-10-03T12:00:00Z"
+
+
+def old_host(world, hub, form="full", **kw):
+    """The host as an old command left it: files of two versions, a card that lists them, no record file. v1 lists no
+    source commit; v2 lists one. The latest last commit of v1 is T_OLD2 and of v2 T_OLD3."""
+    listed = host_files(hub, "v1", at={"a.sbworld": T_OLD1, "b.sbworld": T_OLD2}, commit=None)
+    listed.update(host_files(hub, "v2", at=T_OLD3, commit=C2))
+    text = old_render(world, listed) if form == "full" else legacy_card(wr.load_settings(world), listed)
+    hub.versions["README.md"] = [{"data": text.encode("utf-8")}]
+    return listed
+
+
+@pytest.mark.parametrize("form", ["full", "legacy"])
+def test_readme_apply_moves_an_old_list_into_the_record_file_in_one_commit(world, form):
+    hub = FakeHub(readme=None)
+    listed = old_host(world, hub, form)
+    # the card of the legacy form lists no source commit at all, so v2's commit then comes from the remote tag too
+    git_stand_in = FakeGit(remote_tags={"v1": C1, "v2": "f" * 40 if form == "full" else C2})
+    text = run_readme(world, hub, run=git_stand_in)
+    assert len(hub.commits) == 1 and sorted(hub.commits[0]) == sorted([INDEX, "README.md"])
+    index = index_of(hub)
+    assert sorted(index) == ["v1", "v2"] and [v["published"] for v in wr.parse_index(hub.newest(INDEX))] == [T_OLD2, T_OLD3]
+    assert index["v1"]["source_commit"] == C1                  # none listed: the remote tag's commit
+    assert index["v2"]["source_commit"] == C2                  # listed (full form): kept, the remote tag is not used
+    assert index["v1"]["files"] == [{"name": f["name"], "size": f["size"], "sha256": f["sha256"]} for f in listed["v1"]["files"]]
+    assert hub.newest("README.md") == text.encode("utf-8") == render(world, list(index.values())).encode("utf-8")
+    assert "Published 2026-10-03" in text and "_v1" not in text and wr.parse_readme(text) == {} and old_reader(text) == {}
+    assert hub.validated == [text]
+
+
+def test_a_move_takes_each_publish_time_from_the_latest_last_commit_of_the_versions_files(world):
+    hub = FakeHub(readme=None)
+    old_host(world, hub)
+    hub.times["releases/v1/a.sbworld"] = "2026-10-04T00:00:00Z"        # a replaced file: the latest commit of v1
+    run_readme(world, hub, run=FakeGit(remote_tags={"v1": C1}))
+    assert index_of(hub)["v1"]["published"] == "2026-10-04T00:00:00Z"
+
+
+@pytest.mark.parametrize("name,spoil", [
+    ("a version with no source commit and no remote tag", lambda w, h: None),
+    ("a version that lists no file", lambda w, h: h.versions.update({"README.md": [{"data": (
+        old_render(w, {"v1": {"commit": C1, "files": []}})).encode("utf-8")}]})),
+    ("a listed file that is not on the host", lambda w, h: h.versions.pop("releases/v1/a.sbworld")),
+    ("two versions with one publish time", lambda w, h: h.times.update({"releases/v1/b.sbworld": T_OLD3})),
+])
+def test_a_move_that_must_refuse_writes_nothing(world, name, spoil):
+    hub = FakeHub(readme=None)
+    old_host(world, hub)
+    spoil(world, hub)
+    remote = {"v1": C1} if name != "a version with no source commit and no remote tag" else {}
+    with pytest.raises(wr.ReleaseError):
+        run_readme(world, hub, run=FakeGit(remote_tags=remote))
+    assert hub.commits == [] and hub.mutations == 0 and INDEX not in hub.versions
+
+
+@pytest.mark.parametrize("damage", ["differs", "missing"])
+def test_a_move_then_checks_the_files_of_the_newest_version_and_refuses_a_difference(world, damage):
+    hub = FakeHub(readme=None)
+    old_host(world, hub)
+    if damage == "differs":
+        hub.versions["releases/v2/a.sbworld"].append({"data": b"replaced"})
+    else:
+        del hub.versions["releases/v2/b.sbworld"]
+    with pytest.raises(wr.ReleaseError, match="a.sbworld|b.sbworld"):
+        run_readme(world, hub, run=FakeGit(remote_tags={"v1": C1}))
+    assert hub.commits == [] and INDEX not in hub.versions
+
+
+def test_a_move_refuses_the_tag_index_json(world):
+    hub = FakeHub(readme=None)
+    listed = host_files(hub, "index.json", at=T_OLD1, commit=C1)
+    hub.versions["README.md"] = [{"data": old_render(world, listed).encode("utf-8")}]
+    with pytest.raises(wr.ReleaseError, match="index.json"):
+        run_readme(world, hub)
+    assert hub.commits == []
+
+
+def test_a_move_of_a_version_with_fifty_one_files_takes_the_time_of_the_last_file_in_name_order(world):
+    names = [f"f{i:02d}.sbworld" for i in range(51)]
+    stamps = {f"releases/v1/{n}": (b"x", None, "2026-10-01T10:00:00.000Z") for n in names}
+    stamps["releases/v1/f50.sbworld"] = (b"x", None, "2026-10-05T10:00:00.000Z")
+    api = FakeApi(stamps)
+    listed = {"v1": {"commit": C1, "files": [{"name": n, "size": 1, "sha256": "ab" * 32} for n in names]}}
+    versions = wr.move_old_list(world, wr.load_settings(world), listed, hub_client(api), FakeGit())
+    assert [v["published"] for v in versions] == ["2026-10-05T10:00:00Z"]
+    assert [len(kw["paths"]) for name, kw in api.calls if name == "get_paths_info"] == [50, 1]
+
+
+def test_publish_of_a_new_tag_on_a_world_with_an_old_list_moves_the_list_in_the_same_commit(built):
+    hub = built.hub
+    listed = host_files(hub, "v0", at=T_OLD1, commit=None)
+    hub.versions["README.md"].append({"data": old_render(built.world, listed).encode("utf-8")})
+    built.git.remote_tags["v0"] = C2
+    assert publish(built) == "published"
+    assert sorted(hub.commits[-1]) == sorted([INDEX, "README.md"])
+    index = index_of(hub)
+    assert sorted(index) == ["v0", "v1"] and index["v0"]["published"] == T_OLD1 and index["v0"]["source_commit"] == C2
+    assert index["v1"]["published"] > T_OLD1 and "_v1.sbworld" in readme_text(built) and "v0" not in readme_text(built)
+
+
+@pytest.mark.parametrize("with_folder", [True, False])
+def test_publish_of_a_tag_the_old_list_holds_writes_the_record_file_and_the_card_in_one_commit(built, with_folder):
+    hub = built.hub
+    for r in built.recs:
+        hub.versions[f"releases/v1/{r['file']}"] = [{"data": (built.snapshot / r["file"]).read_bytes()}]
+        hub.times[f"releases/v1/{r['file']}"] = T_OLD1
+    listed = {"v1": {"commit": None, "files": [{"name": r["file"], "size": r["size"], "sha256": r["sha256"]} for r in built.recs]}}
+    hub.versions["README.md"].append({"data": old_render(built.world, listed).encode("utf-8")})
+    if not with_folder:
+        shutil.rmtree(built.world / "exports/releases/v1")
+    commits, uploads = len(hub.commits), len(hub.uploads)
+    assert publish(built) == "already done"
+    assert len(hub.commits) == commits + 1 and sorted(hub.commits[-1]) == sorted([INDEX, "README.md"])
+    assert [p for p in hub.uploads[uploads:] if p.startswith("releases/v1/")] == []
+    entry = index_of(hub)["v1"]
+    assert entry["published"] == T_OLD1 and entry["source_commit"] == built.commit
+    assert not (built.world / "exports/releases/v1").exists()
+
+
+def test_a_move_that_must_refuse_stops_a_new_publish_before_its_first_upload(built):
+    hub = built.hub
+    listed = host_files(hub, "v0", at=T_OLD1, commit=None)
+    hub.versions["README.md"].append({"data": old_render(built.world, listed).encode("utf-8")})
+    uploads = len(hub.uploads)
+    with pytest.raises(wr.ReleaseError, match="v0"):
+        publish(built)          # no remote tag v0 to take its source commit from
+    assert len(hub.uploads) == uploads and folder_state(built) == folder_state_of(built.snapshot)
+
+
+# ---------------------------------------------------------------- the dry run of readme
+
+class FailingReader:
+    def last_commit_times(self, paths):
+        raise AssertionError("the dry run must not read the history here")
+
+
+def test_the_dry_run_of_a_move_prints_the_record_file_and_the_card_and_apply_writes_exactly_those_bytes(world):
+    hub = FakeHub(readme=None)
+    old_host(world, hub)
+    logged = []
+    git_stand_in = FakeGit(remote_tags={"v1": C1})
+    text = wr.cmd_readme(world, apply=False, hub=None, fetch=served(hub), log=logged.append, run=git_stand_in, reader=hub)
+    out = "\n".join(str(m) for m in logged)
+    assert hub.mutations == 0 and hub.commits == [] and hub.validated == [] and INDEX not in hub.versions
+    assert "dry run" in out and "record file" in out and text in out
+    run_readme(world, hub, run=git_stand_in)
+    assert hub.newest(INDEX).decode("utf-8") in out and hub.newest("README.md") == text.encode("utf-8")
+
+
+def test_the_dry_run_makes_no_call_to_the_reader_with_a_record_file_or_on_a_new_repository(world):
+    hub = FakeHub(readme=None)
+    wr.cmd_readme(world, apply=False, hub=None, fetch=served(hub), log=lambda *_: None, reader=FailingReader())
+    recorded(world, hub, [("v1", T_OLD1)])
+    logged = []
+    wr.cmd_readme(world, apply=False, hub=None, fetch=served(hub), log=logged.append, reader=FailingReader())
+    assert any("record file exists" in str(m) for m in logged) and any("already current" in str(m) for m in logged)
+
+
+def test_the_dry_run_with_no_reader_makes_the_client_with_no_login_only_for_a_move(world, monkeypatch):
+    made = []
+    hub = FakeHub(readme=None)
+    monkeypatch.setattr(wr, "anonymous_hub", lambda settings: made.append(settings) or hub)
+    wr.cmd_readme(world, apply=False, hub=None, fetch=served(hub), log=lambda *_: None)
+    assert made == []
+    old_host(world, hub)
+    wr.cmd_readme(world, apply=False, hub=None, fetch=served(hub), log=lambda *_: None, run=FakeGit(remote_tags={"v1": C1}))
+    assert len(made) == 1
+
+
+# ---------------------------------------------------------------- the texts
+
+PLUGIN = Path(wr.__file__).resolve().parents[1]
+PROCEDURE = PLUGIN / "skills" / "worldbuilder-ainime-export" / "release-procedure.md"
+
+
+def test_the_command_description_and_the_procedure_describe_the_record_file_and_the_newest_only_card():
+    doc, procedure = wr.__doc__, PROCEDURE.read_text(encoding="utf-8")
+    for text in (doc, procedure):
+        assert "index.json" in text and "newest release" in text
+        assert "list of published versions" not in text.replace("an old card's list of published versions", "")
+    assert "The picture record" in procedure and "\n**The record.**" not in procedure
+    assert "Newest release" in wr.RELEASE_HEADING and "readme" in wr.__doc__
+
+
+def test_the_plugin_version_paragraph_holds_exactly_one_commit_hash_and_the_steps_say_to_update_first():
+    nl = chr(10)
+    procedure = PROCEDURE.read_text(encoding="utf-8").replace(chr(13), "")
+    paragraph = next(p for p in procedure.split(nl * 2) if p.startswith("**Plugin version.**"))
+    hashes = re.findall(r"(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])", paragraph)
+    assert len(hashes) >= 1 and len(set(hashes)) == 1          # one commit, named in the text and in the check command
+    steps = procedure.split("## Steps", 1)[1].lstrip().split(nl, 1)[0]
+    assert "update the plugin" in steps.lower()

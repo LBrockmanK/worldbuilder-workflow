@@ -32,30 +32,45 @@ file's name:
     locations/<location entry name>.png
     menu/background.png    menu/thumbnail.png
 
-`readme` writes the repository's card, its README.md, whole from the `card` block of release.json and the world file of
-the first content version in `contents`: on a new repository it commits the first card, so the mature-tag check of
-`pictures --apply` can pass, and on a repository that has a card it rewrites it. The only part it keeps from an
-existing card is the published version list, which `publish` writes; it checks the files of every listed version on
-the host first. Without --apply it prints the card it would write and commits nothing. The Hub validates the full
-card before every write, and a card that is already current is left alone. `card` fields: art_model (text, required),
-description (text), attributions (a list of one-line texts), license ({"id": ...} or {"name": ..., "link": ...}) and
-versions (a content version name to one line of text; an entry for every content version when there are two or more).
-A missing required field, a wrong shape or an unknown key refuses the write.
+`readme` writes the repository's card, its README.md, whole from the `card` block of release.json, the world file of
+the first content version in `contents` and the record file of published versions: on a new repository it commits the
+first card, so the mature-tag check of `pictures --apply` can pass, and on a repository that has a card it rewrites
+it. The card shows only the newest release: its publish date (UTC), and its files as links with their sizes in
+decimal megabytes (1 MB = 1,000,000 bytes). It shows no version number outside the file names and no list of
+earlier versions. The record of every published version is not on the card: it is the file <releases
+prefix>/index.json in the repository, which `publish` writes. The file holds, for each version, its tag, its publish
+time (UTC, to the second), its source commit and each file's name, size and SHA-256. The command reads its list of
+published versions only from that file once it exists, and refuses a file that is not in its form; it refuses the
+release tag index.json. `readme --apply` checks the files of the newest recorded version on the host first. A world
+whose card still holds an old version list and whose repository has no record file is moved by the
+first `readme --apply` or `publish`: the record file is written from that list, each publish time taken from the
+latest Hub commit that added one of the version's files, and a version listed with no source commit gets the commit
+of the source repository's remote tag of that name (no such tag refuses the move). The card and the record file go
+up in one commit. Without --apply `readme` reads the card and the record file with no login and prints what it would
+write, for a move the record file too, and commits nothing. The Hub validates the full card before every write, and
+a card that is already current is left alone. `card` fields: art_model (text, required), description (text),
+attributions (a list of one-line texts), license ({"id": ...} or {"name": ..., "link": ...}) and versions (a content
+version name to one line of text; an entry for every content version when there are two or more). A missing
+required field, a wrong shape or an unknown key refuses the write.
+
 `pictures` commits each added or replaced picture to <pictures prefix>/<address> in a Hugging Face dataset repository
 (at most 500 files per commit) and records it in published/pictures.json (address, SHA-256, size, upload time), tracked
 in the source repository. `publish` commits the files of one tag to <releases prefix>/<tag>/, one commit per file, and
-then lists the tag in the repository's README.md, the same card `readme` writes, with the tag's source commit. The source commit of a release is the
-source repository's git tag of that name, and the README names it. `publish` runs only on Kevin's approval. When a
-publish has passed every check (the Hub reports the recorded size and SHA-256 of every file, each linked file is served
-with no login with the recorded bytes, and the README read back lists the tag with its commit), it removes the tag's
-local folder exports/releases/<tag>/ and says so: no release file is stored locally, because a world is rebuilt from
-its source, and the pictures stay local as the master copy. A second publish of a listed tag checks the host files
-against the README listing and the commit against the source repository's remote tag, with the local folder or
-without it. A refusal or a failed check removes nothing. A folder that cannot be removed stays whole, and the next
+then records the tag in <releases prefix>/index.json with its source commit and rewrites the card, both in one commit
+made on top of the Hub revision it read. The source commit of a release is the source repository's git tag of that
+name. `publish` runs only on Kevin's approval. When a publish has passed every check (the Hub reports the recorded size
+and SHA-256 of every file, each linked file is served with no login with the recorded bytes, and the record file and
+the card read back as written), it removes the tag's local folder exports/releases/<tag>/ and says so: no release file
+is stored locally, because a world is rebuilt from its source, and the pictures stay local as the master copy. The
+publish time is the machine's UTC time when the checks have passed; a time that is not later than every recorded one
+is refused, and the uploaded files stay for a later run. A second publish of a recorded tag checks the host files
+against the record file and the commit against the source repository's remote tag, with the local folder or without
+it. A refusal or a failed check removes nothing. A folder that cannot be removed stays whole, and the next
 `publish` removes it; a folder named .removing-<tag> in exports/releases that a failed delete left behind is removed by
 the next `publish` of that tag. A build that is never published is left in place and may be deleted by hand. The command builds only
 add-or-replace commits to the host: no code path deletes or renames anything in the host repository, and none deletes
-or renames a picture address; a replaced file keeps its older versions in the repository's history. `tag-source`
+or renames a picture address; a replaced file keeps its older versions in the repository's history, and the files
+of earlier releases stay on the host. `tag-source`
 keeps its GitHub login check: the active login must own the source repository.
 Output is non-destructive for `build`: an existing release file is refused, never overwritten. `publish` removes only
 the folder of the tag it has just published and checked. Needs Pillow (WebP conversion and
@@ -66,6 +81,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import decimal
 import hashlib
 import importlib
 import json
@@ -101,9 +117,13 @@ REPOSITORY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*
 TAG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 TECHNICAL_KEYS = {"icc_profile", "gamma", "dpi", "chromaticity", "srgb", "aspect", "transparency", "interlace"}
 TOKEN_VAR = "HF_TOKEN"
+INDEX_TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 MATURE_TAG = "not-for-all-audiences"
 FILES_PER_COMMIT = 500
 README = "README.md"
+INDEX_NAME = "index.json"
+INDEX_FORMAT = 1
+PATHS_PER_CALL = 50
 HUB = "https://huggingface.co"
 INSTALL_LINE = "python -m pip install --user huggingface_hub Pillow"
 SAMPLE_SIZE = 20
@@ -234,11 +254,12 @@ def _card_text(value, what: str, one_line=False) -> str:
 
 
 def _check_reader_lines(text: str, what: str) -> None:
-    """Refuse a card text that holds a line the version list's reader would read: a version heading or a file entry."""
+    """Refuse a card text that holds a line the reader of an old card's version list would read: a version heading or a
+    file entry. Without this a new repository's first card could be taken for an old list and moved."""
     for line in text.replace("\r\n", "\n").split("\n"):
         if _TAG_LINE.match(line) or _FILE_LINE.match(line):
-            raise ReleaseError(f"{what} holds the line {line!r}, which the published version list's reader would "
-                               "read as part of the list; change that line (a heading of two or more words is fine)")
+            raise ReleaseError(f"{what} holds the line {line!r}, which the reader of an old card's "
+                               "version list would read as part of the list; change that line (a heading of two or more words is fine)")
 
 
 def _check_license(value) -> dict:
@@ -466,7 +487,8 @@ class RevisionConflict(Exception):
 
 class HubClient:
     """The calls to the Hugging Face Hub that the command needs: who the token belongs to, commit files,
-    read file sizes and digests, read one file, and ask the Hub to validate a card's text. Every call goes to the settings' dataset repository on its branch.
+    read file sizes and digests, read the time of each file's last commit, read one file, and ask the Hub to validate
+    a card's text. Every call goes to the settings' dataset repository on its branch.
 
     A commit holds only files to add or replace: the client builds no other kind of operation, and has no call that
     deletes, moves or copies a file. Tests pass a recording stand-in with the same methods. The shape of the Hub's
@@ -567,6 +589,27 @@ class HubClient:
             self._fail("file list", exc)
         return {item.path: self._entry(item) for item in items if hasattr(item, "size")}
 
+    def last_commit_times(self, paths) -> dict:
+        """{path: UTC time of the file's last commit, as YYYY-MM-DDTHH:MM:SSZ} for each path that exists; a missing
+        path is left out. The Hub answers at most 50 results to one call, so the paths go in batches of
+        PATHS_PER_CALL and the answers are combined before any caller chooses a time. The command only adds or
+        replaces a file, so a release file's last commit is the commit that last added it."""
+        paths, found = list(paths), {}
+        for start in range(0, len(paths), PATHS_PER_CALL):
+            try:
+                items = self._api.get_paths_info(self.repository, paths[start:start + PATHS_PER_CALL], expand=True,
+                                                 repo_type="dataset", revision=self.branch, token=self._token)
+            except Exception as exc:
+                self._fail("last-commit lookup", exc)
+            for item in items:
+                if not hasattr(item, "size"):
+                    continue
+                last = getattr(item, "last_commit", None)
+                if last is None or getattr(last, "date", None) is None:
+                    raise ReleaseError(f"Hugging Face gave no last commit for {item.path}")
+                found[item.path] = last.date.astimezone(dt.timezone.utc).strftime(INDEX_TIME_FORMAT)
+        return found
+
     def read(self, path):
         """The file's bytes with the token, or None when the repository has no such file."""
         from huggingface_hub.errors import EntryNotFoundError
@@ -601,6 +644,12 @@ def hub_from_env(settings: dict, environ=None) -> HubClient:
     if not token:
         raise ReleaseError(f"{TOKEN_VAR} must be set in the environment to write to the repository")
     return HubClient(token, settings["host"]["repository"], settings["host"]["branch"])
+
+
+def anonymous_hub(settings: dict) -> HubClient:
+    """The client for the settings' repository that makes every call with no login: the token value False is passed
+    on to each call, so neither HF_TOKEN nor a saved login is used. Only the dry run of `readme` reads with it."""
+    return HubClient(False, settings["host"]["repository"], settings["host"]["branch"])
 
 
 def token_can_write(who: dict, repository: str) -> bool:
@@ -821,73 +870,170 @@ def origin_repository(world_dir: Path, run=default_run) -> str:
 
 # ------------------------------------------------------------------ readme command
 
-def write_card(settings: dict, card: dict, hub, listed: dict, head: str, message: str) -> str:
-    """The one place that commits a card. Renders it from `listed`, has the Hub validate the exact text, commits it on
-    top of the Hub revision `head` (the Hub refuses when the branch moved, so another writer's change is never
-    overwritten) and reads it back with the token: the list read back must equal the list written. Returns the text."""
-    text = render_readme(settings, card, listed)
+def move_old_list(world_dir, settings: dict, listed: dict, history, run) -> list:
+    """The record file's versions made from the version list of an old card ({tag: {"commit", "files"}}). Writes
+    nothing. A version's files are the listed names, sizes and SHA-256 values; its source commit is the listed one or,
+    when the card lists none, the commit of the source repository's remote tag of that name; its publish time is the
+    latest of the last commits of its files on the host (`history.last_commit_times`). Refuses when a version lists
+    no file, when a listed file is not on the host, when a version has no source commit to take, when a tag is the
+    record file's name, or when two versions get one publish time."""
+    folder_of = {tag: tag_folder(settings, tag) for tag in listed}
+    for tag, entry in sorted(listed.items()):
+        check_tag(tag)
+        if not entry["files"]:
+            raise ReleaseError(f"the card lists {tag} with no file; publish never writes such an entry, so this "
+                               "card was not written by this command; nothing written")
+    times = history.last_commit_times([folder_of[tag] + f["name"] for tag, e in sorted(listed.items()) for f in e["files"]])
+    versions = []
+    for tag, entry in sorted(listed.items()):
+        stamps = []
+        for f in entry["files"]:
+            stamp = times.get(folder_of[tag] + f["name"])
+            if stamp is None:
+                raise ReleaseError(f"{f['name']} of the listed tag {tag} is missing from the repository, so it has no "
+                                   "commit to take the publish time from; nothing written")
+            stamps.append(stamp)
+        commit = entry["commit"] or remote_tag_commit(world_dir, tag, run)
+        if commit is None:
+            raise ReleaseError(f"the card lists {tag} without a source commit and the source repository has no "
+                               f"remote tag {tag} to take it from; run tag-source or fix the listing first")
+        versions.append({"tag": tag, "published": max(stamps), "source_commit": commit,
+                         "files": [{"name": f["name"], "size": f["size"], "sha256": f["sha256"]} for f in entry["files"]]})
+    return parse_index(render_index(versions))        # the same checks as a read: what is written can be read
+
+
+def published_versions(world_dir, settings: dict, read, history, run):
+    """(versions, moved): the published versions and whether they come from a move. `read(path)` gives a host file's
+    bytes or None. When the record file exists the versions come from it and the card is not read. With no record
+    file and no old list on the card (no card, or one `parse_readme` reads as empty) there is no version. With no
+    record file and an old list on the card, the list is moved (`move_old_list`); the caller writes the result."""
+    raw = read(index_path(settings))
+    if raw is not None:
+        return parse_index(raw), False
+    card = read(README)
+    listed = parse_readme(card.decode("utf-8", errors="replace") if card is not None else "")
+    if not listed:
+        return [], False
+    return move_old_list(world_dir, settings, listed, history, run), True
+
+
+def write_card_and_index(settings: dict, card: dict, hub, versions: list, head: str, message: str, current) -> str:
+    """The one place that commits a card or a record file. Renders the card from `versions`, has the Hub validate
+    its exact text, and makes one commit on top of the Hub revision `head` (the Hub refuses when the branch moved, so
+    another writer's change is never overwritten). The commit holds each of the two files only when its bytes differ
+    from `current`, the pair (card bytes, record file bytes) as read at `head`, either of them None for a missing
+    file; the record file is written only when there is a version and the recorded versions differ from it.
+    Afterwards both files are read back with the token and must equal what was written. Returns the card's text."""
+    text = render_readme(settings, card, versions)
     hub.validate_card(text)
+    card_now, index_now = current
+    body = text.encode("utf-8")
+    files = []
+    if versions and (index_now is None or parse_index(index_now) != parse_index(render_index(versions))):
+        files.append((index_path(settings), render_index(versions)))
+    if card_now != body:
+        files.append((README, body))
+    if not files:
+        return text
     try:
-        hub.commit([(README, text.encode("utf-8"))], message, parent_commit=head)
+        hub.commit(files, message, parent_commit=head)
     except RevisionConflict as exc:
-        raise ReleaseError(f"the repository changed while this run was working ({exc}); the {README} was not "
-                           "written and nothing was removed locally; run the same command again") from None
-    back = parse_readme((hub.read(README) or b"").decode("utf-8"))
-    if _normalized(back) != _normalized(listed):
-        raise ReleaseError(f"the {README} was committed but does not read back as it was written")
+        raise ReleaseError(f"the repository changed while this run was working ({exc}); nothing was written and "
+                           "nothing was removed locally; run the same command again") from None
+    for path, data in files:
+        if hub.read(path) != data:
+            raise ReleaseError(f"the {path} was committed but does not read back as it was written")
     return text
 
 
+class _LazyHistory:
+    """The client with no login for the history of files, made only when a move needs it."""
+
+    def __init__(self, settings):
+        self._settings, self._client = settings, None
+
+    def last_commit_times(self, paths):
+        if self._client is None:
+            self._client = anonymous_hub(self._settings)
+        return self._client.last_commit_times(paths)
+
+
+def _read_state(world_dir, settings, hub, run):
+    """The Hub revision first, then the card, the record file and the published versions as of that revision (a move
+    when the versions come from an old list). Returns (head, (card bytes, record file bytes), versions, moved)."""
+    head = hub.head_revision()
+    held = {README: hub.read(README), index_path(settings): hub.read(index_path(settings))}
+    versions, moved = published_versions(world_dir, settings, held.__getitem__, hub, run)
+    return head, (held[README], held[index_path(settings)]), versions, moved
+
+
 def cmd_readme(world_dir, apply=False, hub=None, fetch=check_addresses, log=print, minutes=10, every=30,
-               sleep=time.sleep) -> str:
-    """Write the repository's card (README.md) whole from release.json and the world file, keeping only the published
-    version list of a card that exists. Without `apply` it reads the current card with no login, prints what it would
-    do and the full text, and commits nothing. With `apply` it checks the card's source first, then the token, reads
-    the Hub revision and the current card, checks the files of every listed version on the host, and commits on top of
-    that revision, so a change made meanwhile is never overwritten. A card that is already current is left alone.
-    The anonymous fetch that confirms the written card is retried like the picture check."""
+               sleep=time.sleep, run=default_run, reader=None) -> str:
+    """Write the repository's card (README.md) whole from release.json, the world file and the record file of
+    published versions. Without `apply` it reads the card and the record file with no login, prints what it would do
+    and the full text, and commits nothing; on a world whose card still holds an old version list and whose
+    repository has no record file, it reads the files' history with no login (`reader`, or the client made for the
+    purpose) and prints the record file it would write too. With `apply` it checks the card's source first, then
+    the token, reads the Hub revision, the card and the record file (moving an old list into the record file when
+    there is no record file), checks the files of the newest version on the host, and commits the card and, when it
+    changes, the record file in one commit on top of that revision, so a change made meanwhile is never overwritten.
+    A card and record file that are already current are left alone. The anonymous fetch that confirms the written
+    card is retried like the picture check."""
     world_dir = Path(world_dir)
     settings = load_settings(world_dir)
     repository = settings["host"]["repository"]
     card, warnings = load_card(world_dir, settings)
     for w in warnings:
         log(f"warning: {w}")
+    index_name = index_path(settings)
     if not apply:
-        url = file_url(settings, README)
-        status, ctype, body = fetch([url])[url]
+        urls = [file_url(settings, README), file_url(settings, index_name)]
+        got = fetch(urls)
+        status, ctype, body = got[urls[0]]
         if status not in (200, 404):
             raise ReleaseError(f"the current {README} of {repository} could not be read with no login "
                                f"(status {status}, {ctype})")
-        current = body.decode("utf-8", errors="replace") if status == 200 else None
-        text = render_readme(settings, card, parse_readme(current or ""))
+        istatus, ictype, ibody = got[urls[1]]
+        if istatus not in (200, 404):
+            raise ReleaseError(f"the record file {index_name} of {repository} could not be read with no login "
+                               f"(status {istatus}, {ictype})")
+        current = body if status == 200 else None
+        held = {README: current, index_name: ibody if istatus == 200 else None}
+        versions, moved = published_versions(world_dir, settings, held.__getitem__, reader or _LazyHistory(settings), run)
+        text = render_readme(settings, card, versions)
+        mature = f"tag {MATURE_TAG}: {'yes' if settings['host']['mature'] else 'no'}"
+        if moved:
+            log(f"dry run: would write the record file {index_name} from the old version list of the card and "
+                f"rewrite the card of {repository} in one commit ({mature}); nothing committed (pass --apply to "
+                f"commit). The record file would be:\n{render_index(versions).decode('utf-8')}\nThe card would be:\n{text}")
+            return text
         what = ("write the first card" if current is None
-                else "leave the card, which is already current" if current == text else "rewrite the card")
-        log(f"dry run: would {what} of {repository} (tag {MATURE_TAG}: "
-            f"{'yes' if settings['host']['mature'] else 'no'}); nothing committed (pass --apply to commit). "
-            f"The card would be:\n{text}")
+                else "leave the card, which is already current" if current == text.encode("utf-8") else "rewrite the card")
+        log(f"dry run: would {what} of {repository} ({mature}); nothing committed (pass --apply to commit). "
+            + (f"The record file exists and holds {len(versions)} version(s). " if held[index_name] is not None
+               else "No record file exists. ")
+            + f"The card would be:\n{text}")
         return text
     require_repo_token(settings, hub)
-    head = hub.head_revision()
-    raw = hub.read(README)
-    current = raw.decode("utf-8") if raw is not None else None
-    listed = parse_readme(current or "")
-    for tag, entry in sorted(listed.items()):
-        if not entry["files"]:
-            raise ReleaseError(f"the {README} lists {tag} with no file; publish never writes such an entry, so this "
-                               "card was not written by this command; nothing written")
-        _check_host_files(settings, hub, tag, _listing_files(entry), fetch, f"{README} listing")
-    text = render_readme(settings, card, listed)
-    if current == text:
+    head, current, versions, moved = _read_state(world_dir, settings, hub, run)
+    newest = newest_version(versions)
+    if newest is not None:
+        _check_host_files(settings, hub, newest["tag"], _listing_files(newest), fetch, "record file")
+    text = render_readme(settings, card, versions)
+    if current[0] == text.encode("utf-8") and not moved:
         log(f"the {README} of {repository} is already current; nothing committed")
         return text
-    write_card(settings, card, hub, listed, head, f"Add {README}" if current is None else f"Rewrite {README}")
+    message = (f"Move the published versions to {index_name} and rewrite {README}" if moved
+               else f"Add {README}" if current[0] is None else f"Rewrite {README}")
+    write_card_and_index(settings, card, hub, versions, head, message, current)
     url = file_url(settings, README)
     result = wait_for_addresses([url], text.encode("utf-8"), minutes, every, log, sleep, fetch)
     status, _ctype, same, _secs = result[url]
     if status != 200 or not same:
         raise ReleaseError(f"the {README} was committed, but served with no login it did not match within "
                            f"{minutes} minutes (status {status}); do not run readme again, check the repository")
-    log(f"committed the {'first ' if current is None else ''}{README} of {repository}; served with no login it "
+    log(f"committed the {'first ' if current[0] is None else ''}{README} of {repository}"
+        + (f" and the record file {index_name}" if moved else "") + "; served with no login it "
         "matches" + (f" and carries the tag {MATURE_TAG}" if settings["host"]["mature"] else ""))
     return text
 
@@ -986,8 +1132,7 @@ def build_release(world_dir, content, pictures, tag, now=None) -> Path:
     world_dir = Path(world_dir)
     if pictures not in ("linked", "packed"):
         raise ReleaseError(f"pictures must be linked or packed, not {pictures!r}")
-    if not TAG.match(tag or ""):
-        raise ReleaseError(f"{tag!r} is not a usable tag")
+    check_tag(tag)
     settings = load_settings(world_dir)
     world = load_world(world_dir, settings, content)
     slots = picture_slots(world, world_dir)
@@ -1186,6 +1331,7 @@ def _git(cwd, *args, run=default_run) -> str:
 
 def tag_source(world_dir, tag, run=default_run, log=print) -> str:
     """Give the source commit named in the tag's records a git tag and push it to the source repository."""
+    check_tag(tag)
     world_dir = Path(world_dir)
     load_settings(world_dir)
     recs = read_release_records(world_dir, tag)
@@ -1243,14 +1389,132 @@ def readme_has_tag(text: str, tag: str) -> bool:
     return tag in metadata_tags(text)
 
 
-PUBLISHED_HEADING = "## Published versions"
+# ------------------------------------------------------------------ the record file of published versions
+
+_INDEX_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+_INDEX_COMMIT = re.compile(r"[0-9a-f]{40}")
+_INDEX_SHA = re.compile(r"[0-9a-f]{64}")
+
+
+def index_path(settings: dict) -> str:
+    """The record file's path in the host repository: <releases prefix>/index.json."""
+    return f"{settings['releases']['prefix']}/{INDEX_NAME}"
+
+
+def check_tag(tag) -> str:
+    """Refuse a release tag that is not in the tag form, or that equals the record file's name."""
+    if not isinstance(tag, str) or not TAG.fullmatch(tag):
+        raise ReleaseError(f"{tag!r} is not a usable tag")
+    if tag == INDEX_NAME:
+        raise ReleaseError(f"{tag!r} is not a usable tag: it is the name of the record file of published versions")
+    return tag
+
+
+def _exact_keys(node, keys: tuple, what: str) -> None:
+    if not isinstance(node, dict):
+        raise ReleaseError(f"{what} must be a JSON object")
+    missing, unknown = [k for k in keys if k not in node], sorted(set(node) - set(keys))
+    if missing or unknown:
+        raise ReleaseError(f"{what} must hold exactly the keys {', '.join(keys)}"
+                           + (f"; missing: {', '.join(missing)}" if missing else "")
+                           + (f"; unknown: {', '.join(unknown)}" if unknown else ""))
+
+
+def _whole_number(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def parse_index(data: bytes) -> list:
+    """The versions in the record file's bytes, in the fixed order (earliest publish time first, files by name).
+    Each version is {"tag", "published", "source_commit", "files": [{"name", "size", "sha256"}]}. A file that breaks
+    a rule of its form is refused, naming the fault: it is never repaired and never replaced by the card's list."""
+    what = f"the record file {INDEX_NAME}"
+    try:
+        root = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ReleaseError(f"{what} is not JSON text: {str(exc)[:200]}") from None
+    _exact_keys(root, ("format", "versions"), what)
+    if isinstance(root["format"], bool) or root["format"] != INDEX_FORMAT:
+        raise ReleaseError(f"{what} has format {root['format']!r}; only format {INDEX_FORMAT} is understood")
+    if not isinstance(root["versions"], list):
+        raise ReleaseError(f"{what}: versions must be a list")
+    versions, tags, times = [], set(), set()
+    for v in root["versions"]:
+        _exact_keys(v, ("tag", "published", "source_commit", "files"), f"a version in {what}")
+        tag = v["tag"]
+        try:
+            check_tag(tag)
+        except ReleaseError as exc:
+            raise ReleaseError(f"{what} holds a bad tag: {exc}") from None
+        if tag in tags:
+            raise ReleaseError(f"{what} holds the tag {tag} twice")
+        tags.add(tag)
+        when = v["published"]
+        try:
+            valid = isinstance(when, str) and _INDEX_TIME.fullmatch(when) and dt.datetime.strptime(when, INDEX_TIME_FORMAT)
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ReleaseError(f"{what}: the published time {when!r} of {tag} is not a UTC time in the form "
+                               "YYYY-MM-DDTHH:MM:SSZ")
+        if when in times:
+            raise ReleaseError(f"{what}: two versions have the published time {when}")
+        times.add(when)
+        if not isinstance(v["source_commit"], str) or not _INDEX_COMMIT.fullmatch(v["source_commit"]):
+            raise ReleaseError(f"{what}: the source_commit of {tag} is not 40 lowercase hexadecimal characters")
+        if not isinstance(v["files"], list) or not v["files"]:
+            raise ReleaseError(f"{what}: the files of {tag} must be a list with at least one file")
+        files, names = [], set()
+        for f in v["files"]:
+            _exact_keys(f, ("name", "size", "sha256"), f"a file of {tag} in {what}")
+            name = f["name"]
+            if not isinstance(name, str) or not name or "/" in name or "\\" in name:
+                raise ReleaseError(f"{what}: the file name {name!r} of {tag} is not a plain file name with no folder")
+            if name in names:
+                raise ReleaseError(f"{what}: the file name {name} is used twice in {tag}")
+            names.add(name)
+            if not _whole_number(f["size"]):
+                raise ReleaseError(f"{what}: the size of {name} in {tag} is not a whole number of bytes, zero or more")
+            if not isinstance(f["sha256"], str) or not _INDEX_SHA.fullmatch(f["sha256"]):
+                raise ReleaseError(f"{what}: the sha256 of {name} in {tag} is not 64 lowercase hexadecimal characters")
+            files.append({"name": name, "size": f["size"], "sha256": f["sha256"]})
+        versions.append({"tag": tag, "published": when, "source_commit": v["source_commit"],
+                         "files": sorted(files, key=lambda f: f["name"])})
+    return sorted(versions, key=lambda v: v["published"])
+
+
+def render_index(versions) -> bytes:
+    """The record file's bytes in its one fixed form: keys in the documented order, versions by publish time with the
+    earliest first, files by name, two spaces of indentation, UTF-8, line feeds, one line feed at the end."""
+    body = {"format": INDEX_FORMAT, "versions": [
+        {"tag": v["tag"], "published": v["published"], "source_commit": v["source_commit"],
+         "files": [{"name": f["name"], "size": f["size"], "sha256": f["sha256"]}
+                   for f in sorted(v["files"], key=lambda f: f["name"])]}
+        for v in sorted(versions, key=lambda v: v["published"])]}
+    return (json.dumps(body, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def newest_version(versions):
+    """The version with the latest publish time, or None when there is none."""
+    return max(versions, key=lambda v: v["published"], default=None)
+
+
+def format_mb(size: int) -> str:
+    """A byte count in decimal megabytes (1 MB = 1,000,000 bytes), two decimal places, rounded half up."""
+    mb = (decimal.Decimal(size) / decimal.Decimal(1_000_000)).quantize(decimal.Decimal("0.01"),
+                                                                       rounding=decimal.ROUND_HALF_UP)
+    return f"{mb:f} MB"
+
+
+RELEASE_HEADING = "## Newest release"
+PUBLISHED_HEADING = "## Published versions"     # the heading of an old card's list, now read by parse_readme only
 LINKED_PACKED_TEXT = (
     "Each release comes in two forms that hold the same world. A file with `packed` in its name holds every picture "
     "inside the file, so it is large. A file with `linked` in its name holds the web addresses of pictures in this "
     "repository instead of the pictures, so it is small, and Ainime needs an internet connection to show those "
     "pictures. Take either one.")
 INSTALL_TEXT = (
-    "Download one `.sbworld` file from the list of published versions below. Then go to "
+    "Download one `.sbworld` file of the newest release below. Then go to "
     "[Ainime](https://ainime-games.com) and follow Ainime's own instructions for importing a world file.")
 
 
@@ -1267,9 +1531,9 @@ def _metadata_block(settings: dict, card: dict) -> str:
     return "---\n" + DatasetCardData(**fields).to_yaml() + "\n---"
 
 
-def render_readme(settings: dict, card: dict, listed: dict) -> str:
+def render_readme(settings: dict, card: dict, versions) -> str:
     """The repository's README.md, the dataset card, written whole from the settings, the card's data (`load_card`)
-    and the published version list `listed`, {tag: {"commit": hash or None, "files": [...]}}. It reads no file and
+    and the published versions `versions` (the record file's list; only the newest is shown). It reads no file and
     makes no call. Every part is in the order of the release procedure; a part whose source is absent is left out.
     No local path appears in it."""
     world = card["world"]
@@ -1290,16 +1554,14 @@ def render_readme(settings: dict, card: dict, listed: dict) -> str:
         out += ["## Content versions", "", "Each file's name holds the name of its content version.", ""]
         out += [f"- `{c}`: {card['versions'][c]}" for c in settings["contents"]] + [""]
     out += ["## Linked and packed files", "", LINKED_PACKED_TEXT, "", "## Download and install", "", INSTALL_TEXT, "",
-            PUBLISHED_HEADING, ""]
-    if not listed:
+            RELEASE_HEADING, ""]
+    newest = newest_version(versions)
+    if newest is None:
         out += ["No version is published yet.", ""]
-    for tag in sorted(listed):
-        out += [f"## {tag}", ""]
-        if listed[tag].get("commit"):
-            out += [f"Source commit: {listed[tag]['commit']}", ""]
-        for f in sorted(listed[tag]["files"], key=lambda f: f["name"]):
-            out.append(f"- [{f['name']}]({release_url(settings, tag, f['name'])}) "
-                       f"({f['size']:,} bytes, sha256 {f['sha256']})")
+    else:
+        out += [f"Published {newest['published'][:10]}", ""]
+        for f in sorted(newest["files"], key=lambda f: f["name"]):
+            out.append(f"- [{f['name']}]({release_url(settings, newest['tag'], f['name'])}) ({format_mb(f['size'])})")
         out.append("")
     return "\n".join(out).rstrip("\n") + "\n"
 
@@ -1356,11 +1618,6 @@ def _listing_files(entry: dict) -> dict:
     return {f["name"]: (f["size"], f["sha256"]) for f in entry["files"]}
 
 
-def _normalized(listed: dict) -> dict:
-    return {t: {"commit": e["commit"], "files": sorted(e["files"], key=lambda f: f["name"])}
-            for t, e in listed.items()}
-
-
 def remove_release_folder(world_dir, tag, log=print, leftover_only=False) -> None:
     """Remove the tag's local release folder after a publish that passed every check, and a leftover reserved folder
     of the tag from an earlier failed delete. The only code that deletes after a publish. The folder is moved to the reserved name .removing-<tag> beside it (one rename, which fails with
@@ -1399,33 +1656,6 @@ def remove_release_folder(world_dir, tag, log=print, leftover_only=False) -> Non
     log(f"removed the local folder {d} ({count} files): release {tag} is published and checked")
 
 
-def _fill_commits(world_dir, listed: dict, run) -> None:
-    """Fill each entry that names no commit from the source repository's remote tag of that name; refuse when the
-    remote has no such tag."""
-    for t in sorted(listed):
-        if listed[t]["commit"] is None:
-            remote = remote_tag_commit(world_dir, t, run)
-            if remote is None:
-                raise ReleaseError(f"the README lists {t} without a source commit and the source repository has no "
-                                   f"remote tag {t} to take it from; run tag-source or fix the listing first")
-            listed[t]["commit"] = remote
-
-
-def _write_readme(settings, card, hub, world_dir, run, tag, entry: dict, message: str) -> None:
-    """Write the README with `entry` as the tag's entry, on top of the Hub revision the README was read at: when the
-    branch moves meanwhile the Hub refuses and nothing is written, so another tag's entry is never overwritten. The
-    other entries are those of that fresh read, with each missing commit filled from the remote tags."""
-    head = hub.head_revision()
-    listed = parse_readme((hub.read(README) or b"").decode("utf-8"))
-    cur = listed.get(tag)
-    if cur is not None and (sorted(cur["files"], key=lambda f: f["name"]) != sorted(entry["files"], key=lambda f: f["name"])
-                            or (cur["commit"] is not None and cur["commit"] != entry["commit"])):
-        raise ReleaseError(f"the README entry of {tag} changed while this run was working; nothing was written")
-    listed[tag] = {"commit": entry["commit"], "files": list(entry["files"])}
-    _fill_commits(world_dir, listed, run)
-    write_card(settings, card, hub, listed, head, message)
-
-
 def _check_host_files(settings, hub, tag, expected: dict, fetch, source: str) -> None:
     """The tag's folder on the host holds exactly `expected` {name: (size, sha256)}, each file with these bytes."""
     folder = tag_folder(settings, tag)
@@ -1441,16 +1671,35 @@ def _check_host_files(settings, hub, tag, expected: dict, fetch, source: str) ->
             raise ReleaseError(f"{name} of the listed tag {tag} in the repository differs from the {source}")
 
 
-def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses, log=print, minutes=10, every=30,
-                    sleep=time.sleep) -> str:
-    """Commit the tag's release files to <releases prefix>/<tag>/, one commit per file, then list the tag, with its
-    source commit, in the README. When every check has passed, remove the tag's local release folder.
+def _utc_now():
+    return dt.datetime.now(dt.timezone.utc)
 
-    A tag is published once the README lists it. Before that a second run finishes a broken one. A listed tag needs
-    no local folder: its host files are checked against the README listing and its commit against the remote tag."""
+
+def _check_recorded(world_dir, settings, hub, entry: dict, fetch, run) -> None:
+    """A recorded version's host files against the record file's entry, and its source commit against the source
+    repository's remote tag (a missing tag, or a tag at another commit, is refused)."""
+    tag = entry["tag"]
+    _check_host_files(settings, hub, tag, _listing_files(entry), fetch, "record file")
+    remote = remote_tag_commit(world_dir, tag, run)
+    if remote is None:
+        raise ReleaseError(f"the source repository has no remote tag {tag}; the commit of the recorded release "
+                           "cannot be checked")
+    if remote != entry["source_commit"]:
+        raise ReleaseError(f"the record file names the commit {entry['source_commit']} for {tag} and the remote tag "
+                           f"is at {remote}")
+
+
+def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses, log=print, minutes=10, every=30,
+                    sleep=time.sleep, clock=_utc_now) -> str:
+    """Commit the tag's release files to <releases prefix>/<tag>/, one commit per file, then record the version in
+    the record file <releases prefix>/index.json and rewrite the card, both in one commit. When every check has
+    passed, remove the tag's local release folder.
+
+    A tag is published once the record file holds it. Before that a second run finishes a broken one. A recorded tag
+    needs no local folder: its host files are checked against the record file's entry and its commit against the
+    remote tag. The publish time is read from `clock` (UTC now) after every check has passed."""
     world_dir = Path(world_dir)
-    if not TAG.match(tag or ""):
-        raise ReleaseError(f"{tag!r} is not a usable tag")
+    check_tag(tag)
     d = release_dir(world_dir, tag)
     settings = load_settings(world_dir)
     card, warnings = load_card(world_dir, settings)      # a refusal here writes nothing and removes nothing
@@ -1483,50 +1732,34 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
     require_repo_token(settings, hub)
 
     folder = tag_folder(settings, tag)
-    listed = parse_readme((hub.read(README) or b"").decode("utf-8"))
+    head, held, versions, moved = _read_state(world_dir, settings, hub, run)     # a move that must refuse does so here
+    entry = next((v for v in versions if v["tag"] == tag), None)
 
-    if tag in listed and recs is None:
-        # no local folder: the host files against the listing, the listing's commit against the remote tag
-        entry = listed[tag]
-        _check_host_files(settings, hub, tag, _listing_files(entry), fetch, "README listing")
-        remote = remote_tag_commit(world_dir, tag, run)
-        if remote is None:
-            raise ReleaseError(f"the source repository has no remote tag {tag}; the commit of the listed release "
-                               "cannot be checked")
-        if entry["commit"] is not None and entry["commit"] != remote:
-            raise ReleaseError(f"the README names the commit {entry['commit']} for {tag} and the remote tag "
-                               f"is at {remote}")
-        if entry["commit"] is None:
-            _write_readme(settings, card, hub, world_dir, run, tag, {"commit": remote, "files": entry["files"]},
-                          f"Name the source commit of release {tag}")
+    if entry is not None:
+        if recs is None:
+            _check_recorded(world_dir, settings, hub, entry, fetch, run)
+        else:
+            if _listing_files(entry) != _files_of(recs):
+                raise ReleaseError(f"the record file lists {tag} and it differs from the records; "
+                                   "a published tag is never uploaded again")
+            if entry["source_commit"] != commit:
+                raise ReleaseError(f"the record file names the commit {entry['source_commit']} for {tag} and the "
+                                   f"records name {commit}; a published tag is never uploaded again")
+            _check_recorded(world_dir, settings, hub, entry, fetch, run)
+        if moved:
+            write_card_and_index(settings, card, hub, versions, head, f"Move the published versions to "
+                                 f"{index_path(settings)} and rewrite {README}", held)
         log(f"release {tag} is already published with these files")
-        remove_release_folder(world_dir, tag, log, leftover_only=True)     # only a reserved folder an earlier failed delete left
+        remove_release_folder(world_dir, tag, log, leftover_only=recs is None)
         return "already done"
     if recs is None:
-        raise ReleaseError(f"no release records for tag {tag} under {d}, and the README does not list the tag either")
+        raise ReleaseError(f"no release records for tag {tag} under {d}, and the record file does not list the tag either")
 
     by_name = {r["file"]: r for r in recs}
-    if tag in listed:
-        entry = listed[tag]
-        if _listing_files(entry) != _files_of(recs):
-            raise ReleaseError(f"the README lists {tag} and it differs from the records; "
-                               "a published tag is never uploaded again")
-        if entry["commit"] is not None and entry["commit"] != commit:
-            raise ReleaseError(f"the README names the commit {entry['commit']} for {tag} and the records name "
-                               f"{commit}; a published tag is never uploaded again")
-        _check_host_files(settings, hub, tag, _files_of(recs), fetch, "records")
-        if entry["commit"] is None:
-            _write_readme(settings, card, hub, world_dir, run, tag, {"commit": commit, "files": entry["files"]},
-                          f"Name the source commit of release {tag}")
-        log(f"release {tag} is already published with these files")
-        remove_release_folder(world_dir, tag, log)
-        return "already done"
-
-    # the earlier entries that name no commit are filled before anything is uploaded
-    _fill_commits(world_dir, listed, run)
-    new_entry = {"commit": commit,
-                 "files": [{"name": n, "size": r["size"], "sha256": r["sha256"]} for n, r in sorted(by_name.items())]}
-    hub.validate_card(render_readme(settings, card, {**listed, tag: new_entry}))     # before any upload
+    new_files = [{"name": n, "size": r["size"], "sha256": r["sha256"]} for n, r in sorted(by_name.items())]
+    draft = {"tag": tag, "published": clock().astimezone(dt.timezone.utc).strftime(INDEX_TIME_FORMAT),
+             "source_commit": commit, "files": new_files}
+    hub.validate_card(render_readme(settings, card, versions + [draft]))     # before any upload
     existing = hub.list_files(folder)
     extra = sorted(n[len(folder):] for n in set(existing) - {folder + n for n in by_name})
     if extra:
@@ -1544,17 +1777,41 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
              if reported.get(folder + n) is None or reported[folder + n]["size"] != r["size"]
              or remote_sha256(settings, folder + n, reported[folder + n], fetch) != r["sha256"]]
     if wrong:
-        raise ReleaseError(f"the Hub reports another size or SHA-256 than the local files for {wrong}; the tag is not listed")
+        raise ReleaseError(f"the Hub reports another size or SHA-256 than the local files for {wrong}; the tag is not recorded")
 
-    linked = {release_url(settings, tag, r["file"]): (d / r["file"]).read_bytes() for r in recs if r["pictures"] == "linked"}
-    if linked:
-        result = wait_for_addresses(list(linked), linked, minutes, every, log, sleep, fetch)
+    d_linked = {release_url(settings, tag, r["file"]): (d / r["file"]).read_bytes() for r in recs if r["pictures"] == "linked"}
+    if d_linked:
+        result = wait_for_addresses(list(d_linked), d_linked, minutes, every, log, sleep, fetch)
         bad = [u for u, (st, _, eq, _) in result.items() if not (st == 200 and eq)]
         if bad:
             raise ReleaseError(f"{len(bad)} linked release files did not serve the recorded bytes with no login: {bad[:2]}")
 
-    _write_readme(settings, card, hub, world_dir, run, tag, new_entry, f"List release {tag}")
-    log(f"published {tag}: {len(by_name)} files and the README of {settings['host']['repository']}")
+    # Every check has passed. The revision is read now, so it is the parent of the commit to come; the versions are
+    # read again from it, and the tag's host files once more, so that a file replaced before this revision is
+    # refused here and never recorded with figures the host no longer holds.
+    head, held, versions, moved = _read_state(world_dir, settings, hub, run)
+    _check_host_files(settings, hub, tag, _files_of(recs), fetch, "records")
+    entry = next((v for v in versions if v["tag"] == tag), None)
+    if entry is not None:
+        if _listing_files(entry) != _files_of(recs) or entry["source_commit"] != commit:
+            raise ReleaseError(f"the record file lists {tag} with other files or another source commit than this run "
+                               "published; nothing was written; check the repository")
+        _check_recorded(world_dir, settings, hub, entry, fetch, run)       # another run published the same version
+        if moved:
+            write_card_and_index(settings, card, hub, versions, head, f"Move the published versions to "
+                                 f"{index_path(settings)} and rewrite {README}", held)
+        log(f"release {tag} is already published with these files")
+        remove_release_folder(world_dir, tag, log)
+        return "already done"
+    now = clock().astimezone(dt.timezone.utc).strftime(INDEX_TIME_FORMAT)
+    newest = newest_version(versions)
+    if newest is not None and now <= newest["published"]:
+        raise ReleaseError(f"the machine's clock gives {now}, which is not later than the newest recorded publish "
+                           f"time {newest['published']} ({newest['tag']}); check the machine's clock; the uploaded "
+                           "files stay and a later run finishes")
+    version = {"tag": tag, "published": now, "source_commit": commit, "files": new_files}
+    write_card_and_index(settings, card, hub, versions + [version], head, f"List release {tag}", held)
+    log(f"published {tag}: {len(by_name)} files, the record file and the card of {settings['host']['repository']}")
     remove_release_folder(world_dir, tag, log)
     return "published"
 
@@ -1564,7 +1821,8 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
 def main(argv=None, environ=None, make_client=None, fetch=None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("readme", help="write the repository's card (README.md) whole, keeping its published version list")
+    r = sub.add_parser("readme", help="write the repository's card (README.md) whole; it shows the newest release from "
+                                      "the record file index.json, and an old version list on the card is moved into it")
     r.add_argument("--world", type=Path, required=True)
     r.add_argument("--apply", action="store_true", help="commit (default: say what would be done)")
     s = sub.add_parser("pictures", help="commit the linked pictures to the repository")
