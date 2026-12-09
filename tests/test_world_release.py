@@ -64,6 +64,7 @@ def make_world(root: Path):
     def world(text):
         return {
             "worldName": "The World", "worldId": "the_world", "settingSummary": text, "moods": ["a", "b"],
+            "genre": "A test genre.", "authorCredit": "Made by the test author.",
             "characters": [
                 {"name": "Aoife", "cardId": "aoife", "image": "", "spriteSets": [
                     {"name": "default", "baseImage": "art/n/aoife.png",
@@ -94,7 +95,12 @@ def settings_dict():
         "contents": {"club": {"world_file": "club/world.json"}, "gemini": {"world_file": "gemini/world.json"}},
         "host": {"kind": "huggingface", "repository": REPO, "branch": "main", "mature": True},
         "pictures": {"prefix": "pictures", "linked_kinds": ["sprite", "location", "menu"]},
-        "releases": {"prefix": "releases"}}
+        "releases": {"prefix": "releases"},
+        "card": {"art_model": "Sprites and locations: a test model.",
+                 "description": "A longer description of the test world.",
+                 "attributions": ["Music by a test composer."],
+                 "license": {"id": "cc-by-nc-4.0"},
+                 "versions": {"club": "The club version.", "gemini": "The gemini version."}}}
 
 
 def sha256_of(data: bytes) -> str:
@@ -114,6 +120,9 @@ class FakeHub:
         self.commits = []       # one entry per commit: the list of its paths
         self.mutations, self.fail_at = 0, fail_at
         self.no_sha, self.wrong_sha = set(no_sha), set(wrong_sha)
+        self.validated = []     # the text of each card given to validate_card
+        self.refuse_card = None  # a message: validate_card refuses every card with it
+        self.events = []        # "validate" and "commit", in order
         if readme is not None:
             self.versions["README.md"] = [{"data": readme.encode("utf-8")}]
 
@@ -126,7 +135,14 @@ class FakeHub:
     def head_revision(self):
         return f"rev{len(self.commits)}"
 
+    def validate_card(self, text):
+        self.validated.append(text)
+        self.events.append("validate")
+        if self.refuse_card:
+            raise wr.ReleaseError(f"Hugging Face refused the card: {self.refuse_card}")
+
     def commit(self, files, message, parent_commit=None):
+        self.events.append("commit")
         if parent_commit is not None and parent_commit != self.head_revision():
             raise wr.RevisionConflict(f"moved past {parent_commit}")
         if parent_commit is not None:       # as HubClient.commit: an add equal to the existing file is a dropped no-op
@@ -421,7 +437,7 @@ def test_the_client_commits_only_add_operations_to_the_dataset_branch(tmp_path):
 
 def test_the_client_has_no_way_to_delete_or_move_a_file():
     public = {n for n, _ in inspect.getmembers(wr.HubClient, inspect.isfunction) if not n.startswith("_")}
-    assert public == {"whoami", "head_revision", "commit", "file_info", "list_files", "read"}
+    assert public == {"whoami", "head_revision", "commit", "file_info", "list_files", "read", "validate_card"}
     source = Path(wr.__file__).read_text(encoding="utf-8")
     for word in ("CommitOperationDelete", "CommitOperationCopy", "delete_file", "delete_folder", "delete_repo",
                  "super_squash", "move_repo", "rename_repo"):
@@ -946,7 +962,7 @@ def test_the_readme_lists_each_tag_with_a_link_per_file_and_reads_back(world):
     listed = {"v1": {"commit": "a" * 40, "files": [{"name": "a b.sbworld", "size": 5, "sha256": "ab" * 32},
                                                   {"name": "c.sbworld", "size": 6, "sha256": "cd" * 32}]},
               "v2": {"commit": None, "files": [{"name": "d.sbworld", "size": 7, "sha256": "ef" * 32}]}}
-    page = wr.render_readme(s, listed)
+    page = render(world, listed)
     assert f"({RESOLVE}releases/v1/a%20b.sbworld)" in page
     assert f"({RESOLVE}releases/v2/d.sbworld)" in page
     assert wr.parse_readme(page) == listed
@@ -955,10 +971,12 @@ def test_the_readme_lists_each_tag_with_a_link_per_file_and_reads_back(world):
 
 def test_the_readme_carries_the_mature_tag_when_set_and_not_otherwise(world):
     s = wr.load_settings(world)
-    page = wr.render_readme(s, {})
+    card, _ = wr.load_card(world, s)
+    page = wr.render_readme(s, card, {})
     assert wr.readme_has_tag(page, MATURE) and page.startswith("---\n")
     s["host"]["mature"] = False
-    assert not wr.readme_has_tag(wr.render_readme(s, {}), MATURE)
+    off = wr.render_readme(s, card, {})
+    assert not wr.readme_has_tag(off, MATURE) and "tags: []" in off
 
 
 @pytest.mark.parametrize("text,has", [
@@ -1050,7 +1068,7 @@ def test_a_listed_tag_that_differs_is_refused_and_nothing_is_uploaded(built):
     hub = built.hub
     listed = listed_tags(hub)
     listed["v1"]["files"][0]["sha256"] = "0" * 64
-    hub.versions["README.md"].append({"data": wr.render_readme(wr.load_settings(built.world), listed).encode("utf-8")})
+    hub.versions["README.md"].append({"data": render(built.world, listed).encode("utf-8")})
     refuse(built, "differs from the records")
 
 
@@ -1576,28 +1594,6 @@ def run_readme(world, hub, **kw):
     return wr.cmd_readme(world, apply=True, hub=hub, **kw)
 
 
-def test_readme_is_committed_once_when_the_repository_has_none(world):
-    hub = FakeHub(readme=None)
-    text = run_readme(world, hub)
-    expected = wr.render_readme(wr.load_settings(world), {})
-    assert hub.commits == [["README.md"]] and hub.newest("README.md") == expected.encode("utf-8")
-    assert text == expected and wr.readme_has_tag(expected, MATURE) and wr.parse_readme(expected) == {}
-
-
-def test_readme_is_refused_and_nothing_committed_when_one_exists(world):
-    hub = FakeHub()
-    with pytest.raises(wr.ReleaseError, match="already has a README.md"):
-        run_readme(world, hub)
-    assert hub.commits == [] and hub.mutations == 0 and hub.newest("README.md") == README_WITH_TAG.encode()
-
-
-def test_readme_dry_run_commits_nothing_and_needs_no_token(world, capsys):
-    hub = FakeHub(readme=None)
-    wr.cmd_readme(world, apply=False, hub=hub)
-    assert hub.mutations == 0 and "dry run" in capsys.readouterr().out
-    assert wr.main(["readme", "--world", str(world)], environ={}) == 0
-
-
 def test_readme_confirms_the_tag_served_with_no_login(world):
     hub = FakeHub(readme=None)
     with pytest.raises(wr.ReleaseError, match="do not run readme again"):
@@ -1645,20 +1641,6 @@ def test_readme_tag_check_fails_after_its_bound(world, monkeypatch):
     with pytest.raises(wr.ReleaseError, match="do not run readme again"):
         run_readme(world, hub, fetch=fetch, minutes=2, every=30, sleep=lambda n: clock.__setitem__(0, clock[0] + n))
     assert len(calls) == 5 and hub.commits == [["README.md"]]
-
-
-def test_readme_commit_is_based_on_the_revision_seen_at_the_absence_check(world):
-    class Racing(FakeHub):
-        def file_info(self, paths):
-            found = super().file_info(paths)
-            if "README.md" not in self.versions:   # another writer adds a README just after the check
-                self.versions["README.md"] = [{"data": b"theirs"}]
-                self.commits.append(["README.md"])
-            return found
-    hub = Racing(readme=None)
-    with pytest.raises(wr.ReleaseError, match="changed after the check.*nothing was committed"):
-        run_readme(world, hub)
-    assert hub.newest("README.md") == b"theirs" and hub.mutations == 0
 
 
 def test_the_client_passes_the_parent_commit_and_turns_a_stale_one_into_a_conflict():
@@ -1800,7 +1782,7 @@ def list_legacy(bt, commit_of_v1=None):
     """Put the host README in today's form (no commit line) for v1 with the files of the built records."""
     listed = {"v1": {"commit": commit_of_v1,
                      "files": [{"name": r["file"], "size": r["size"], "sha256": r["sha256"]} for r in bt.recs]}}
-    text = wr.render_readme(wr.load_settings(bt.world), listed)
+    text = render(bt.world, listed)
     if commit_of_v1 is None:
         assert "Source commit" not in text
     bt.hub.versions["README.md"].append({"data": text.encode("utf-8")})
@@ -2032,20 +2014,6 @@ def test_a_second_publish_does_not_repeat_the_record_only_checks_with_no_folder(
     assert publish(built) == "already done"
 
 
-def test_the_legacy_readme_parses_and_renders_back_unchanged(world):
-    parsed = wr.parse_readme(LEGACY_README)
-    assert parsed["v1"]["commit"] is None and [f["name"] for f in parsed["v1"]["files"]] == ["a.sbworld", "b.sbworld"]
-    assert parsed["v1"]["files"][1]["size"] == 1234
-    assert wr.render_readme(wr.load_settings(world), parsed) == LEGACY_README
-
-
-def test_a_readme_with_a_commit_parses_and_renders_back_unchanged(world):
-    text = LEGACY_README.replace("## v1\n\n", f"## v1\n\nSource commit: {'a' * 40}\n\n")
-    parsed = wr.parse_readme(text)
-    assert parsed["v1"]["commit"] == "a" * 40 and len(parsed["v1"]["files"]) == 2
-    assert wr.render_readme(wr.load_settings(world), parsed) == text
-
-
 @pytest.mark.parametrize("with_folder", [True, False])
 def test_a_second_publish_fills_the_commit_of_a_listed_tag_that_names_none(built, with_folder):
     publish(built)
@@ -2157,10 +2125,609 @@ def test_a_readme_changed_meanwhile_is_not_overwritten_and_nothing_is_removed(bu
     def commit(files, message, parent_commit=None):
         if files[0][0] == "README.md" and not state["done"]:
             state["done"] = True
-            text = wr.render_readme(wr.load_settings(built.world), {"v7": other}).encode("utf-8")
+            text = render(built.world, {"v7": other}).encode("utf-8")
             real_commit([("README.md", text)], "another run lists v7")      # moves the branch past the head read
         return real_commit(files, message, parent_commit)
     built.hub.commit = commit
     refuse(built, "changed while this run was working", writes=True)
     assert list(listed_tags(built.hub)) == ["v7"]       # the other run's entry stands; ours was not written
     assert not reserved(built).exists()
+
+
+# ---------------------------------------------------------------- the dataset card: its source and its text
+
+THUMB = f"{BASE}menu/thumbnail.png"
+
+
+def edit_world(world, content, edit):
+    path = world / content / "world.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    edit(data)
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+
+def card_of(world):
+    return wr.load_card(world, wr.load_settings(world))
+
+
+def minimal_world(world):
+    """One content version, not mature, `menu` not linked, a card block with art_model only, no author credit."""
+    def edit(s):
+        s["contents"] = {"club": s["contents"]["club"]}
+        s["host"]["mature"] = False
+        s["pictures"]["linked_kinds"] = ["sprite", "location"]
+        s["card"] = {"art_model": "A minimal model line."}
+    write_settings(world, edit)
+    edit_world(world, "club", lambda w: w.pop("authorCredit"))
+    return world
+
+
+def render(world, listed=None):
+    card, _warnings = card_of(world)
+    return wr.render_readme(wr.load_settings(world), card, listed or {})
+
+
+def test_a_full_card_holds_every_part_in_order(world):
+    text = render(world)
+    parts = ["---\nlicense: cc-by-nc-4.0\ntags:\n- not-for-all-audiences\n---", f"![Main menu picture]({THUMB})",
+             "# The World", "club text", "Genre: A test genre.", "A longer description of the test world.",
+             "## Who made what", "Made by the test author.", "- Music by a test composer.", "## Art model",
+             "Sprites and locations: a test model.", "## Content versions", "- `club`: The club version.",
+             "- `gemini`: The gemini version.", "## Linked and packed files", "## Download and install",
+             "(https://ainime-games.com)", "## Published versions", "No version is published yet."]
+    positions = [text.index(p) for p in parts]
+    assert positions == sorted(positions) and len(set(positions)) == len(positions)
+    assert text.startswith("---\n") and text.endswith("\n") and not text.endswith("\n\n")
+    assert text.count("license:") == 1 and "gemini text" not in text
+
+
+def test_the_two_standard_texts_are_the_same_on_every_card(world):
+    linked = ("Each release comes in two forms that hold the same world. A file with `packed` in its name holds every "
+              "picture inside the file, so it is large. A file with `linked` in its name holds the web addresses of "
+              "pictures in this repository instead of the pictures, so it is small, and Ainime needs an internet "
+              "connection to show those pictures. Take either one.")
+    install = ("Download one `.sbworld` file from the list of published versions below. Then go to "
+               "[Ainime](https://ainime-games.com) and follow Ainime's own instructions for importing a world file.")
+    assert linked in render(world) and install in render(world)
+    assert linked in render(minimal_world(world)) and install in render(world)
+
+
+@pytest.mark.parametrize("license_block,lines", [
+    ({"id": "cc-by-4.0"}, ["license: cc-by-4.0"]),
+    ({"name": "sample-licence-1.0", "link": "https://example.invalid/licence"},
+     ["license: other", "license_name: sample-licence-1.0", "license_link: https://example.invalid/licence"]),
+])
+def test_the_metadata_block_holds_the_licence_in_either_form(world, license_block, lines):
+    write_settings(world, lambda s: s["card"].update(license=license_block))
+    text = render(world)
+    block = text.split("\n---\n", 1)[0].split("\n")
+    assert block[0] == "---" and all(line in block for line in lines)
+    assert wr.metadata_tags(text) == [MATURE]
+
+
+def test_a_minimal_card_leaves_out_every_optional_part(world):
+    text = render(minimal_world(world))
+    assert text.startswith("---\ntags: []\n---\n") and "license" not in text
+    assert "![" not in text and "A longer" not in text and "## Who made what" not in text
+    assert "## Content versions" not in text
+    for present in ("# The World", "club text", "Genre: A test genre.", "## Art model", "A minimal model line.",
+                    "## Linked and packed files", "## Download and install", "## Published versions"):
+        assert present in text
+
+
+def test_the_who_made_what_section_follows_what_is_present(world):
+    only_credit = render(world)
+    assert "Made by the test author." in only_credit
+    write_settings(world, lambda s: s["card"].pop("attributions"))
+    assert "## Who made what" in render(world) and "- Music" not in render(world)
+    edit_world(world, "club", lambda w: w.pop("authorCredit"))
+    assert "## Who made what" not in render(world)
+    write_settings(world, lambda s: None)
+    assert "## Who made what" in render(world) and "- Music by a test composer." in render(world)
+
+
+def test_the_card_shows_the_first_content_versions_text_and_warns_of_a_different_one(world):
+    card, warnings = card_of(world)
+    assert len(warnings) == 1 and "settingSummary" in warnings[0] and "gemini" in warnings[0] and "club" in warnings[0]
+    assert "club text" in wr.render_readme(wr.load_settings(world), card, {})
+    edit_world(world, "gemini", lambda w: w.update(settingSummary="club text"))
+    assert card_of(world)[1] == []
+    edit_world(world, "gemini", lambda w: w.pop("authorCredit"))
+    assert len(card_of(world)[1]) == 1 and "authorCredit" in card_of(world)[1][0]
+
+
+def test_the_card_can_be_written_while_a_version_differs(world):
+    hub = FakeHub(readme=None)
+    logged = []
+    run_readme(world, hub, log=logged.append)
+    assert hub.commits == [["README.md"]] and any("warning" in str(m) and "settingSummary" in str(m) for m in logged)
+
+
+def test_the_content_version_lines_follow_the_order_of_contents(world):
+    text = render(world)
+    assert text.index("`club`") < text.index("`gemini`")
+
+
+# a refusal of load_card, by cause: (edit of the settings, edit of the club world file, text the message holds)
+def _s(edit):
+    return (edit, None)
+
+
+def _w(edit):
+    return (None, edit)
+
+
+REFUSALS = [
+    ("no card block", _s(lambda s: s.pop("card")), "card"),
+    ("card is not an object", _s(lambda s: s.update(card=["x"])), "card"),
+    ("unknown key", _s(lambda s: s["card"].update(licence={"id": "mit"})), "licence"),
+    ("art_model missing", _s(lambda s: s["card"].pop("art_model")), "art_model"),
+    ("art_model not text", _s(lambda s: s["card"].update(art_model=3)), "art_model"),
+    ("art_model empty", _s(lambda s: s["card"].update(art_model="  ")), "art_model"),
+    ("description not text", _s(lambda s: s["card"].update(description=3)), "description"),
+    ("description empty", _s(lambda s: s["card"].update(description="")), "description"),
+    ("attributions not a list", _s(lambda s: s["card"].update(attributions="a")), "attributions"),
+    ("attribution not text", _s(lambda s: s["card"].update(attributions=[1])), "attributions"),
+    ("attribution empty", _s(lambda s: s["card"].update(attributions=[""])), "attributions"),
+    ("attribution with a line break", _s(lambda s: s["card"].update(attributions=["a\nb"])), "attributions"),
+    ("license not an object", _s(lambda s: s["card"].update(license="mit")), "license"),
+    ("license with both forms", _s(lambda s: s["card"].update(license={"id": "mit", "name": "x"})), "license"),
+    ("license id with capitals", _s(lambda s: s["card"].update(license={"id": "MIT"})), "license"),
+    ("license name with capitals",
+     _s(lambda s: s["card"].update(license={"name": "My Licence", "link": "https://a.invalid/x"})), "license"),
+    ("license name without link", _s(lambda s: s["card"].update(license={"name": "my-licence-1"})), "license"),
+    ("license link not http",
+     _s(lambda s: s["card"].update(license={"name": "my-licence-1", "link": "ftp://a.invalid/x"})), "license"),
+    ("license link with a space",
+     _s(lambda s: s["card"].update(license={"name": "my-licence-1", "link": "https://a.invalid/x y"})), "license"),
+    ("versions not a map", _s(lambda s: s["card"].update(versions=["a"])), "versions"),
+    ("versions lacks an entry", _s(lambda s: s["card"]["versions"].pop("gemini")), "versions"),
+    ("versions missing with two versions", _s(lambda s: s["card"].pop("versions")), "versions"),
+    ("versions names an unknown version", _s(lambda s: s["card"]["versions"].update(other="x")), "versions"),
+    ("versions line empty", _s(lambda s: s["card"]["versions"].update(club=" ")), "versions"),
+    ("versions null", _s(lambda s: s["card"].update(versions=None)), "versions"),
+    ("license id with a trailing newline", _s(lambda s: s["card"].update(license={"id": "custom\n"})), "license"),
+    ("license name with a trailing newline",
+     _s(lambda s: s["card"].update(license={"name": "custom\n", "link": "https://a.invalid/x"})), "license"),
+    ("license link with a trailing newline",
+     _s(lambda s: s["card"].update(license={"name": "custom", "link": "https://example.invalid/license\n"})),
+     "license"),
+    ("license link with no host",
+     _s(lambda s: s["card"].update(license={"name": "custom", "link": "https:///x"})), "license"),
+    ("license link with a bad bracket authority",
+     _s(lambda s: s["card"].update(license={"name": "custom", "link": "https://[x]"})), "license"),
+    ("license link with an open bracket",
+     _s(lambda s: s["card"].update(license={"name": "custom", "link": "https://["})), "license"),
+    ("worldName missing", _w(lambda w: w.pop("worldName")), "worldName"),
+    ("settingSummary empty", _w(lambda w: w.update(settingSummary="")), "settingSummary"),
+    ("genre missing", _w(lambda w: w.pop("genre")), "genre"),
+    ("genre not text", _w(lambda w: w.update(genre=["a"])), "genre"),
+    ("authorCredit not text", _w(lambda w: w.update(authorCredit=5)), "authorCredit"),
+    ("menu linked and no thumbnail", _w(lambda w: w.pop("mainMenuBackgroundThumbnail")), "thumbnail"),
+]
+
+
+def apply_refusal_edits(world, case):
+    s_edit, w_edit = case
+    if s_edit:
+        write_settings(world, s_edit)
+    if w_edit:
+        edit_world(world, "club", w_edit)
+
+
+@pytest.mark.parametrize("name,case,match", REFUSALS, ids=[r[0] for r in REFUSALS])
+def test_load_card_refuses_each_wrong_card_source_naming_the_field(world, name, case, match):
+    apply_refusal_edits(world, case)
+    with pytest.raises(wr.ReleaseError, match=match):
+        card_of(world)
+
+
+def test_optional_card_fields_may_be_absent_and_a_one_version_world_needs_no_versions(world):
+    def one_version(s):
+        s["contents"] = {"club": s["contents"]["club"]}
+    write_settings(world, lambda s: (one_version(s), s.update(card={"art_model": "x"})))
+    card_of(world)
+    write_settings(world, lambda s: (one_version(s), s.update(card={"art_model": "x", "versions": {"club": "ok"}})))
+    card_of(world)
+    write_settings(world, lambda s: (one_version(s), s.update(card={"art_model": "x", "versions": {"gemini": "x"}})))
+    with pytest.raises(wr.ReleaseError, match="versions"):
+        card_of(world)
+
+
+def test_the_thumbnail_is_needed_only_when_menu_is_a_linked_kind(world):
+    edit_world(world, "club", lambda w: w.pop("mainMenuBackgroundThumbnail"))
+    write_settings(world, lambda s: s["pictures"].update(linked_kinds=["sprite"]))
+    assert "![" not in render(world)
+
+
+SHAPE = "- [a.sbworld](https://example.invalid/a) (5 bytes, sha256 " + "ab" * 32 + ")"
+FIELDS = [("worldName", "w"), ("settingSummary", "w"), ("genre", "w"), ("authorCredit", "w"),
+          ("art_model", "s"), ("description", "s"), ("attributions", "s"), ("versions", "s")]
+
+
+def set_text(world, field, where, text):
+    if where == "w":
+        edit_world(world, "club", lambda w: w.update({field: text}))
+    elif field == "attributions":
+        write_settings(world, lambda s: s["card"].update(attributions=[text]))
+    elif field == "versions":
+        write_settings(world, lambda s: s["card"]["versions"].update(club=text))
+    else:
+        write_settings(world, lambda s: s["card"].update({field: text}))
+
+
+@pytest.mark.parametrize("field,where", FIELDS)
+@pytest.mark.parametrize("bad", ["## v9", SHAPE])
+def test_a_card_text_with_a_line_the_version_list_reader_would_read_is_refused(world, field, where, bad):
+    text = bad if field in ("attributions", "versions") else f"fine line\n{bad}\nmore"
+    set_text(world, field, where, text)
+    with pytest.raises(wr.ReleaseError, match=field) as e:
+        card_of(world)
+    assert bad.split(" (")[0] in str(e.value)
+
+
+@pytest.mark.parametrize("field,where", FIELDS)
+@pytest.mark.parametrize("fine", ["## Two words", "about ## inside a line", "- [a](b) is not a file line"])
+def test_a_heading_of_two_words_or_marks_inside_a_line_are_accepted(world, field, where, fine):
+    set_text(world, field, where, fine if field in ("attributions", "versions") else f"fine\n{fine}")
+    card_of(world)
+
+
+_OLD_TAG, _OLD_COMMIT = re.compile(r"^## (\S+)$"), re.compile(r"^Source commit: ([0-9a-f]{40})$")
+_OLD_FILE = re.compile(r"^- \[([^\]]+)\]\([^)]*\) \(([\d,]+) bytes, sha256 ([0-9a-f]{64})\)$")
+
+
+def old_reader(text):
+    """The reader from before this change: the three line patterns over the whole text."""
+    listed, tag = {}, None
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if m := _OLD_TAG.match(line):
+            tag = m.group(1)
+            listed[tag] = {"commit": None, "files": []}
+        elif tag is None:
+            continue
+        elif m := _OLD_COMMIT.match(line):
+            listed[tag]["commit"] = m.group(1)
+        elif m := _OLD_FILE.match(line):
+            listed[tag]["files"].append({"name": m.group(1), "size": int(m.group(2).replace(",", "")),
+                                         "sha256": m.group(3)})
+    return listed
+
+
+LISTED = {"v1": {"commit": "a" * 40, "files": [{"name": "a b.sbworld", "size": 5, "sha256": "ab" * 32},
+                                              {"name": "c.sbworld", "size": 1234, "sha256": "cd" * 32}]},
+          "v2": {"commit": None, "files": [{"name": "d.sbworld", "size": 7, "sha256": "ef" * 32}]}}
+
+
+def test_a_rendered_card_reads_back_the_same_list_under_the_new_and_the_old_reader(world):
+    for listed in (LISTED, {}):
+        text = render(world, listed)
+        assert wr.parse_readme(text) == listed and old_reader(text) == listed
+
+
+def test_in_a_full_card_the_one_word_headings_are_exactly_the_version_headings(world):
+    heads = [line for line in render(world, LISTED).split("\n") if re.match(r"^## \S+$", line)]
+    assert heads == ["## v1", "## v2"]
+    assert [line for line in render(world).split("\n") if re.match(r"^## \S+$", line)] == []
+
+
+def test_the_readme_with_no_version_says_so_and_parses_to_nothing(world):
+    text = render(world)
+    assert text.rstrip().endswith("## Published versions\n\nNo version is published yet.")
+    assert wr.parse_readme(text) == {} and wr.parse_readme("") == {}
+
+
+def test_the_new_reader_reads_only_after_the_last_published_versions_line():
+    text = ("## v9\n\nSource commit: " + "9" * 40 + "\n\n" + SHAPE + "\n\n## Published versions\n\n## v1\n\n" + SHAPE
+            + "\n")
+    parsed = wr.parse_readme(text)
+    assert list(parsed) == ["v1"] and len(parsed["v1"]["files"]) == 1
+    twice = "## Published versions\n\n## v3\n\n" + text
+    assert list(wr.parse_readme(twice)) == ["v1"]
+
+
+def test_a_card_from_before_this_change_still_parses_and_a_new_card_keeps_its_list(world):
+    parsed = wr.parse_readme(LEGACY_README)
+    assert parsed["v1"]["commit"] is None and [f["name"] for f in parsed["v1"]["files"]] == ["a.sbworld", "b.sbworld"]
+    assert parsed["v1"]["files"][1]["size"] == 1234
+    assert wr.parse_readme(render(world, parsed)) == parsed
+
+
+# ---------------------------------------------------------------- the card's validation by the Hub (the client)
+
+class CardDouble:
+    """Stands in for huggingface_hub.DatasetCard: records the text it is made from and what validate was called with."""
+    made, kwargs, outcome = [], [], None
+
+    def __init__(self, text):
+        CardDouble.made.append(text)
+
+    def validate(self, *args, **kw):
+        CardDouble.kwargs.append((args, kw))
+        if CardDouble.outcome is not None:
+            raise CardDouble.outcome
+
+
+@pytest.fixture
+def card_double(monkeypatch):
+    import huggingface_hub
+    CardDouble.made, CardDouble.kwargs, CardDouble.outcome = [], [], None
+    monkeypatch.setattr(huggingface_hub, "DatasetCard", CardDouble)
+    return CardDouble
+
+
+def test_the_client_passes_the_card_text_on_to_the_package_unchanged_and_gives_it_no_token(card_double):
+    hub_client(FakeApi()).validate_card("the card text")
+    assert card_double.made == ["the card text"]
+    (args, kw), = card_double.kwargs
+    assert "token" not in kw and STANDIN not in repr((args, kw))
+
+
+def test_a_card_the_hub_refuses_is_the_commands_own_refusal_quoting_the_hubs_message(card_double):
+    card_double.outcome = ValueError('"license" must be a license identifier from the Hub list')
+    with pytest.raises(wr.ReleaseError, match="refused the card.*must be a license identifier") as e:
+        hub_client(FakeApi()).validate_card("x")
+    assert STANDIN not in str(e.value)
+
+
+def test_a_validation_call_that_fails_is_a_refusal_too_and_never_shows_the_token(card_double):
+    card_double.outcome = ConnectionError(f"cannot reach the host with {STANDIN}")
+    with pytest.raises(wr.ReleaseError, match="could not be validated") as e:
+        hub_client(FakeApi()).validate_card("x")
+    assert STANDIN not in str(e.value)
+
+
+# ---------------------------------------------------------------- readme: the card of a new repository and a rewrite
+
+def host_files(hub, tag="v1", names=("a.sbworld", "b.sbworld")):
+    """Put release files on the stand-in host and return the card's list entry for them."""
+    entry = {"commit": None, "files": []}
+    for n in names:
+        data = f"bytes of {n}".encode()
+        hub.versions[f"releases/{tag}/{n}"] = [{"data": data}]
+        entry["files"].append({"name": n, "size": len(data), "sha256": sha256_of(data)})
+    return {tag: entry}
+
+
+def legacy_card(settings, listed):
+    """A card in the form written before this change: tags, a title, one line, then the list."""
+    lines = []
+    for tag in sorted(listed):
+        lines += [f"## {tag}", ""]
+        lines += [f"- [{f['name']}]({wr.release_url(settings, tag, f['name'])}) ({f['size']:,} bytes, sha256 {f['sha256']})"
+                  for f in listed[tag]["files"]] + [""]
+    return ("---\ntags:\n- not-for-all-audiences\n---\n\n# The-World releases\n\nRelease files.\n\n"
+            + "\n".join(lines))
+
+
+def test_readme_on_a_new_repository_writes_the_full_card_in_one_commit_and_pictures_then_passes(world):
+    hub = FakeHub(readme=None)
+    text = run_readme(world, hub)
+    assert hub.commits == [["README.md"]] and hub.newest("README.md") == text.encode("utf-8")
+    assert text == render(world) and wr.readme_has_tag(text, MATURE) and wr.parse_readme(text) == {}
+    assert hub.validated == [text]
+    run_pictures(world, hub)        # the mature-tag check of pictures --apply passes against the new card
+
+
+def test_readme_rewrites_an_existing_card_in_the_old_form_and_keeps_its_list(world):
+    hub = FakeHub(readme=None)
+    listed = host_files(hub)
+    s = wr.load_settings(world)
+    hub.versions["README.md"] = [{"data": legacy_card(s, listed).encode("utf-8")}]
+    before = len(hub.commits)
+    text = run_readme(world, hub)
+    assert len(hub.commits) == before + 1 and hub.commits[-1] == ["README.md"]
+    assert wr.parse_readme(text) == listed and text == render(world, listed)
+    assert wr.parse_readme(hub.newest("README.md").decode("utf-8")) == listed
+    assert "# The World" in hub.newest("README.md").decode("utf-8") and "# The-World releases" not in text
+
+
+def test_readme_rewrites_a_card_of_the_new_form_after_a_change_of_the_card_block(world):
+    hub = FakeHub(readme=None)
+    run_readme(world, hub)
+    write_settings(world, lambda s: s["card"].update(art_model="A different art model line."))
+    text = run_readme(world, hub)
+    assert len(hub.commits) == 2 and "A different art model line." in hub.newest("README.md").decode("utf-8")
+    assert text == render(world)
+
+
+def test_readme_leaves_a_card_that_is_already_current_alone(world):
+    hub = FakeHub(readme=None)
+    run_readme(world, hub)
+    logged = []
+    text = run_readme(world, hub, log=logged.append)
+    assert len(hub.commits) == 1 and len(hub.validated) == 1 and text == render(world)
+    assert any("already current" in str(m) for m in logged)
+
+
+def test_readme_refuses_a_branch_that_moved_between_the_read_and_the_commit(world):
+    class Moving(FakeHub):
+        def validate_card(self, text):
+            super().validate_card(text)
+            self.versions["README.md"].append({"data": b"theirs"})     # another writer commits meanwhile
+            self.commits.append(["README.md"])
+    hub = Moving(readme=None)
+    hub.versions["README.md"] = [{"data": b"first card"}]
+    with pytest.raises(wr.ReleaseError, match="changed while this run was working.*again"):
+        run_readme(world, hub)
+    assert hub.newest("README.md") == b"theirs" and hub.mutations == 0
+
+
+def test_readme_checks_the_files_of_every_listed_version_against_the_host_before_it_writes(world):
+    for damage in ("differs", "missing"):
+        hub = FakeHub(readme=None)
+        listed = host_files(hub)
+        hub.versions["README.md"] = [{"data": legacy_card(wr.load_settings(world), listed).encode("utf-8")}]
+        if damage == "differs":
+            hub.versions["releases/v1/a.sbworld"] = [{"data": b"another"}]
+        else:
+            del hub.versions["releases/v1/b.sbworld"]
+        before = len(hub.commits)
+        with pytest.raises(wr.ReleaseError, match="a.sbworld|b.sbworld"):
+            run_readme(world, hub)
+        assert len(hub.commits) == before and hub.mutations == 0
+
+
+def test_readme_refuses_an_entry_with_no_file_and_writes_nothing(world):
+    hub = FakeHub(readme="---\ntags: []\n---\n\n## v1\n\nSource commit: " + "a" * 40 + "\n")
+    with pytest.raises(wr.ReleaseError, match="v1.*no file"):
+        run_readme(world, hub)
+    assert hub.mutations == 0 and hub.validated == []
+
+
+def test_readme_carries_an_entry_with_no_source_commit_as_read(world):
+    hub = FakeHub(readme=None)
+    listed = host_files(hub)
+    hub.versions["README.md"] = [{"data": legacy_card(wr.load_settings(world), listed).encode("utf-8")}]
+    run_readme(world, hub)
+    assert wr.parse_readme(hub.newest("README.md").decode("utf-8"))["v1"]["commit"] is None
+
+
+@pytest.mark.parametrize("name,case,match", REFUSALS, ids=[r[0] for r in REFUSALS])
+def test_readme_apply_writes_nothing_for_each_refusal_of_the_card_source(world, name, case, match):
+    apply_refusal_edits(world, case)
+    hub = FakeHub(readme=None)
+    with pytest.raises(wr.ReleaseError, match=match):
+        run_readme(world, hub)
+    assert hub.commits == [] and hub.mutations == 0 and hub.validated == []
+
+
+def test_readme_refuses_before_it_uses_the_token(world):
+    write_settings(world, lambda s: s["card"].pop("art_model"))
+
+    class Counting(FakeHub):
+        calls = 0
+
+        def whoami(self):
+            Counting.calls += 1
+            return super().whoami()
+    with pytest.raises(wr.ReleaseError, match="art_model"):
+        run_readme(world, Counting(readme=None))
+    assert Counting.calls == 0
+
+
+def test_the_hub_validates_the_exact_text_readme_commits_before_it_commits(world):
+    hub = FakeHub(readme=None)
+    text = run_readme(world, hub)
+    assert hub.validated == [text] and hub.events == ["validate", "commit"]
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_a_card_the_hub_refuses_stops_readme_with_nothing_committed(world, existing):
+    hub = FakeHub(readme=None)
+    if existing:
+        listed = host_files(hub)
+        hub.versions["README.md"] = [{"data": legacy_card(wr.load_settings(world), listed).encode("utf-8")}]
+    hub.refuse_card = '"license" must be a license identifier'
+    before = list(hub.commits)
+    with pytest.raises(wr.ReleaseError, match="refused the card.*license identifier"):
+        run_readme(world, hub)
+    assert hub.commits == before and hub.mutations == 0
+
+
+def test_the_dry_run_prints_the_card_commits_nothing_and_needs_no_token(world, capsys):
+    hub = FakeHub(readme=None)
+    text = wr.cmd_readme(world, apply=False, hub=hub, fetch=served(hub))
+    out = capsys.readouterr().out
+    assert hub.mutations == 0 and hub.validated == [] and text == render(world)
+    assert "dry run" in out and "first card" in out and text in out
+    assert wr.main(["readme", "--world", str(world)], environ={}, fetch=served(hub)) == 0
+
+
+def test_the_dry_run_says_whether_it_would_rewrite_or_leave_the_card(world, capsys):
+    hub = FakeHub(readme=None)
+    listed = host_files(hub)
+    hub.versions["README.md"] = [{"data": legacy_card(wr.load_settings(world), listed).encode("utf-8")}]
+    text = wr.cmd_readme(world, apply=False, hub=hub, fetch=served(hub))
+    assert "rewrite" in capsys.readouterr().out and wr.parse_readme(text) == listed
+    hub.versions["README.md"].append({"data": text.encode("utf-8")})
+    wr.cmd_readme(world, apply=False, hub=hub, fetch=served(hub))
+    assert "already current" in capsys.readouterr().out
+
+
+def test_the_dry_run_refuses_a_wrong_card_source_and_an_unreadable_card(world):
+    hub = FakeHub(readme=None)
+    with pytest.raises(wr.ReleaseError, match="unreachable"):
+        wr.cmd_readme(world, apply=False, hub=hub, fetch=lambda urls: {u: (None, "unreachable", b"") for u in urls})
+    write_settings(world, lambda s: s["card"].pop("art_model"))
+    with pytest.raises(wr.ReleaseError, match="art_model"):
+        wr.cmd_readme(world, apply=False, hub=hub, fetch=served(hub))
+
+
+# ---------------------------------------------------------------- publish writes the same card
+
+def test_publish_writes_the_same_card_with_the_new_version_added(built):
+    publish(built)
+    listed = listed_tags(built.hub)
+    assert readme_text(built) == render(built.world, listed) and list(listed) == ["v1"]
+
+
+def test_publish_keeps_every_earlier_version_after_a_rewrite_of_the_card(built):
+    publish(built)
+    write_settings(built.world, lambda s: s["card"].update(art_model="Changed after the first release."))
+    run_readme(built.world, built.hub)
+    assert "Changed after the first release." in readme_text(built) and list(listed_tags(built.hub)) == ["v1"]
+    git(built.world, "commit", "-q", "-am", "card block")
+    recs2 = build_all(built.world, "v2")
+    built.git.remote_tags["v2"] = built.git.local_tags["v2"] = recs2[0]["source_commit"]
+    assert publish(built, "v2") == "published"
+    listed = listed_tags(built.hub)
+    assert sorted(listed) == ["v1", "v2"] and len(listed["v1"]["files"]) == len(listed["v2"]["files"]) == 4
+    assert "Changed after the first release." in readme_text(built)
+
+
+def test_publish_has_the_card_validated_before_its_first_upload(built):
+    hub = built.hub
+    first = len(hub.events)
+    publish(built)
+    events = hub.events[first:]
+    assert events == ["validate"] + ["commit"] * 4 + ["validate", "commit"]    # check, four files, check, card
+    assert list(wr.parse_readme(hub.validated[0])) == ["v1"] and hub.validated[0] == hub.validated[1]
+    assert len(wr.parse_readme(hub.validated[0])["v1"]["files"]) == 4
+
+
+def test_a_card_the_hub_refuses_stops_publish_before_any_upload(built):
+    built.hub.refuse_card = "no such licence"
+    refuse(built, "refused the card.*no such licence")
+
+
+@pytest.mark.parametrize("name,edit", [
+    ("art_model missing", lambda s: s["card"].pop("art_model")),
+    ("a versions entry missing", lambda s: s["card"]["versions"].pop("gemini")),
+    ("an unknown key", lambda s: s["card"].update(licence={"id": "mit"})),
+])
+def test_publish_refuses_a_wrong_card_block_before_it_reads_a_record_or_uploads(built, name, edit):
+    write_settings(built.world, edit)
+    refuse(built, "card")
+
+
+def test_publish_goes_on_with_a_warning_when_a_version_differs(built):
+    logged = []
+    assert wr.publish_release(built.world, "v1", built.hub, built.git, fetch=served(built.hub), log=logged.append,
+                              minutes=0, every=1, sleep=lambda n: None) == "published"
+    assert any("warning" in str(m) and "settingSummary" in str(m) for m in logged)
+
+
+def test_an_optional_card_part_that_is_absent_does_not_stop_publish(built):
+    write_settings(built.world, lambda s: s["card"].update(art_model="x") or [s["card"].pop(k) for k in
+                                                                              ("description", "attributions", "license")])
+    assert publish(built) == "published" and "A longer description" not in readme_text(built)
+
+
+def test_a_null_versions_is_refused_on_a_one_version_world_too(world):
+    def edit(s):
+        s["contents"] = {"club": s["contents"]["club"]}
+        s["card"] = {"art_model": "x", "versions": None}
+    write_settings(world, edit)
+    with pytest.raises(wr.ReleaseError, match="versions"):
+        card_of(world)
+    hub = FakeHub(readme=None)
+    with pytest.raises(wr.ReleaseError, match="versions"):
+        run_readme(world, hub)
+    assert hub.commits == [] and hub.mutations == 0
+
+
+def test_a_world_file_that_is_not_an_object_is_the_commands_own_refusal(world):
+    (world / "club" / "world.json").write_text("[1, 2]", encoding="utf-8")
+    with pytest.raises(wr.ReleaseError, match="club/world.json"):
+        card_of(world)
