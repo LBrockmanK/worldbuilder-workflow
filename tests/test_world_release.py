@@ -122,7 +122,12 @@ class FakeHub:
             auth["fineGrained"] = {"scoped": self.scoped or [], "global": []}
         return {"name": self.user, "orgs": [], "auth": {"type": "access_token", "accessToken": auth}}
 
-    def commit(self, files, message):
+    def head_revision(self):
+        return f"rev{len(self.commits)}"
+
+    def commit(self, files, message, parent_commit=None):
+        if parent_commit is not None and parent_commit != self.head_revision():
+            raise wr.RevisionConflict(f"moved past {parent_commit}")
         self.mutations += 1
         if self.fail_at == self.mutations:
             raise RuntimeError(f"broken at commit {self.mutations}")
@@ -409,7 +414,7 @@ def test_the_client_commits_only_add_operations_to_the_dataset_branch(tmp_path):
 
 def test_the_client_has_no_way_to_delete_or_move_a_file():
     public = {n for n, _ in inspect.getmembers(wr.HubClient, inspect.isfunction) if not n.startswith("_")}
-    assert public == {"whoami", "commit", "file_info", "list_files", "read"}
+    assert public == {"whoami", "head_revision", "commit", "file_info", "list_files", "read"}
     source = Path(wr.__file__).read_text(encoding="utf-8")
     for word in ("CommitOperationDelete", "CommitOperationCopy", "delete_file", "delete_folder", "delete_repo",
                  "super_squash", "move_repo", "rename_repo"):
@@ -1554,8 +1559,8 @@ def test_readme_dry_run_commits_nothing_and_needs_no_token(world, capsys):
 
 def test_readme_confirms_the_tag_served_with_no_login(world):
     hub = FakeHub(readme=None)
-    with pytest.raises(wr.ReleaseError, match="not-for-all-audiences"):
-        run_readme(world, hub, fetch=lambda urls: {u: (404, "", b"") for u in urls})
+    with pytest.raises(wr.ReleaseError, match="do not run readme again"):
+        run_readme(world, hub, fetch=lambda urls: {u: (404, "", b"") for u in urls}, minutes=0)
 
 
 def test_readme_is_refused_for_a_token_of_another_user(world):
@@ -1574,3 +1579,64 @@ def test_readme_needs_the_token_and_never_prints_it(world, capsys):
     out = capsys.readouterr()
     assert rc == 0 and hub.commits == [["README.md"]]
     assert STANDIN not in out.out and STANDIN not in out.err and STANDIN.encode() not in hub.newest("README.md")
+
+
+def test_readme_tag_check_retries_failed_fetches_without_sleeping(world):
+    hub = FakeHub(readme=None)
+    good, calls, naps = served(hub), [], []
+
+    def fetch(urls):
+        calls.append(1)
+        return {u: (404, "", b"") for u in urls} if len(calls) < 3 else good(urls)
+    run_readme(world, hub, fetch=fetch, sleep=naps.append)
+    assert len(calls) == 3 and naps == [30, 30]
+
+
+def test_readme_tag_check_fails_after_its_bound(world, monkeypatch):
+    hub = FakeHub(readme=None)
+    clock = [1000.0]
+    monkeypatch.setattr(wr.time, "monotonic", lambda: clock[0])
+    calls = []
+
+    def fetch(urls):
+        calls.append(1)
+        return {u: (404, "", b"") for u in urls}
+    with pytest.raises(wr.ReleaseError, match="do not run readme again"):
+        run_readme(world, hub, fetch=fetch, minutes=2, every=30, sleep=lambda n: clock.__setitem__(0, clock[0] + n))
+    assert len(calls) == 5 and hub.commits == [["README.md"]]
+
+
+def test_readme_commit_is_based_on_the_revision_seen_at_the_absence_check(world):
+    class Racing(FakeHub):
+        def file_info(self, paths):
+            found = super().file_info(paths)
+            if "README.md" not in self.versions:   # another writer adds a README just after the check
+                self.versions["README.md"] = [{"data": b"theirs"}]
+                self.commits.append(["README.md"])
+            return found
+    hub = Racing(readme=None)
+    with pytest.raises(wr.ReleaseError, match="changed after the check.*nothing was committed"):
+        run_readme(world, hub)
+    assert hub.newest("README.md") == b"theirs" and hub.mutations == 0
+
+
+def test_the_client_passes_the_parent_commit_and_turns_a_stale_one_into_a_conflict():
+    class Api(FakeApi):
+        def repo_info(self, repo_id, **kw):
+            self.calls.append(("repo_info", kw))
+            return SimpleNamespace(sha="abc123")
+
+        def create_commit(self, **kw):
+            super().create_commit(**kw)
+            if kw["parent_commit"] == "stale":
+                raise Stale()
+
+    class Stale(Exception):
+        response = SimpleNamespace(status_code=412)
+    api = Api()
+    c = hub_client(api)
+    assert c.head_revision() == "abc123" and api.calls[-1][1]["token"] == STANDIN
+    c.commit([("README.md", b"x")], "m", parent_commit="abc123")
+    assert api.calls[-1][1]["parent_commit"] == "abc123" and api.calls[-1][1]["token"] == STANDIN
+    with pytest.raises(wr.RevisionConflict):
+        c.commit([("README.md", b"x")], "m", parent_commit="stale")

@@ -310,6 +310,10 @@ def check_dependencies(importer=None) -> None:
                            f"{INSTALL_LINE}")
 
 
+class RevisionConflict(Exception):
+    """The Hub refused a commit because the branch moved past the revision the commit was based on."""
+
+
 class HubClient:
     """The four calls to the Hugging Face Hub that the command needs: who the token belongs to, commit files,
     read file sizes and digests, read one file. Every call goes to the settings' dataset repository on its branch.
@@ -335,15 +339,31 @@ class HubClient:
         except Exception as exc:
             self._fail("whoami", exc)
 
-    def commit(self, files, message) -> None:
-        """One commit that adds or replaces `files`: a list of (path in the repository, Path or bytes)."""
+    def head_revision(self) -> str:
+        """The commit hash the branch points to now."""
+        try:
+            return self._api.repo_info(self.repository, repo_type="dataset", revision=self.branch,
+                                       token=self._token).sha
+        except Exception as exc:
+            self._fail("revision lookup", exc)
+
+    def commit(self, files, message, parent_commit=None) -> None:
+        """One commit that adds or replaces `files`: a list of (path in the repository, Path or bytes).
+
+        With `parent_commit`, the Hub refuses the commit when the branch has moved past that revision; the refusal
+        is raised as RevisionConflict."""
         from huggingface_hub import CommitOperationAdd
         ops = [CommitOperationAdd(path_in_repo=path, path_or_fileobj=source if isinstance(source, bytes) else Path(source))
                for path, source in files]
         try:
             self._api.create_commit(repo_id=self.repository, repo_type="dataset", operations=ops,
-                                    commit_message=message, revision=self.branch, token=self._token)
+                                    commit_message=message, revision=self.branch, token=self._token,
+                                    parent_commit=parent_commit)
         except Exception as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            if parent_commit is not None and status in (409, 412):
+                raise RevisionConflict(redact(f"the branch moved after revision {parent_commit}: {str(exc)[:300]}",
+                                              [self._token]))
             self._fail("commit", exc)
 
     @staticmethod
@@ -613,9 +633,12 @@ def origin_repository(world_dir: Path, run=default_run) -> str:
 
 # ------------------------------------------------------------------ readme command
 
-def cmd_readme(world_dir, apply=False, hub=None, fetch=check_addresses, log=print) -> str:
+def cmd_readme(world_dir, apply=False, hub=None, fetch=check_addresses, log=print, minutes=10, every=30,
+               sleep=time.sleep) -> str:
     """Commit the repository's first README.md: the form `publish` writes for an empty list, which `publish` later
-    replaces. Only an add operation is made; a repository that already holds a README.md is refused, nothing written."""
+    replaces. Only an add operation is made, based on the revision seen when the README was found absent, so a
+    README added meanwhile is never overwritten. A repository that already holds a README.md is refused, nothing
+    written. The anonymous fetch that confirms the tag is retried like the picture check."""
     settings = load_settings(Path(world_dir))
     repository = settings["host"]["repository"]
     text = render_readme(settings, {})
@@ -624,12 +647,22 @@ def cmd_readme(world_dir, apply=False, hub=None, fetch=check_addresses, log=prin
             f"{'yes' if settings['host']['mature'] else 'no'}); nothing committed (pass --apply to commit)")
         return text
     require_repo_token(settings, hub)
+    head = hub.head_revision()
     if README in hub.file_info([README]):
         raise ReleaseError(f"{repository} already has a {README}; nothing written")
-    hub.commit([(README, text.encode("utf-8"))], f"Add {README}")
-    require_mature_readme(settings, fetch)
-    log(f"committed the first {README} of {repository}; served with no login it carries the tag {MATURE_TAG}"
-        if settings["host"]["mature"] else f"committed the first {README} of {repository}")
+    try:
+        hub.commit([(README, text.encode("utf-8"))], f"Add {README}", parent_commit=head)
+    except RevisionConflict as exc:
+        raise ReleaseError(f"{repository} changed after the check that it has no {README} ({exc}); "
+                           "nothing was committed; run the command again") from None
+    url = file_url(settings, README)
+    result = wait_for_addresses([url], text.encode("utf-8"), minutes, every, log, sleep, fetch)
+    status, _ctype, same, _secs = result[url]
+    if status != 200 or not same:
+        raise ReleaseError(f"the {README} was committed, but served with no login it did not match within "
+                           f"{minutes} minutes (status {status}); do not run readme again, check the repository")
+    log(f"committed the first {README} of {repository}; served with no login it matches"
+        + (f" and carries the tag {MATURE_TAG}" if settings["host"]["mature"] else ""))
     return text
 
 
