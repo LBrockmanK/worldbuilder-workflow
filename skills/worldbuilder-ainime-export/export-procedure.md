@@ -103,7 +103,7 @@ An existing `.sbworld` holds generated assets (location images, character sprite
 - [ ] Carry forward all `location`-kind assets unless the location was removed or its image is being regenerated.
 - [ ] Carry forward the pictures of every location set (9:16 and 1:1 beside 16:9). How a set is stored, and its manifest kind, are unverified, so check the asset count per set.
 - [ ] Carry forward all `character_sprite`-kind assets unless the sprite is being replaced.
-- [ ] Carry forward all `style_reference`-kind assets (the three Style Reference Images) unless a reference is being replaced.
+- [ ] The export writes the three Style Reference Images from the world's authored `artStyle.<portion>.style_reference` paths (`background`, `sprite`, `vnScene`), each packed as manifest kind `style_reference`. Carry forward a `style_reference`-kind asset of the old archive only for a portion whose picture the world does not name, unless that reference is being replaced.
 - [ ] Verify the asset count in the rebuilt `manifest.json`: old count, minus removals, plus additions.
 - [ ] Use the project's versioned `world.json` as the source of truth, never the copy inside an old archive.
 

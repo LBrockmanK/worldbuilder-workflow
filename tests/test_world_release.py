@@ -3419,3 +3419,97 @@ def test_the_plugin_version_paragraph_holds_exactly_one_commit_hash_and_the_step
     assert len(hashes) >= 1 and len(set(hashes)) == 1          # one commit, named in the text and in the check command
     steps = procedure.split("## Steps", 1)[1].lstrip().split(nl, 1)[0]
     assert "update the plugin" in steps.lower()
+
+
+# ------------------------------------------------------------------ style reference pictures
+
+STYLE_PORTIONS = ("background", "sprite", "vnScene")
+
+
+def add_style_references(world, content="club", portions=STYLE_PORTIONS, edit=None):
+    """Give a content version a style reference picture for each portion (pictures made here)."""
+    p = world / content / "world.json"
+    w = json.loads(p.read_text(encoding="utf-8"))
+    w["artStyle"] = {}
+    for i, portion in enumerate(portions):
+        png(world / f"art/style/{portion}.png", (20 + i, 30, 40, 255))
+        w["artStyle"][portion] = {"style_prefix": "x", "style_reference": f"art/style/{portion}.png"}
+    if edit:
+        edit(w)
+    p.write_text(json.dumps(w, indent=2), encoding="utf-8")
+
+
+def test_each_style_portion_is_packed_with_kind_style_reference(world):
+    add_style_references(world)
+    out = wr.build_release(world, "club", "packed", "v1")
+    manifest, w, _, files = read_archive(out)
+    by_id = {e["id"]: e for e in manifest["bundledAssets"]}
+    for portion in STYLE_PORTIONS:
+        ref = w["artStyle"][portion]["style_reference"]
+        assert ref.startswith(wr.PREFIX)
+        e = by_id[ref[len(wr.PREFIX):]]
+        assert e["kind"] == "style_reference" and e["mime"] == "image/webp" and files[e["path"]][:4] == b"RIFF"
+        assert w["artStyle"][portion]["style_prefix"] == "x"
+    assert sum(e["kind"] == "style_reference" for e in manifest["bundledAssets"]) == 3
+    assert wr.check_release_archive(out, "packed", BASE) == []
+
+
+def test_a_linked_build_still_packs_the_style_references(world, hub):
+    add_style_references(world)
+    git(world, "add", "club")
+    git(world, "commit", "-q", "-m", "style")
+    published_world(world, hub)
+    out = wr.build_release(world, "club", "linked", "v1")
+    manifest, w, _, _ = read_archive(out)
+    assert [e["kind"] for e in manifest["bundledAssets"]] == ["style_reference"] * 3
+    for portion in STYLE_PORTIONS:
+        assert w["artStyle"][portion]["style_reference"].startswith(wr.PREFIX)
+    assert w["mainMenuBackground"] == BASE + "menu/background.png"
+    assert wr.check_release_archive(out, "linked", BASE) == []
+
+
+def test_style_slots_have_kind_style_and_are_not_a_linked_kind(world):
+    add_style_references(world)
+    w = wr.load_world(world, wr.load_settings(world), "club")
+    style = [s for s in wr.picture_slots(w, world) if s.kind == "style"]
+    assert sorted(s.locator for s in style) == sorted(("artStyle", p, "style_reference") for p in STYLE_PORTIONS)
+    assert {s.asset_kind for s in style} == {"style_reference"}
+    assert "style" not in wr.KINDS
+    assert all(s.kind != "style" for s in slots_of(world))
+
+
+def test_linked_kinds_naming_style_is_refused(world):
+    write_settings(world, lambda s: s["pictures"].update(linked_kinds=["sprite", "style"]))
+    with pytest.raises(wr.ReleaseError, match="linked_kinds"):
+        wr.load_settings(world)
+
+
+def test_a_missing_style_picture_is_refused(world):
+    add_style_references(world)
+    (world / "art/style/sprite.png").unlink()
+    with pytest.raises(wr.ReleaseError, match="sprite.png"):
+        wr.build_release(world, "club", "packed", "v1")
+
+
+@pytest.mark.parametrize("bad", ["../outside.png", "art/../../outside.png", "/abs/style.png", "C:/abs/style.png",
+                                 "C:style.png", r"art\..\..\outside.png", r"\\server\share\style.png"])
+def test_a_style_path_that_escapes_the_folder_is_refused(world, bad):
+    def edit(w):
+        w["artStyle"]["background"]["style_reference"] = bad
+    add_style_references(world, edit=edit)
+    wld = wr.load_world(world, wr.load_settings(world), "club")
+    with pytest.raises(wr.ReleaseError, match="artStyle.background.style_reference"):
+        wr.picture_slots(wld, world)
+    with pytest.raises(wr.ReleaseError, match="artStyle.background.style_reference"):
+        wr.build_release(world, "club", "packed", "v1")
+
+
+def test_a_world_with_no_style_reference_is_unchanged(world):
+    w = wr.load_world(world, wr.load_settings(world), "club")
+    w["artStyle"] = {"background": {"style_prefix": "x", "style_reference": ""}, "sprite": {}}
+    slots = wr.picture_slots(w, world)
+    assert not [s for s in slots if s.kind == "style"] and len(slots) == 11
+    out = wr.build_release(world, "club", "packed", "v1")
+    manifest, _, _, _ = read_archive(out)
+    assert len(manifest["bundledAssets"]) == 8
+    assert "style_reference" not in {e["kind"] for e in manifest["bundledAssets"]}
