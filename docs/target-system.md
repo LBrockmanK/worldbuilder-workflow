@@ -135,7 +135,7 @@ Set `recurrence: "yearly"` for annual events (festivals, observances), `"weekly"
 | `storyTriggers` | Events / Recurring Events | StoryTrigger[ ] | `worldbuilder-calendar` → `notes/` (event notes) |
 | `eventCalendarSummary` | Event Calendar Summary | string | `worldbuilder-calendar` → `notes/` (event notes) |
 | `calendarConfig.startingYear`, `calendarConfig.baseYear` | Starting Year | integer | Builder choice; a fresh world carries `baseYear` only, and whether `startingYear` is still read is unverified |
-| `calendarConfig.dailyInfluenceCapGain` / `dailyInfluenceCapLoss` | Daily Influence Cap (Gain / Loss) | integer | Builder choice (default 5) |
+| `calendarConfig.dailyInfluenceCapGain` / `dailyInfluenceCapLoss` | Daily Influence Cap (Gain / Loss) | integer | Builder choice (default 5). A fresh world also still writes the single `calendarConfig.dailyInfluenceCap` beside them; the split keys take precedence |
 | `calendarConfig.influenceMagnitudeTiers` | Influence Magnitude Ladder | string (one rung per line) | Builder choice, written in the world's terms |
 | `calendarConfig.earliestClosePrompts` / `minPromptsBeforeTransition` / `usualMaxPrompts` | Scene Ending Guidance | integer | Builder choice (platform defaults 5 / 8 / 12) |
 | `yearContexts` | Life Stages | object keyed `"0"`, `"1"`, … | `project/direction.md` + arc notes; see the export skill's Life Stages section |
@@ -343,7 +343,7 @@ The Art Style tab configures image generation prompts for backgrounds and charac
 | `artStyle.{background,sprite,vnScene}.style_reference` | A Style Reference Image for that kind of picture, sent with every picture of that kind the world draws, in the World Builder and in play. The image model is told to copy only how it is drawn. Stored as an `asset://sandboxWorldAssets/<id>` string; the archive bundles the picture as a WebP under `assets/` with manifest `kind: "style_reference"` |
 | `artStyle.{background,sprite,vnScene}.style_reference_enabled` | Boolean switch for the matching reference image, so it can stop being sent without being removed. Written only when the switch is off (`false`); absent means on |
 
-Gemini, OpenRouter and custom chat endpoints use a Style Reference Image. NovelAI uses it only on V4.5, ComfyUI loads it into a node titled `AinimeStyle`, and NanoGPT and OpenAI image endpoints skip it. The VN scene reference is sent with composed scenes whether or not the VN Scene Generation switch is on, and counts toward the model's maximum reference images.
+Gemini, OpenRouter and custom chat endpoints use a Style Reference Image. NovelAI uses it only on V4.5, and not on a background it repaints. ComfyUI loads it into a node titled `AinimeStyle`, and NanoGPT and OpenAI image endpoints skip it. The VN scene reference is sent with composed scenes whether or not the VN Scene Generation switch is on, and counts toward the model's maximum reference images.
 
 The Foundation phase produces a **plain-language art style reference** describing the desired visual style, color palette, and reference works. This is translated into prompt-engineering format during export.
 
@@ -440,7 +440,7 @@ Per-character leitmotifs. One entry per major character, with two additional fie
 
 **`characterRef`** — UUID of the character entry in the `characters` array.
 
-**`referenceImage`** — The mood's reference image, used by the AI music generator for visual-to-audio synthesis. Any mood can carry one, not only a character theme. The World Builder offers Import image (a PNG is refused), Use main menu image, Use character image and Use location image (one time of day of a place); the last three link to a picture already in the world. A character theme here holds an asset URL; the exact stored form of each link is unverified, and `skills/worldbuilder-ainime-export/SKILL.md` gives `character:<Name>` for a character link. Each mood can also override the world's music prefix and suffix and hold extra instructions for its prompt; the stored keys are unverified.
+**`referenceImage`** — The mood's reference image, used by the AI music generator for visual-to-audio synthesis. Any mood can carry one, not only a character theme. The World Builder offers Import image (a PNG is refused), Use main menu image, Use character image and Use location image (one time of day of a place); the last three link to a picture already in the world. The stored form of each link is unverified, the character link included. The `referenceImage` shown in the example above is an asset URL and is not confirmed for a link. Each mood can also override the world's music prefix and suffix and hold extra instructions for its prompt; the stored keys are unverified.
 
 ### Music sourcing
 
@@ -568,7 +568,7 @@ notes/ (character)     → characters[].name, lastName, type, role, availableFro
                          baseProfile, futureStorySeeds, appearance, spriteSets[] (incl. per-set
                          appearance, baseImage, basePrompt); sex is read for
                          pronouns, never exported
-                         [Body sections → artStyle.sprite.clothingRules, which steers invented characters only]
+                         [artStyle.sprite.clothingRules: world-wide guidance for characters the story invents; not fed by character Body sections]
 
 project/foundation.md (music ref)
                        → moods[] (system, standard, ambient mood entries),
