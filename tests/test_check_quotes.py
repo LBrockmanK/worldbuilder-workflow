@@ -416,6 +416,63 @@ class ShapeAndRemovalTests(unittest.TestCase):
             self.assertEqual(cq.analyze(w, p)['structure'], [])
 
 
+class FixWaveQuoteTests(unittest.TestCase):
+    """Review findings of the plugin build: input checks, write order, path containment, suffix boundary, unreadable sources."""
+
+    def test_lines_outside_one_to_the_line_count_stop_before_any_write(self):
+        for bad in ('0', '-1', '9999'):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as d:
+                w, p = write_world(d, build())
+                before = p.read_text(encoding='utf-8')
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    code, out = run(w, p, '--remove', '--lines', bad)
+                self.assertEqual(code, 2)
+                self.assertIn(bad, err.getvalue())
+                self.assertEqual(p.read_text(encoding='utf-8'), before)
+                self.assertFalse(cq.removed_file(p).exists())
+
+    def test_a_failed_removed_file_append_leaves_the_list_whole(self):
+        with tempfile.TemporaryDirectory() as d:
+            w, p = write_world(d, build())
+            before = p.read_text(encoding='utf-8')
+            cq.removed_file(p).mkdir()          # the Removed file cannot be opened for appending
+            n1 = before.splitlines().index(FACT1) + 1
+            with self.assertRaises(OSError):
+                cq.remove_lines(p, [n1], 'r', cq.Settings.load(w))
+            self.assertEqual(p.read_text(encoding='utf-8'), before)
+
+    def test_a_cited_path_that_leaves_the_reference_folder_is_unreadable(self):
+        with tempfile.TemporaryDirectory() as d:
+            w, p = write_world(d, build())
+            (Path(w) / 'secret.txt').write_text('h\nAnn\tI will win the race!\n', encoding='utf-8')
+            s = cq.Settings(**SETTINGS)
+            self.assertIsNone(cq.source_lines(w, 'raw/../../secret.txt', {}, s))
+            self.assertIsNotNone(cq.source_lines(w, 'raw/alpha/../alpha/log/1.txt', {}, s))   # inside reference/ stays readable
+
+    def test_a_citation_ends_at_the_suffix_only_where_the_file_name_ends(self):
+        s = cq.Settings(source_suffix='.txt')
+        self.assertEqual(cq.cited_sources('raw/a.txt.bak raw/b.txtx raw/c.txt; raw/d.txt) raw/e.txt', s),
+                         ['raw/c.txt', 'raw/d.txt', 'raw/e.txt'])
+
+    def test_a_source_that_cannot_be_read_is_unreadable_not_a_crash(self):
+        with tempfile.TemporaryDirectory() as d:
+            w, p = write_world(d, build())
+            ref = Path(w) / 'reference' / 'raw'
+            (ref / 'dir.txt').mkdir()
+            (ref / 'bad.txt').write_bytes(bytes([0xff, 0xfe, 0x80, 0xc3, 0x28]))
+            s = cq.Settings(**SETTINGS)
+            self.assertIsNone(cq.source_lines(w, 'raw/dir.txt', {}, s))
+            self.assertIsNone(cq.source_lines(w, 'raw/bad.txt', {}, s))
+
+    def test_a_world_file_or_catalogue_entry_must_carry_every_key(self):
+        for key, entry in (('world_files', {'name': 'x'}), ('world_files', {'name': 'x', 'sections': [], 'topics': []}),
+                           ('world_catalogues', {'section': 'S'})):
+            with self.subTest(key=key, entry=entry), self.assertRaises(cq.SettingsError) as c:
+                cq.Settings(**{key: [entry]})
+            self.assertIn(key, str(c.exception))
+        cq.Settings(world_catalogues=[{'section': 'S', 'field_prefix': None}])       # null is a value
+
+
 class SettingsTests(unittest.TestCase):
     def test_a_world_with_no_settings_file_gets_every_default(self):
         with tempfile.TemporaryDirectory() as d:

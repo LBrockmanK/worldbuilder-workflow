@@ -138,10 +138,10 @@ def _world_catalogues(key, v):
     out = []
     for i, c in enumerate(v):
         k = "%s[%d]" % (key, i)
-        _object(k, c, ("section",), ("field_prefix",))
+        _object(k, c, ("section", "field_prefix"), ())
         _text(k + ".section", c["section"])
-        _text_or_null(k + ".field_prefix", c.get("field_prefix"))
-        out.append({"section": c["section"], "field_prefix": c.get("field_prefix")})
+        _text_or_null(k + ".field_prefix", c["field_prefix"])
+        out.append({"section": c["section"], "field_prefix": c["field_prefix"]})
     return out
 
 
@@ -153,13 +153,13 @@ def _world_files(key, v):
     out = []
     for i, f in enumerate(v):
         k = "%s[%d]" % (key, i)
-        _object(k, f, ("name",), ("sections", "topics", "description"))
+        _object(k, f, ("name", "sections", "topics", "description"), ())
         _text(k + ".name", f["name"])
-        _list_of_text(k + ".sections", f.get("sections", []))
-        _list_of_text(k + ".topics", f.get("topics", []))
-        _text(k + ".description", f.get("description", ""))
-        out.append({"name": f["name"], "sections": list(f.get("sections", [])),
-                    "topics": list(f.get("topics", [])), "description": f.get("description", "")})
+        _list_of_text(k + ".sections", f["sections"])
+        _list_of_text(k + ".topics", f["topics"])
+        _text(k + ".description", f["description"])
+        out.append({"name": f["name"], "sections": list(f["sections"]),
+                    "topics": list(f["topics"]), "description": f["description"]})
     return out
 
 
@@ -249,7 +249,8 @@ class Settings:
         """The pattern of one cited source path."""
         if self._source_re is None:
             body = r"[^\s;|)]+"
-            self._source_re = re.compile(re.escape(self.source_prefix) + body + re.escape(self.source_suffix))
+            # the suffix ends a citation only where the next character cannot continue a file name
+            self._source_re = re.compile(re.escape(self.source_prefix) + body + re.escape(self.source_suffix) + r"(?![\w.\-/])")
         return self._source_re
 
     @property
@@ -305,16 +306,25 @@ def source_lines(world_root, source, cache, settings=None):
     settings say how many lines at the top hold no source text and whether a line's text is what follows its
     first tab. A quote is matched within one line: lines are never joined."""
     settings = _settings_for(world_root, settings)
-    p = Path(world_root) / "reference" / source
     if source not in cache:
-        if p.exists():
-            rows = p.read_text(encoding="utf-8").splitlines()[settings.source_header_lines:]
-            if settings.source_text_after_tab:
-                rows = [r.split("\t", 1)[-1] for r in rows]
-            cache[source] = [norm(r) for r in rows]
-        else:
-            cache[source] = None
+        cache[source] = _read_source(world_root, source, settings)
     return cache[source]
+
+
+def _read_source(world_root, source, settings):
+    """The normalised lines of one source file, or None when it is missing, lies outside the world's
+    `reference/` folder, or cannot be read or decoded."""
+    root = (Path(world_root) / "reference").resolve()
+    try:
+        p = (root / source).resolve()
+        if root not in p.parents or not p.exists():
+            return None
+        rows = p.read_text(encoding="utf-8").splitlines()[settings.source_header_lines:]
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    if settings.source_text_after_tab:
+        rows = [r.split("\t", 1)[-1] for r in rows]
+    return [norm(r) for r in rows]
 
 
 def in_lines(lines, needle):
@@ -614,14 +624,19 @@ def remove_lines(list_path, line_numbers, reason, settings):
     p = Path(list_path)
     lines = p.read_text(encoding="utf-8").splitlines()
     drop = sorted(set(line_numbers))
+    bad = [n for n in drop if not 1 <= n <= len(lines)]
+    if bad:
+        raise ValueError("line number %s is not between 1 and %d, the number of lines in %s" % (
+            ", ".join(str(n) for n in bad), len(lines), p.name))
     removed = [lines[n - 1] for n in drop]
     kept = [l for i, l in enumerate(lines, 1) if i not in set(drop)]
     for l in removed:
         _decrement_coverage(kept, cited_sources(l, settings))
     _tidy_discrepancy_table(kept)
-    p.write_text("\n".join(kept) + "\n", encoding="utf-8", newline="\n")
     why = (lambda n: reason.get(n, "removed")) if isinstance(reason, dict) else (lambda n: reason)
+    # the record first: if it cannot be written, the list still holds every line
     _append_removed(p, ["- removed (%s): %s\n" % (why(n), l) for n, l in zip(drop, removed)])
+    p.write_text("\n".join(kept) + "\n", encoding="utf-8", newline="\n")
     return removed
 
 
@@ -670,7 +685,12 @@ def main(argv=None):
     if a.lines:
         if not a.remove:
             ap.error("--lines needs --remove")
-        for l in remove_lines(a.fact_list, a.lines, a.reason, settings):
+        try:
+            removed = remove_lines(a.fact_list, a.lines, a.reason, settings)
+        except ValueError as e:
+            print(e, file=sys.stderr)
+            return 2
+        for l in removed:
             print("removed:", l)
         return 0
     if a.fix_coverage:

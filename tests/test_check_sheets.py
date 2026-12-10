@@ -444,6 +444,19 @@ class AccountingTests(Fixture):
         s = self.mutated("[batch 004, lower confidence] [F0003]", "[F0003]")
         self.assertFails(self.check(sheet=s), "F0003", "lower")
 
+    def test_a_merged_line_needs_a_mark_for_every_lower_confidence_batch_its_ids_come_from(self):
+        ext = EXTRACTION.replace("- 「Over here」 — narration — she is here (source: raw/alpha/log/4.txt)\n",
+                                 "- 「Over here」 — narration — she is here (source: raw/alpha/log/4.txt)\n\n### Sweep batch 006\n\n"
+                                 "- 「Later」 — Ann — says later (source: raw/alpha/log/2.txt)\n")
+        self.assertIn("batch 006", ext)
+        self.put("reference/extraction/%s.md" % STEM, ext)
+        base = self.mutated("- 「See you」 — Annie — says see you (source: raw/alpha/log/2.txt; raw/alpha/log/3.txt) [batch 004, lower confidence] [F0003]",
+                            "- 「See you」 — Annie — says see you; 「Later」 — Ann — says later (source: raw/alpha/log/2.txt; raw/alpha/log/3.txt) %s [F0003; F0005]")
+        both = self.check(sheet=base % "[batch 004, lower confidence] [batch 006, lower confidence]")
+        self.assertNotIn("lower-confidence mark", "\n".join(both.fails))
+        one = self.check(sheet=base % "[batch 004, lower confidence]")
+        self.assertFails(one, "F0003", "batch 006")
+
     def test_a_lower_confidence_mark_on_a_trusted_batch_fails(self):
         s = self.mutated("(source: raw/alpha/log/4.txt) [F0004]", "(source: raw/alpha/log/4.txt) [batch 005, lower confidence] [F0004]")
         self.assertFails(self.check(sheet=s), "F0004", "lower")
@@ -586,6 +599,10 @@ class RenderingCheckTests(unittest.TestCase):
         self.assertIn("P0001", self.fails(("st", "speed")))
         self.assertEqual(self.fails(("st", "st")), {})
 
+    def test_a_numeric_value_is_not_a_literal_code(self):
+        self.assertEqual(self.fails(("5", "five"), ("10:30", "half past ten, 10:30")), {})
+        self.assertIn("P0001", self.fails(("5", "six")))
+
     def test_a_foreign_locale_name_may_share_the_rendering_of_a_japanese_name(self):
         pairs = [("P0001", "山田花子", "Yamada Hanako", "Name (ja)"), ("P0002", "山田花子", "Yamada Hanako", "Name_zh_tw"),
                  ("P0003", "야마다 하나코", "Yamada Hanako", "Name_ko")]
@@ -668,7 +685,11 @@ class NumberingTests(unittest.TestCase):
         text = cs.number_extraction(EXTRACTION, settings())
         for i in ("P0001", "P0003", "F0001", "F0004", "O0001", "C0002", "D0001"):
             self.assertIn(i, text)
-        self.assertEqual(cs.number_extraction(EXTRACTION, settings()), text)
+        back = cs.parse_extraction(text, settings())
+        orig = cs.parse_extraction(EXTRACTION, settings())
+        for kind in ("profile", "facts", "occupations", "connections", "discrepancies"):
+            with self.subTest(kind):
+                self.assertEqual([(r.id, r.cells) for r in getattr(back, kind)], [(r.id, r.cells) for r in getattr(orig, kind)])
 
 
 class WorldSetTests(Fixture):
@@ -939,6 +960,16 @@ class RulesModuleTests(Fixture):
             self.check()
         self.assertIn("world_rules.py", str(caught.exception))
         self.assertIn("rulings", str(caught.exception))
+
+    def test_a_rulings_mapping_needs_row_id_keys_and_non_negative_whole_numbers(self):
+        for bad in ("{'DOOO1': 1}", "{'D0001': -1}", "{'D1': 1}", "{'D0001': 1.5}", "{'D0001': True}"):
+            with self.subTest(bad):
+                with self.assertRaises(cs.RulesError) as caught:
+                    self.use_rules("def rulings(world_root, sheet_name):\n    return %s\n" % bad)
+                    self.check()
+                self.assertIn("rulings", str(caught.exception))
+        self.use_rules("def rulings(world_root, sheet_name):\n    return {'D0001': 0, 'D0099': 3}\n")
+        self.check()          # an id the extraction does not hold is not this check's concern
 
     def test_a_function_that_returns_another_shape_is_an_error(self):
         cases = {"scope": "def scope(world_root):\n    return ['ann']\n",

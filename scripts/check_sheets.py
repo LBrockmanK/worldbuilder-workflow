@@ -361,7 +361,7 @@ def check_renderings(pairs, settings):
             reason = "the rendering is shorter than half the value (%d of %d characters)" % (len(r), len(v))
         elif _number_reason(v, r):
             reason = _number_reason(v, r)
-        elif _CODE_VALUE.match(v) and re.sub(r"[-_\s]", "", v).casefold() not in re.sub(r"[-_\s]", "", r).casefold():
+        elif _CODE_VALUE.match(v) and not _NUMERIC_VALUE.match(v) and re.sub(r"[-_\s]", "", v).casefold() not in re.sub(r"[-_\s]", "", r).casefold():
             reason = "the rendering does not carry the literal code %s" % v
         if reason:
             out.append((id_, reason))
@@ -559,15 +559,16 @@ def _is_separator(cells):
 
 def parse_extraction(text, settings):
     """The rows of an extraction file with their ids, in file order: Structured facts `P`, Facts bullets `F`,
-    Occupations `O`, Connections `C`, Discrepancies `D`."""
+    Occupations `O`, Connections `C`, Discrepancies `D`. A table whose header starts with `Id` (the numbered copy
+    `number_extraction` writes) has that column left out of each row's cells; the ids stay the file-order ones."""
     ex = Extraction()
     ex.path_re = source_path_re(settings)
     ex.lines = text.splitlines()
     ex.paths = set(ex.path_re.findall(text))
-    section, batch, header_seen = None, None, False
+    section, batch, header_seen, id_column = None, None, False, False
     for no, line in enumerate(ex.lines):
         if line.startswith("## "):
-            section, batch, header_seen = line[3:].strip(), None, False
+            section, batch, header_seen, id_column = line[3:].strip(), None, False, False
             continue
         if section == "Facts":
             if line.startswith("### "):
@@ -591,7 +592,10 @@ def parse_extraction(text, settings):
                 continue
             if not header_seen:
                 header_seen = True
+                id_column = bool(cells) and cells[0].casefold() == "id"
                 continue
+            if id_column:
+                cells = cells[1:]
             if section == "Structured facts":
                 ex.profile.append(Row("P%04d" % (len(ex.profile) + 1), "P", cells, no, field=cells[0], value=cells[1], source=cells[2]))
             elif section == "Occupations":
@@ -700,8 +704,9 @@ class Context:
         if not self._rule("rulings"):
             return {}
         got = self._call("rulings", self.root, name)
-        if not isinstance(got, dict) or not all(isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) for k, v in got.items()):
-            raise self._shape("rulings", "a dictionary from a row id to a question number")
+        if not isinstance(got, dict) or not all(isinstance(k, str) and _ID.fullmatch(k) and isinstance(v, int) and not isinstance(v, bool) and v >= 0
+                                                for k, v in got.items()):
+            raise self._shape("rulings", "a dictionary from a row id (such as D0001) to a question number, a whole number of 0 or more")
         return dict(got)
 
     def sheet_checks(self, sheet_path, name, ex):
@@ -1153,6 +1158,9 @@ def check_bullet(r, title, no, line, ids, by_id, seen, ex, lower, ladder3=False)
     for b in marks:
         if lower_batches and b not in lower_batches:
             fail("accounting: %s: the mark names batch %s, which is not one of the line's lower-confidence batches" % (" ".join(ids), b))
+    for b in sorted(lower_batches - set(marks)):
+        if marks:      # a line with no mark at all is reported above
+            fail("accounting: %s: the line has no lower-confidence mark for batch %s, which its ids come from" % (" ".join(ids), b))
 
 
 def check_table_row(r, title, no, cells, ids, by_id, seen, ex):
