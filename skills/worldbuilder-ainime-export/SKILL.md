@@ -322,10 +322,10 @@ Check all introduction notes to ensure each character's introduction scene can a
     "name": "default",
     "description": "Casual, at rest — the character's natural default state",
     "expressions": {
-      "neutral": "image generation prompt for this state and expression"
+      "neutral": "exports/ainime/assets/<name>_neutral.png"
     },
     "appearance": "Physical-features preamble, then this set's outfit.",
-    "baseImage": "asset://sandboxWorldAssets/<uuid>",
+    "baseImage": "exports/ainime/assets/<name>_neutral.png",
     "basePrompt": "image generation prompt for this set's base image"
   }
 ]
@@ -334,7 +334,7 @@ Check all introduction notes to ensure each character's introduction scene can a
 Each sprite set carries three fields beyond `name`, `description` and `expressions`:
 
 - **`appearance`** (optional, string) — What the character looks like in this set. Start with the character's physical-features preamble (hair, eyes, skin, build, species features), written identically in every set, then describe this set's outfit. Only the outfit part varies between sets. No personality, story or pose content. The character-level `appearance` equals the default set's `appearance`.
-- **`baseImage`** (optional, string) — The set's reference image: an `asset://sandboxWorldAssets/<uuid>` reference. Set it to the same asset as the set's `expressions.neutral` when that image exists, so the platform generates the other expressions from the same base.
+- **`baseImage`** (optional, string) — The set's reference image: the path of a picture file inside the project, as every picture field of the world file holds (never an `asset://` reference; the release command writes those when it builds). Set it to the same path as the set's `expressions.neutral` when that picture exists, so the platform generates the other expressions from the same base.
 - **`basePrompt`** (optional, string) — The image-generation prompt for the set's base image. Not yet seen in an inspected export: the purpose here is read from the field name and its pairing with `baseImage`, and is unverified. Until it is confirmed, write it from the set's `appearance` only when the platform is to generate the base image, and leave it out when `baseImage` points to a bundled asset.
 
 **Sprite type.** In a new world every look has a full-body cut-out set: `framing: "full"`, 9:16 pictures with transparent backgrounds (standard 13 in `standards.md`). It is the look's own set, or a version set beside square chest-up pictures. A set drawn in a second sprite type is a version set (`versionOf` and `framing`), described in `../../docs/target-system.md` under the Characters tab. An existing world keeps the sprites it has.
@@ -347,7 +347,7 @@ A character may ship with fewer, down to one `default` set. A single-set charact
 
 Add additional states only where they're meaningfully distinct from these (Formal for a character who attends ceremonial occasions; Combat for a fighter, etc.). Do not create states for transient emotional conditions.
 
-The `description` drives art generation context, and the story reads each set's `name` and `description` to pick a set for every line (the `default` set is used when it picks none), so it also says when the look fits. Keep it concrete and consistent with the character's Body preamble. The `expressions.neutral` prompt is the base image generation prompt for that state.
+The `description` drives art generation context, and the story reads each set's `name` and `description` to pick a set for every line (the `default` set is used when it picks none), so it also says when the look fits. Keep it concrete and consistent with the character's Body preamble. Each value of `expressions` is the path of the drawn picture for that state and expression: the release command packs the file the path names and refuses a path whose file is missing, so a generation prompt written there while the pictures are being drawn is replaced by the drawn picture's path before the archive is built. The `neutral` picture is the base picture of that state.
 
 ### Expression tier
 

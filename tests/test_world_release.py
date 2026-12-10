@@ -534,6 +534,18 @@ def test_a_missing_package_is_refused_with_the_install_line():
     wr.check_dependencies(lambda name: None)
 
 
+def test_tag_source_needs_no_hub_package(world, capsys, monkeypatch):
+    real = wr.importlib.import_module
+
+    def missing(name, *a, **k):
+        if name == "huggingface_hub":
+            raise ImportError("no such package")
+        return real(name, *a, **k)
+    monkeypatch.setattr(wr.importlib, "import_module", missing)
+    wr.main(["tag-source", "--world", str(world / "nowhere"), "--tag", "v1"], environ={})
+    assert "cannot be imported" not in capsys.readouterr().err
+
+
 def test_main_checks_the_imports_before_anything_else(world, capsys, monkeypatch):
     real = wr.importlib.import_module
 

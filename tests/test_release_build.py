@@ -514,6 +514,13 @@ class OwnPicture(Base):
         self.assertNotIn(own[0].kind, wr.KINDS)
         self.assertNotIn(own[0].address, {s.address for s in wr.all_slots(self.wdir, wr.load_settings(self.wdir))})
 
+    def test_the_package_report_names_the_source_of_a_characters_own_picture(self):
+        self.give_picture()
+        self.build()
+        report = self.audit_files("*-package.txt")[-1].read_text(encoding="utf-8")
+        self.assertIn("  Aa / image: art/portraits/aa.png", report)
+        self.assertNotIn("Bb / image:", report)
+
     def test_an_empty_image_takes_the_first_sets_neutral(self):
         _, _, world = self.open(self.build())
         for c in world["characters"]:
@@ -521,6 +528,25 @@ class OwnPicture(Base):
                 self.assertEqual(c["image"], c["spriteSets"][0]["expressions"]["neutral"])
             else:
                 self.assertEqual(c["image"], "")
+
+    def test_a_character_with_no_image_key_is_built_and_the_shipped_image_is_the_first_sets_neutral(self):
+        self.write_world(lambda w: [c.pop("image") for c in w["characters"]])
+        self.assertTrue(all("image" not in c for c in json.loads((self.wdir / "g" / "world.json").read_text(encoding="utf-8"))["characters"]))
+        _, _, world = self.open(self.build())
+        for c in world["characters"]:
+            self.assertEqual(c.get("image", ""), c["spriteSets"][0]["expressions"]["neutral"] if c["spriteSets"] else "")
+
+    def test_a_shipped_image_that_is_not_the_first_sets_neutral_is_still_a_difference_when_the_audited_file_has_none(self):
+        audited = json.loads((self.wdir / "g" / "world.json").read_text(encoding="utf-8"))
+        for c in audited["characters"]:
+            c.pop("image")
+        shipped = json.loads(json.dumps(audited))
+        shipped["characters"][0].pop("cardId")
+        shipped["characters"][0]["spriteSets"][0]["expressions"]["neutral"] = "asset://sandboxWorldAssets/n"
+        shipped["characters"][0]["image"] = "asset://sandboxWorldAssets/n"
+        self.assertEqual([p for p in wr.shipped_differences(audited, shipped) if "image" in p], [])
+        shipped["characters"][0]["image"] = "asset://sandboxWorldAssets/other"
+        self.assertTrue(any("characters[0].image" in p for p in wr.shipped_differences(audited, shipped)))
 
     def test_a_missing_own_picture_is_refused_naming_it(self):
         self.give_picture("art/portraits/gone.png", make=False)

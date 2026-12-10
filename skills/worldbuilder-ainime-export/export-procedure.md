@@ -101,6 +101,7 @@ The built archive and its record stay out of git: the release command writes the
 - [ ] `artStyle.sprite.clothingRules`, when the world has world-wide costume rules, is a string array with one rule per entry.
 - [ ] Negative prompts are written knowing that image models without negative-prompt support ignore them.
 - [ ] Sprite prompts do not reference other characters, and location prompts do not reference other locations.
+- [ ] Every sprite expression, and every set's `baseImage`, holds the path of a drawn picture that exists in the project. A generation prompt that stood in an expression while the pictures were drawn is replaced by the picture's path first: the release command packs the file a path names and refuses a path with no file.
 
 ---
 
@@ -229,7 +230,7 @@ Every export, for a full world as for a quick world, passes the audit in standar
 
   The first command stores the report in the same `audit/` folder, opening with the digest of the file it read. `check-model` exits with status 1 and names each finding that has no disposition. Dispositions go in `audit/dispositions.json`, keyed by the finding's first quoted text, one full sentence each.
 
-The audit passes when the script report shows no failure and the model report is current for the file's digest, with every finding fixed or carrying a recorded disposition. Record both reports and the dispositions in the Export item. A failure in either part blocks the build. The release command's `build` (section 7) runs the same two parts on the world file again, so a world that has not passed them is never packed.
+The audit passes when the script report shows no failure and the model report is current for the file's digest, with every finding fixed or carrying a recorded disposition. Record both reports and the dispositions in the Export item. A failure in either part blocks the build. The release command's `build` (section 7) runs the script check on the world file again with the settings file (`config.json`) alone, and checks that the model read is current for the file's digest, so a world that has not passed them is never packed. The run of the script check with `--patterns`, `--segments` or another settings file stays a manual step: the build does not repeat it.
 
 ---
 

@@ -37,7 +37,10 @@ Usage:
 Every picture field of a world file is a slot; its address comes from its place in the world, never from the source
 file's name:
     sprites/<character>/<sprite set>/<expression>.png    (a set's base picture uses its neutral's address)
-    locations/<location entry name>.png
+    locations/<location slug>.png    (the entry name when it is plain, letters, digits, dots, hyphens and underscores; any other name
+                                      has each run of other characters turned into one hyphen, its case kept and a leading or
+                                      trailing hyphen dropped, so "Blood Day" is locations/Blood-Day.png; two entry names that
+                                      give one slug are refused, naming both)
     menu/background.png    menu/thumbnail.png
     style/<portion>.png    (a style reference, kind `style`: always packed inside the archive, never linked)
 
@@ -103,8 +106,8 @@ already holds an asset reference is carried unchanged, and the manifest's missin
 that has no packed file.
 Output is non-destructive for `build`: an existing release file is refused, never overwritten. `publish` removes only
 the folder of the tag it has just published and checked. Needs Pillow (WebP conversion and
-the PNG metadata count) and huggingface_hub (the only user of that package), and for tag-source, git and the GitHub
-command-line tool. Install: python -m pip install --user huggingface_hub Pillow
+the PNG metadata count) and huggingface_hub (the only user of that package: a packed `build` and `tag-source` do not
+import it, and need Pillow only), and for tag-source, git and the GitHub command-line tool. Install: python -m pip install --user huggingface_hub Pillow
 """
 from __future__ import annotations
 
@@ -1395,6 +1398,9 @@ def shipped_differences(audited: dict, shipped: dict) -> list[str]:
                 sub = f"{path}.{k}" if path else k
                 if k in drop and k not in b:
                     continue
+                if k == "image" and k not in a and path.startswith("characters[") and "." not in path and k in b \
+                        and b[k] == ((b.get("spriteSets") or [{}])[0].get("expressions") or {}).get("neutral"):
+                    continue   # no `image` key: the build gives the character the first set's neutral
                 if k not in a or k not in b:
                     problems.append(f"{sub}: present only in the {'audited' if k in a else 'shipped'} file")
                 else:
@@ -1442,10 +1448,10 @@ def audit_shipped(game_dir: Path, shipped: bytes, config: dict, game: str, label
 
 
 def write_package_report(game_dir: Path, archive: Path, exported_at: str, audited: bytes, gate: Gate, sprite_sources,
-                         shipped, now) -> Path:
+                         shipped, now, own_pictures=None) -> Path:
     """audit/<UTC timestamp>-package.txt, a new file: the archive's name, the export time, the digests of the audited
     and the shipped world file, the name and digest of each accepted report and, per character, the source picture
-    of every sprite."""
+    of every sprite and of the character's own picture (`own_pictures`: name -> the path its `image` names)."""
     import audit_world
     data, report = shipped
     lines = [f"archive: {archive.name}", f"exported-at: {exported_at}", f"world-file-sha256: {audit_world.sha256(audited)}"]
@@ -1461,6 +1467,7 @@ def write_package_report(game_dir: Path, archive: Path, exported_at: str, audite
             lines.append(f"  {name}: no sprites")
         for set_name, expressions in sets.items():
             lines += [f"  {name} / {set_name} / {expression}: {source}" for expression, source in expressions.items()]
+    lines += [f"  {name} / image: {source}" for name, source in (own_pictures or {}).items()]
     return audit_world.write_new(Path(game_dir) / "audit" / f"{audit_world.stamp(now)}-package.txt",
                                  "\n".join(lines) + "\n", numbered=True)
 
@@ -1546,6 +1553,8 @@ def build_release(world_dir, content, pictures, tag=None, now=None, characters=N
 
     sprite_sources = {c.get("name"): {s["name"]: dict(s["expressions"]) for s in c.get("spriteSets", [])}
                       for c in world.get("characters", [])}
+    own_pictures = {c.get("name"): c["image"] for c in world.get("characters", [])
+                    if isinstance(c.get("image"), str) and c["image"] and not c["image"].startswith(PREFIX)}
     audited_world = json.loads(audited.decode("utf-8"))
     out_dir.mkdir(parents=True, exist_ok=True)
     entries, conversions, by_key = [], [], {}
@@ -1612,7 +1621,7 @@ def build_release(world_dir, content, pictures, tag=None, now=None, characters=N
     if problems:
         out.unlink(missing_ok=True)
         raise ReleaseError("the release file failed its check and was removed:\n  " + "\n  ".join(problems))
-    write_package_report(game_dir, out, manifest["exportedAt"], audited, gate, sprite_sources, (shipped, shipped_report), when)
+    write_package_report(game_dir, out, manifest["exportedAt"], audited, gate, sprite_sources, (shipped, shipped_report), when, own_pictures)
     if subset:
         return out
     commit, changed = git_state(world_dir)
@@ -2246,7 +2255,7 @@ def main(argv=None, environ=None, make_client=None, fetch=None) -> int:
         t.add_argument("--tag", required=True)
     a = p.parse_args(argv)
     try:
-        check_dependencies(hub=not (a.cmd == "build" and a.pictures == "packed"))
+        check_dependencies(hub=a.cmd not in ("tag-source",) and not (a.cmd == "build" and a.pictures == "packed"))
     except ReleaseError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
