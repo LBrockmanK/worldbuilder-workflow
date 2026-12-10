@@ -203,7 +203,8 @@ def load_lorebook(path: Path) -> list[dict]:
 def load_lorebooks(value, src: Path, wdir: Path) -> tuple[list[dict], list[str]]:
     """The entries of the configuration's "lorebook": one file name (a string) or a list of file names. A name that
     starts with `worlds/<name>/` is a path inside the world folder (that prefix dropped), as for an extracted
-    embedded-lore file; any other name is a file name in the source folder.
+    embedded-lore file. Any other name is a file name: the single-string form reads it from the source folder only;
+    a list name is read from the source folder, else from the world folder, and is refused when both folders hold it.
     The books load in order and their entries concatenate. A title or derived id present in two books fails the build
     naming both books. The report lines name each book and its entry count (none for the single-string form)."""
     if isinstance(value, str):

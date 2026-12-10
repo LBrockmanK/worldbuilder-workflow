@@ -1481,8 +1481,9 @@ def build_release(world_dir, content, pictures, tag=None, now=None, characters=N
 
     Before anything is written the world file must carry the export standard's required fields, must not be stale
     against the art settings' locations block, and must pass the script audit and the model read as it ships; the
-    shipped file is audited again and may differ from the audited one only by the audit-only keys and the picture
-    references. `characters` (ids) and `locations` (slugs) cut a small package for a trial import: always packed,
+    shipped file is audited again and may differ from the audited one only by the audit-only keys, the picture
+    references and, for a character whose audited file has no `image`, a shipped `image` equal to the first sprite
+    set's neutral. `characters` (ids) and `locations` (slugs) cut a small package for a trial import: always packed,
     given no tag, written to exports/trial/ with no record file, and audited as cut. `unconverted` packs each
     picture's own bytes (a packed build only). A new file in the game's audit folder records the build."""
     world_dir = Path(world_dir)
@@ -1602,8 +1603,9 @@ def build_release(world_dir, content, pictures, tag=None, now=None, characters=N
         shipped = audit_bytes(world)  # exactly the bytes of the archive's world file
         differences = shipped_differences(audited_world, world)
         if differences:
-            raise ReleaseError("the shipped world file differs from the audited one by more than the audit-only keys and "
-                               "the picture references; nothing was built:\n  " + "\n  ".join(differences[:20]))
+            raise ReleaseError("the shipped world file differs from the audited one by more than the audit-only keys, "
+                               "the picture references and an added `image` equal to the first sprite set's neutral; "
+                               "nothing was built:\n  " + "\n  ".join(differences[:20]))
         shipped_report = audit_shipped(game_dir, shipped, config, game, label.replace("world.json", "world.json as packaged"), when)
         ids = {e["id"] for e in entries}
         manifest = {
