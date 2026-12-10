@@ -1,7 +1,7 @@
 """Tests for export_diff.py: the diff workflow over the versioned world.json.
 
 The project keeps world.json under exports/ainime/ and builds the .sbworld
-archive from it with sbworld_tool.py. export_diff.py reads and writes the
+archive from it with the release command (world_release.py build). export_diff.py reads and writes the
 versioned world.json only and never touches an archive.
 Run: python -m pytest tests/test_export_diff.py
 """

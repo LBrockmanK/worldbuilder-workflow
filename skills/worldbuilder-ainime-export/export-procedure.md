@@ -6,20 +6,29 @@
 
 ## Order of the steps
 
-1. On a re-export, when an `.sbworld` already exists: do the asset preservation steps (section 2) first, so the existing assets are inventoried and carried into `assets/` before anything is built.
-2. Write or edit the project's versioned `exports/ainime/world.json` (see "Updating an Existing Export" in the skill).
+1. On a re-export, when an `.sbworld` already exists: do the picture preservation steps (section 2) first, so the existing pictures are inventoried and kept as picture files in the project before anything is built.
+2. Write or edit the project's versioned `exports/ainime/world.json` (see "Updating an Existing Export" in the skill). Its picture fields are paths to picture files inside the project (see "What the export keeps" below).
 3. Reconcile each character's `baseProfile` with its card (section 5).
 4. Run the pre-flight check (section 1). Every line is pass or fail. A failure blocks the export until resolved.
 5. Run the can-this-ever-fire detection (section 3). It runs only after the pre-flight check passes.
 6. Run the derived-output check (section 6) when the world has `reference/sheets/`.
 7. Run the two-part audit (section 6a) on the final `world.json`.
-8. Build the archive (section 7).
+8. Build the archive with the release command (section 7).
 
 When the export needs condensing, use the adjustment order in section 4, then repeat from step 3.
 
 **Running the plugin's scripts.** The scripts belong to the plugin, not the project. Resolve the plugin root, called `<worldbuilder>`, the way the setup skill's Step 2 does, by the first route that works. Call the working tree the session runs in `<session-root>`. (1) `${CLAUDE_PLUGIN_ROOT}`, when it is set and contains `scripts/sbworld_tool.py`. (2) Otherwise read `~/.claude/plugins/installed_plugins.json` and take the `installPath` of the entry whose key starts with `worldbuilder-workflow@`. That entry is a list of installs: when it holds more than one, take the install whose `projectPath` equals `<session-root>`, and the first otherwise. (3) Otherwise glob `~/.claude/plugins/cache/*/worldbuilder-workflow/*/scripts/sbworld_tool.py` and take the directory two levels above the newest match. If no route resolves, stop and tell the user: "The worldbuilder-workflow plugin is not installed where Claude Code can find it. Run `fleet:setup` at `<session-root>`." Run every script as `python "<worldbuilder>/scripts/<name>.py"` and pass the project's paths explicitly, with `<project-root>` the directory that holds `project/`, `notes/` and `exports/`.
 
-**Running the Quick Worlds audit tool.** The script check and the model read of the audit (section 6a) run from the Quick Worlds repository, not from this plugin. Call a local clone of https://github.com/LBrockmanK/Quick-Worlds `<quick-worlds>`; if the user has none, ask them for its path or to clone it. Call the fleet plugin folder that holds `scripts/role_runner.py` `<fleet>`, resolved the same way as `<worldbuilder>` with the `fleet@` entry of `installed_plugins.json`. Run the tool as `python -I "<quick-worlds>/tools/audit_world.py" ...`.
+**Running the audit tool.** The script check and the model read of the audit (section 6a) run from this plugin: `python -I "<worldbuilder>/scripts/audit_world.py" ...`, with the commands `script`, `model-read` and `check-model`. Call the fleet plugin folder that holds `scripts/role_runner.py` `<fleet>`, resolved the same way as `<worldbuilder>` with the `fleet@` entry of `installed_plugins.json`.
+
+**What the export keeps.** A project's export is these files, all under version control:
+
+- `exports/ainime/world.json`, the world file. Every picture field (a sprite expression, a sprite set's `baseImage`, a location's `url`, `mainMenuBackground`, `mainMenuBackgroundThumbnail`, a character's own `image` and each `artStyle.<portion>.style_reference`) holds a path, relative to the project root, to a picture file inside the project, for example `exports/ainime/assets/<name>.png`. The world file holds no `asset://` reference and the project keeps no `manifest.json` and no asset ids: the release command writes both when it builds.
+- `exports/ainime/config.json`, beside the world file: `segments` (the three day segment names, standard 1 in `standards.md`) and any `audit` settings (the waived checks with their reasons, the known names, the phrase lists). The audit tool and the release command read it from there.
+- `release.json` at the project root, the release settings. A project that has no host needs only a name and one content version, for example `{"name": "My-World", "contents": {"main": {"world_file": "exports/ainime/world.json"}}}`. `release-procedure.md` describes the rest of the file.
+- The picture files the world file names, usually in `exports/ainime/assets/`.
+
+The built archive and its record stay out of git: the release command writes them under `exports/releases/<tag>/`, and a subset package for a trial import under `exports/trial/`. The audit reports of the world file are written to `exports/ainime/audit/`, which the project keeps under version control with the world file.
 
 **Calendar year length.** In every check below, the calendar year is `len(calendarConfig.seasons) × calendarConfig.daysPerSeason` for the world's own `calendarConfig`. Never assume a fixed number of days.
 
@@ -95,16 +104,16 @@ When the export needs condensing, use the adjustment order in section 4, then re
 
 ---
 
-## 2. Asset preservation (re-export only)
+## 2. Picture preservation (re-export only)
 
-An existing `.sbworld` holds generated assets (location images, character sprites). A re-export must carry forward every existing asset that is not being deliberately replaced. The archive's `manifest.json` lists every bundled asset by `id`, `path`, `mime` and `kind`.
+An existing `.sbworld` holds generated pictures (location images, character sprites). A re-export must carry forward every existing picture that is not being deliberately replaced. The project keeps those pictures as files and names each one by its path in the world file; the archive's own `manifest.json` lists every bundled asset by `id`, `path`, `mime` and `kind`, and the release command writes a new one at every build.
 
-- [ ] Inventory the existing assets before rebuilding: `python "<worldbuilder>/scripts/sbworld_tool.py" extract <archive> --into exports/ainime/extract-<name>/` unpacks `world.json`, `manifest.json` and `assets/` into a new folder. Keep the `extract-` prefix: the project's `.gitignore` ignores only folders named `exports/ainime/extract-*/`, so a folder named otherwise would show up to git.
-- [ ] Carry forward all `location`-kind assets unless the location was removed or its image is being regenerated.
-- [ ] Carry forward the pictures of every location set (9:16 and 1:1 beside 16:9). How a set is stored, and its manifest kind, are unverified, so check the asset count per set.
-- [ ] Carry forward all `character_sprite`-kind assets unless the sprite is being replaced.
-- [ ] The export writes the three Style Reference Images from the world's authored `artStyle.<portion>.style_reference` paths (`background`, `sprite`, `vnScene`), each packed as manifest kind `style_reference`. Carry forward a `style_reference`-kind asset of the old archive only for a portion whose picture the world does not name, unless that reference is being replaced.
-- [ ] Verify the asset count in the rebuilt `manifest.json`: old count, minus removals, plus additions.
+- [ ] Inventory the existing pictures before rewriting the world file: `python "<worldbuilder>/scripts/sbworld_tool.py" extract <archive> --into exports/ainime/extract-<name>/` unpacks `world.json`, `manifest.json` and `assets/` of an archive into a new folder, so its world file and pictures can be read or taken. It leads to no build: to keep a picture, copy its file into the project's pictures folder and write that path in the world file. Keep the `extract-` prefix: the project's `.gitignore` ignores only folders named `exports/ainime/extract-*/`, so a folder named otherwise would show up to git. `sbworld_tool.py prune` removes from an extracted layout the assets that its world file no longer references.
+- [ ] Carry forward the picture files of all locations unless the location was removed or its picture is being regenerated.
+- [ ] Carry forward the pictures of every location set (9:16 and 1:1 beside 16:9). How a set is stored, and its manifest kind, are unverified, so check the picture count per set.
+- [ ] Carry forward the picture files of all character sprites unless the sprite is being replaced.
+- [ ] The export writes the three Style Reference Images from the world's authored `artStyle.<portion>.style_reference` paths (`background`, `sprite`, `vnScene`), each packed as manifest kind `style_reference`. Carry forward the `style_reference`-kind picture of the old archive only for a portion whose picture the world does not name, unless that reference is being replaced.
+- [ ] Verify the asset count in the built archive's `manifest.json`: old count, minus removals, plus additions.
 - [ ] Use the project's versioned `world.json` as the source of truth, never the copy inside an old archive.
 
 ---
@@ -205,31 +214,33 @@ A world with no `reference/sheets/` folder skips this step. The step is not a pr
 
 Every export, for a full world as for a quick world, passes the audit in standard 12 in `standards.md` before the archive is built. Run it on the final `world.json`, after the pre-flight check, the can-this-ever-fire detection and the derived-output check. A world edit made to fix a finding makes earlier reports stale, so run both parts again after it.
 
-- **Part 1, script check.** A script reads `world.json` and reports pass or fail for each check in standard 12, naming the field and the offending text. The Quick Worlds tool runs it on every world; a quick world names its world and game, and a full world gives its world file. For a full world:
+- **Part 1, script check.** A script reads `world.json` and reports pass or fail for each check in standard 12, naming the field and the offending text. The plugin's audit tool runs it on every world; it takes a world file by path (`--file`) or a world folder with a game (`--world <world folder> [--game <game>]`). For a full world:
   ```bash
-  python -I "<quick-worlds>/tools/audit_world.py" script --file "<project-root>/exports/ainime/world.json" --segments <the three names from calendarConfig.daySegments> [--patterns "<file of exact strings to flag, one per line>"]
+  python -I "<worldbuilder>/scripts/audit_world.py" script --file "<project-root>/exports/ainime/world.json" [--segments <the three names from calendarConfig.daySegments>] [--patterns "<file of exact strings to flag, one per line>"]
   ```
 
-  `--patterns` is optional; use it to name the card-text strings the world strips (standard 4), because a full world has no fix list. A full world normally has no `config.json` beside its world file, so the tool uses its defaults; the colour check then covers the world file's own cast. The tool exits with status 1 when a check fails and writes a new timestamped report to the `audit/` folder beside the world file.
+  `--patterns` is optional; use it to name the card-text strings the world strips (standard 4), because a full world has no fix list. The tool reads the three segment names and any `audit` settings from the `config.json` beside the world file (`--config` names another file), and `--segments` overrides the names; with no `config.json` it uses its defaults, and the colour check then covers the world file's own cast. The tool exits with status 1 when a check fails and writes a new timestamped report to the `audit/` folder beside the world file.
 - **Part 2, model read.** A model reads the whole world file and reports contradictions and references to information the file does not hold. It edits nothing. The tool runs it, then checks the pass condition:
 
   ```bash
-  python -I "<quick-worlds>/tools/audit_world.py" model-read --file "<project-root>/exports/ainime/world.json" --fleet "<fleet>"
-  python -I "<quick-worlds>/tools/audit_world.py" check-model --file "<project-root>/exports/ainime/world.json"
+  python -I "<worldbuilder>/scripts/audit_world.py" model-read --file "<project-root>/exports/ainime/world.json" --fleet "<fleet>"
+  python -I "<worldbuilder>/scripts/audit_world.py" check-model --file "<project-root>/exports/ainime/world.json"
   ```
 
   The first command stores the report in the same `audit/` folder, opening with the digest of the file it read. `check-model` exits with status 1 and names each finding that has no disposition. Dispositions go in `audit/dispositions.json`, keyed by the finding's first quoted text, one full sentence each.
 
-The audit passes when the script report shows no failure and the model report is current for the file's digest, with every finding fixed or carrying a recorded disposition. Record both reports and the dispositions in the Export item. A failure in either part blocks the build.
+The audit passes when the script report shows no failure and the model report is current for the file's digest, with every finding fixed or carrying a recorded disposition. Record both reports and the dispositions in the Export item. A failure in either part blocks the build. The release command's `build` (section 7) runs the same two parts on the world file again, so a world that has not passed them is never packed.
 
 ---
 
 ## 7. Build
 
-Build the archive from three inputs: `world.json`, `manifest.json` and the `assets/` folder. All three are versioned. The built `.sbworld` archive is the one build output that stays out of git.
+Build the archive with the release command. It is the only builder of the `.sbworld` format. It reads the world file and the picture files the world file names, and needs the project's `release.json` and the `config.json` beside the world file (see "What the export keeps"). The built `.sbworld` archive is the one build output that stays out of git.
 
 ```bash
-python "<worldbuilder>/scripts/sbworld_tool.py" build --world "<project-root>/exports/ainime/world.json" --manifest "<project-root>/exports/ainime/manifest.json" --assets "<project-root>/exports/ainime/assets"
+python "<worldbuilder>/scripts/world_release.py" build --world "<project-root>" --content main --pictures packed --tag <tag>
 ```
 
-If a flag such as `--update-counts` or `--accept-missing` corrects the manifest, the tool also writes the corrected `manifest.json` back, so the versioned file matches the archive. The build strips the audit-only `kind` and `justification` keys from each `storyTriggers` entry it packs (standard 2 in `standards.md`), so the shipped `world.json` differs from the audited file only by those keys; the versioned file keeps them. The default archive name comes from a sanitized `worldName` and lands beside the manifest. The tool refuses to overwrite an existing archive, writes the stored (uncompressed) form the platform requires, and checks the manifest against the asset files. Read `--help` for the flags that record recomputed counts.
+`--content` names the content version in `release.json`, and the tag names the folder: the archive lands in `<project-root>/exports/releases/<tag>/`, with a record file beside it. Add `--unconverted` to pack each picture as it is, with its own bytes and type; without it each picture is converted to WebP. The command refuses an existing output and never overwrites one.
+
+Before it writes anything, `build` runs the audit gate. It refuses a world file that lacks the export standard's required fields (a `settingSummary`, and for a full-body world the `stage` block's `mode`, `spriteFraming` and `spriteShape`), a world file that is stale against the art settings' `locations` block, and a world file that has not passed both audit parts (section 6a) as the file stands on disk. The build then packs each picture the world file names, turns each path into an `asset://` reference, writes the manifest and the stored (uncompressed) zip the platform requires, and checks the archive. It strips the audit-only `kind` and `justification` keys from each `storyTriggers` entry and the audit-only `cardId` key from each character (standard 2 in `standards.md`), asserts that the shipped file differs from the audited one only by those keys and the picture references, and runs the script audit again on the shipped bytes. A new file in `exports/ainime/audit/` then records the archive's name, the digests of both files, the accepted reports and the source picture of each sprite. `release-procedure.md` describes the subset packages for a trial import, the settings of a world with no host, and the packing options.
