@@ -579,3 +579,40 @@ class CarriedReference(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LocationNames(Base):
+    """A location entry name that is not plain keeps its name in the world file; its picture address is made from it."""
+
+    def test_a_linked_address_replaces_each_run_of_other_characters_with_one_hyphen(self):
+        world = {"locations": {"Day": [{"name": "kalatath_blood day", "url": "art/locations/a.png"},
+                                       {"name": "Blood Day", "url": "art/locations/b.png"},
+                                       {"name": "  odd --  name!! ", "url": "art/locations/c.png"},
+                                       {"name": "foyer_day", "url": "art/locations/d.png"}]}}
+        addresses = [s.address for s in wr.picture_slots(world)]
+        self.assertEqual(addresses, ["locations/kalatath_blood-day.png", "locations/Blood-Day.png",
+                                     "locations/odd----name.png", "locations/foyer_day.png"])
+
+    def test_two_names_giving_one_address_are_refused_naming_both(self):
+        world = {"locations": {"Day": [{"name": "Blood Day", "url": "a.png"}, {"name": "Blood  Day", "url": "b.png"}]}}
+        with self.assertRaises(wr.ReleaseError) as cm:
+            wr.picture_slots(world)
+        self.assertIn("'Blood Day'", str(cm.exception))
+        self.assertIn("'Blood  Day'", str(cm.exception))
+
+    def test_an_address_still_not_plain_is_refused(self):
+        with self.assertRaises(wr.ReleaseError):
+            wr.picture_slots({"locations": {"Day": [{"name": "!!!", "url": "a.png"}]}})
+
+    def test_a_packed_build_packs_a_location_named_blood_day(self):
+        art_path = self.wdir / "art.json"
+        art = json.loads(art_path.read_text(encoding="utf-8"))
+        del art["locations"]  # no locations block: the stale check has nothing to compare
+        art_path.write_text(json.dumps(art), encoding="utf-8")
+
+        def rename(w):
+            w["locations"]["Morning"][0]["name"] = "Blood Day"
+        self.write_world(rename)
+        z, manifest, world = self.open(self.build())
+        self.assertEqual(world["locations"]["Morning"][0]["name"], "Blood Day")
+        self.assertEqual(manifest["missingAssets"], 0)

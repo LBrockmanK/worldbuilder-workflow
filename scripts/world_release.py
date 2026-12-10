@@ -202,6 +202,15 @@ def check_component(value, what: str) -> str:
     return value
 
 
+def location_slug(name) -> str:
+    """The address part of a location entry name: each run of characters outside the plain set becomes one hyphen,
+    the case is kept and a leading or trailing hyphen is dropped. A plain name gives itself."""
+    if isinstance(name, str) and COMPONENT.match(name) and name not in (".", ".."):
+        return name
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", name if isinstance(name, str) else "").strip("-")
+    return check_component(slug, f"the location entry name {name!r} as an address")
+
+
 def character_slug(character: dict) -> str:
     card = character.get("cardId")
     if card:
@@ -465,11 +474,16 @@ def picture_slots(world: dict, base: Path | None = None) -> list[Slot]:
             if s.get("baseImage"):
                 add("sprite", f"sprites/{slug}/{set_name}/neutral.png", s["baseImage"],
                     ("characters", ci, "spriteSets", si, "baseImage"), "character_sprite")
+    location_names: dict[str, str] = {}  # address part -> the entry name that gave it
     for seg, entries in world.get("locations", {}).items():
         for i, e in enumerate(entries):
-            name = check_component(e.get("name"), "a location entry name")
+            name = e.get("name")
+            slug = location_slug(name)
+            if location_names.setdefault(slug, name) != name:
+                raise ReleaseError(f"the location entry names {location_names[slug]!r} and {name!r} give one address, "
+                                   f"locations/{slug}.png")
             if e.get("url"):
-                add("location", f"locations/{name}.png", e["url"], ("locations", seg, i, "url"), "location")
+                add("location", f"locations/{slug}.png", e["url"], ("locations", seg, i, "url"), "location")
     for key, address, asset_kind in (("mainMenuBackground", "menu/background.png", "main_menu_background"),
                                      ("mainMenuBackgroundThumbnail", "menu/thumbnail.png", "main_menu_thumbnail")):
         if world.get(key):
@@ -538,11 +552,14 @@ def redact(text: str, secrets) -> str:
     return out
 
 
-def check_dependencies(importer=None) -> None:
-    """Refuse, printing the install line, when huggingface_hub or Pillow cannot be imported."""
+def check_dependencies(importer=None, hub: bool = True) -> None:
+    """Refuse, printing the install line, when Pillow or (with `hub`) huggingface_hub cannot be imported. A packed
+    build does not use the host, so it asks for Pillow only."""
     importer = importer or importlib.import_module
     missing = []
     for module, package in (("huggingface_hub", "huggingface_hub"), ("PIL", "Pillow")):
+        if module == "huggingface_hub" and not hub:
+            continue
         try:
             importer(module)
         except ImportError:
@@ -2229,7 +2246,7 @@ def main(argv=None, environ=None, make_client=None, fetch=None) -> int:
         t.add_argument("--tag", required=True)
     a = p.parse_args(argv)
     try:
-        check_dependencies()
+        check_dependencies(hub=not (a.cmd == "build" and a.pictures == "packed"))
     except ReleaseError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

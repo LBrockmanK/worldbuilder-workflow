@@ -3734,3 +3734,18 @@ def test_a_real_archive_round_trips_through_extract_and_the_writer(tmp_path):
             assert a.read(name) == b.read(name)
         assert sorted((i.filename, i.CRC, i.file_size) for i in a.infolist()) == \
             sorted((i.filename, i.CRC, i.file_size) for i in b.infolist())
+
+
+def test_a_packed_build_needs_no_hub_package(world, capsys, monkeypatch):
+    real = wr.importlib.import_module
+
+    def missing(name, *a, **k):
+        if name == "huggingface_hub":
+            raise ImportError("no such package")
+        return real(name, *a, **k)
+    monkeypatch.setattr(wr.importlib, "import_module", missing)
+    wr.main(["build", "--world", str(world / "nowhere"), "--content", "x", "--pictures", "packed", "--tag", "v1"], environ={})
+    assert "huggingface_hub" not in capsys.readouterr().err
+    assert wr.main(["build", "--world", str(world / "nowhere"), "--content", "x", "--pictures", "linked", "--tag", "v1"],
+                   environ={}) == 1
+    assert "huggingface_hub" in capsys.readouterr().err
