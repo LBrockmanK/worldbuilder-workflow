@@ -249,8 +249,8 @@ class Settings:
         """The pattern of one cited source path."""
         if self._source_re is None:
             body = r"[^\s;|)]+"
-            # the suffix ends a citation only where the next character cannot continue a file name
-            self._source_re = re.compile(re.escape(self.source_prefix) + body + re.escape(self.source_suffix) + r"(?![\w.\-/])")
+            # the suffix ends a citation only at the end of the text, at whitespace or at a character that closes a citation
+            self._source_re = re.compile(re.escape(self.source_prefix) + body + re.escape(self.source_suffix) + r"(?![^\s;|),\]」、。])")
         return self._source_re
 
     @property
@@ -635,8 +635,18 @@ def remove_lines(list_path, line_numbers, reason, settings):
     _tidy_discrepancy_table(kept)
     why = (lambda n: reason.get(n, "removed")) if isinstance(reason, dict) else (lambda n: reason)
     # the record first: if it cannot be written, the list still holds every line
+    rf = removed_file(p)
+    old_record = rf.read_bytes() if rf.exists() else None
     _append_removed(p, ["- removed (%s): %s\n" % (why(n), l) for n, l in zip(drop, removed)])
-    p.write_text("\n".join(kept) + "\n", encoding="utf-8", newline="\n")
+    try:
+        p.write_text("\n".join(kept) + "\n", encoding="utf-8", newline="\n")
+    except BaseException:
+        # the list could not be rewritten: put the Removed file back as it was
+        if old_record is None:
+            rf.unlink(missing_ok=True)
+        else:
+            rf.write_bytes(old_record)
+        raise
     return removed
 
 

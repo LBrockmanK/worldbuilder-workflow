@@ -962,7 +962,7 @@ class RulesModuleTests(Fixture):
         self.assertIn("rulings", str(caught.exception))
 
     def test_a_rulings_mapping_needs_row_id_keys_and_non_negative_whole_numbers(self):
-        for bad in ("{'DOOO1': 1}", "{'D0001': -1}", "{'D1': 1}", "{'D0001': 1.5}", "{'D0001': True}"):
+        for bad in ("{'DOOO1': 1}", "{'D0001': -1}", "{'D1': 1}", "{'D0001': 1.5}", "{'D0001': True}", "{'P0001': 1}", "{'F0001': 1}", "{'O0001': 1}", "{'C0001': 1}"):
             with self.subTest(bad):
                 with self.assertRaises(cs.RulesError) as caught:
                     self.use_rules("def rulings(world_root, sheet_name):\n    return %s\n" % bad)

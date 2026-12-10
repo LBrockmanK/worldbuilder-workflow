@@ -60,6 +60,7 @@ _MARK = re.compile(r"\[batch ([0-9-]+), lower confidence\]")
 _SOURCE = re.compile(r"\(source: ([^)]*)\)")
 _BATCH = re.compile(r"^(Launch|Sweep) batch (\S+)")
 _ID = re.compile(r"[PFOCD]\d{4}")
+_CONTRADICTION_ID = re.compile(r"D\d{4}")
 
 _DATE_MONTH = re.compile(r"(\d+)\s*月")
 _NUMERIC_VALUE = re.compile(r"^[\d\s,./:%年月日時分秒-]+$")
@@ -704,9 +705,9 @@ class Context:
         if not self._rule("rulings"):
             return {}
         got = self._call("rulings", self.root, name)
-        if not isinstance(got, dict) or not all(isinstance(k, str) and _ID.fullmatch(k) and isinstance(v, int) and not isinstance(v, bool) and v >= 0
+        if not isinstance(got, dict) or not all(isinstance(k, str) and _CONTRADICTION_ID.fullmatch(k) and isinstance(v, int) and not isinstance(v, bool) and v >= 0
                                                 for k, v in got.items()):
-            raise self._shape("rulings", "a dictionary from a row id (such as D0001) to a question number, a whole number of 0 or more")
+            raise self._shape("rulings", "a dictionary from a Contradictions row id (such as D0001) to a question number, a whole number of 0 or more")
         return dict(got)
 
     def sheet_checks(self, sheet_path, name, ex):

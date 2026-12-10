@@ -454,6 +454,39 @@ class FixWaveQuoteTests(unittest.TestCase):
         self.assertEqual(cq.cited_sources('raw/a.txt.bak raw/b.txtx raw/c.txt; raw/d.txt) raw/e.txt', s),
                          ['raw/c.txt', 'raw/d.txt', 'raw/e.txt'])
 
+    def test_only_the_end_of_text_whitespace_or_a_closer_ends_a_citation_at_the_suffix(self):
+        s = cq.Settings(source_suffix='.txt')
+        for tail in ('+backup', '=old', '#fragment', '.bak', 'x', '/more', '~'):
+            with self.subTest(tail=tail):
+                self.assertEqual(cq.cited_sources('raw/a.txt' + tail, s), [])
+        for closer in ('', ' x', '\n', ';', '|', ')', ',', ']', '」', '、', '。'):
+            with self.subTest(closer=closer):
+                self.assertEqual(cq.cited_sources('raw/a.txt' + closer, s), ['raw/a.txt'])
+
+    def test_a_failed_list_rewrite_restores_the_removed_file(self):
+        from unittest import mock
+        real = Path.write_text
+
+        def failing(self, *a, **k):
+            if self.name.startswith('Fact list'):
+                raise OSError('disk full')
+            return real(self, *a, **k)
+        for existed in (False, True):
+            with self.subTest(existed=existed), tempfile.TemporaryDirectory() as d:
+                w, p = write_world(d, build())
+                before = p.read_text(encoding='utf-8')
+                rf = cq.removed_file(p)
+                if existed:
+                    rf.write_bytes(b'old record\n')
+                n1 = before.splitlines().index(FACT1) + 1
+                with mock.patch.object(Path, 'write_text', failing), self.assertRaises(OSError):
+                    cq.remove_lines(p, [n1], 'r', cq.Settings.load(w))
+                self.assertEqual(p.read_text(encoding='utf-8'), before)
+                if existed:
+                    self.assertEqual(rf.read_bytes(), b'old record\n')
+                else:
+                    self.assertFalse(rf.exists())
+
     def test_a_source_that_cannot_be_read_is_unreadable_not_a_crash(self):
         with tempfile.TemporaryDirectory() as d:
             w, p = write_world(d, build())
