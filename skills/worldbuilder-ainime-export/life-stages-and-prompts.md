@@ -40,17 +40,19 @@ Life stages describe how the world changes from one in-game year to the next. `y
 
 A world with no year-over-year change omits `yearContexts`.
 
+A year without a row uses the last row, so the last row describes a life that can last, not a one-time event. Near the end of a year the story closes or changes plots that cannot follow into the next row.
+
 ---
 
 ## Prompts (optional)
 
 Per-AI-persona prompt overrides, on the platform's Prompts tab (formerly Custom Prompts). These inject directly into each AI persona's system prompt and take highest priority, overriding any conflicting built-in instructions. Use to customize how the AI writes, what it focuses on, and how it handles the game.
 
-Available personas: Dungeon Master (scene narration, NPC dialogue, player interactions), Arc Manager, Narrative Architect, Relationship Analyst, Cast Analyst, Novelist, Psychoanalyst, VN Director, Volume Synopsis, Bio Compressor, Character Developer, Canon Archivist, Video Director. The Transition Director persona no longer exists.
+Available personas: Dungeon Master (scene narration, NPC dialogue, player interactions), Arc Manager, Narrative Architect, Relationship Analyst, Cast Analyst, Novelist, Psychoanalyst, VN Director, Volume Synopsis, Bio Compressor, Character Developer, Canon Archivist, Video Director, Continuity Clerk, Wardrobe Designer. The Transition Director persona no longer exists.
 
 Overrides are organized into prompt sets: named, switchable collections, of which one is active. The built-in Default set is read-only. The export records only a reference to the active set (`activePromptSet`, e.g. `{ "kind": "default" }`), and `customPrompts` stays empty while the Default set is active. Prompt sets are the builder's customization, not world content: the export does not produce them and leaves `activePromptSet` as it finds it.
 
-Each persona's override is split into sub-sections (System Prompt, Story Cache, User Prompt, Scene opening + scene plan writing, Every turn). The Prompts tab also exposes the generation templates the World Builder itself uses (setting and lore, arc builder, character fields, expression prompts, time lighting, weather, events, life stages, moods and music style, player appearance, the in-game and World Builder character cards, character appearance, clothing rules). Both the sub-sections and the generation-template overrides are stored in `customPrompts` when a user-created set overrides them.
+Each persona's override is split into sub-sections (System Prompt, Story Cache, User Prompt, Scene opening + scene plan writing, Every turn). The Prompts tab also exposes the generation templates the World Builder itself uses (setting and lore, arc builder, character fields, expression prompts, time lighting, weather, events, life stages, moods and music style, player appearance, the in-game and World Builder character cards, character appearance, clothing rules, quick slot and quick slot arcs, location renamer, character heights, sprite set look, art style from images and from a style reference, import sprite adapter, lorebook builder, Risu script cleanser, lore translator, player persona). Both the sub-sections and the generation-template overrides are stored in `customPrompts` when a user-created set overrides them.
 
 The AI is already handling complex instructions — keep custom prompts clear and concise. The only hard constraint is the JSON response schema; everything else (NPC behavior, writing style, pacing, tone) is yours to shape.
 

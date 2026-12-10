@@ -30,7 +30,7 @@ When the export needs condensing, use the adjustment order in section 4, then re
 ### Structural completeness
 
 - [ ] `worldName`, `settingSummary`, `genre`, `inspirations`, `tonalInspirations`, `keyTropesAndThemes`, `communityDescription`, `introText`, `initialStoryArc`, `arcManagerGuidance` and `availableExpressions` are non-empty. A world that deliberately omits an optional field records that in the Export item, and the check passes for that field.
-- [ ] `settingSummary` is detailed. `communityDescription` is a player-facing blurb, not an in-game description. `introText` sets the scene for a new player.
+- [ ] `settingSummary` is detailed and holds at least 20 words (the platform warns below that). `communityDescription` is a player-facing blurb, not an in-game description. `introText` sets the scene for a new player.
 - [ ] `inspirations` and `tonalInspirations` are arrays, one item per source. `keyTropesAndThemes` has 8–12 entries.
 - [ ] `calendarConfig` has `seasons`, `daysPerSeason`, `daysOfWeek` and `daySegments`. `eraReminder` is populated, or blank on purpose for a world with no technology restriction.
 - [ ] `daySegments` match the segment names the world declares (standard 1 in `standards.md`).
@@ -75,7 +75,7 @@ When the export needs condensing, use the adjustment order in section 4, then re
 - [ ] Every lore entry has non-empty `content`, and every entry that fires by keyword (neither `alwaysOn` nor `dice`) has at least one keyword.
 - [ ] `enabled` is explicitly set on every entry.
 - [ ] `availableFromDay` is set on every entry per layer and is at most twice the calendar year length.
-- [ ] Keywords are specific, with no partial-match traps and no multi-word compound keywords that need an unlikely exact match.
+- [ ] Keywords are specific whole words. The platform matches whole words only, so every form an entry needs (singular and plural) is listed. No multi-word compound keywords that need an unlikely exact match.
 
 ### Locations
 
@@ -101,7 +101,9 @@ An existing `.sbworld` holds generated assets (location images, character sprite
 
 - [ ] Inventory the existing assets before rebuilding: `python "<worldbuilder>/scripts/sbworld_tool.py" extract <archive> --into exports/ainime/extract-<name>/` unpacks `world.json`, `manifest.json` and `assets/` into a new folder. Keep the `extract-` prefix: the project's `.gitignore` ignores only folders named `exports/ainime/extract-*/`, so a folder named otherwise would show up to git.
 - [ ] Carry forward all `location`-kind assets unless the location was removed or its image is being regenerated.
+- [ ] Carry forward the pictures of every location set (9:16 and 1:1 beside 16:9). How a set is stored, and its manifest kind, are unverified, so check the asset count per set.
 - [ ] Carry forward all `character_sprite`-kind assets unless the sprite is being replaced.
+- [ ] Carry forward all `style_reference`-kind assets (the three Style Reference Images) unless a reference is being replaced.
 - [ ] Verify the asset count in the rebuilt `manifest.json`: old count, minus removals, plus additions.
 - [ ] Use the project's versioned `world.json` as the source of truth, never the copy inside an old archive.
 
@@ -122,7 +124,7 @@ Run after the pre-flight check passes. It finds content that will never reach th
 - Proper nouns that are not character names, location names or terms introduced in the opening arc.
 
 *Fires too often (WARNING):*
-- Keywords that are common English words or substrings of common words (for example, "art" matches "start", "heart" and "part").
+- Keywords that are common English words. The platform matches whole words only, so a keyword no longer fires inside a longer word. A missing plural or other form (`dragon` without `dragons`) is the usual cause of an entry that fires too seldom.
 - Keywords shorter than 4 characters.
 
 *Timing conflicts (WARNING):*
