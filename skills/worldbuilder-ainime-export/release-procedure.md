@@ -9,7 +9,7 @@
 `scripts/world_release.py` (resolve `<worldbuilder>` as `export-procedure.md` describes) builds one `.sbworld` file from two settings: the content version and the picture mode.
 
 - **Content version:** a name in the world's `release.json`, each with its own built world file. Versions differ in text; they share pictures and the world id.
-- **Picture mode:** `packed` converts each picture to WebP and bundles it in the archive. `linked` points each picture field of a kind listed in `linked_kinds` at a web address and bundles nothing for it; each kind not listed there is packed inside the file as in `packed`. A linked file stays small. Whether an installed world shows a replaced picture at a linked address without a new import is unverified until the pilot's refresh test has run in Ainime.
+- **Picture mode:** `packed` converts each picture to WebP and bundles it in the archive. `linked` points each picture field of a kind listed in `linked_kinds` at a web address and bundles nothing for it; each kind not listed there is packed inside the file as in `packed`. A linked file stays small. Whether an installed world shows a replaced picture at a linked address without a new import is unverified until the pilot's refresh test has run in Ainime. The picture kinds are `sprite`, `location` and `menu`; location set pictures, style reference images, cut-outs and mood reference images are not named kinds, and how the command treats them is unverified.
 
 The command names no world, account or repository. All of that is in `release.json` at the root of the world folder. The settings hold no token.
 

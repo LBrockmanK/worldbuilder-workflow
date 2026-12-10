@@ -50,9 +50,9 @@ Fields are marked **required** or **optional**. Required fields must be present 
 | builder-specified | `calendarConfig.dailyInfluenceCapGain`, `calendarConfig.dailyInfluenceCapLoss` | opt |
 | builder-specified (derived from the world's stakes) | `calendarConfig.influenceMagnitudeTiers` | opt |
 | builder-specified | `calendarConfig.earliestClosePrompts`, `minPromptsBeforeTransition`, `usualMaxPrompts` | opt |
-| builder-specified | `calendarConfig.dailyPlannerDirective` | opt |
+| builder-specified | `dailyPlannerDirective` (top level of the world file) | opt |
 | `project/direction.md` + story arc notes in `notes/` | `yearContexts` | opt |
-| builder-specified (set in the platform's Adventure tab) | `generateSideCharacterOnNewGame`, `randomizedStart`, `romancePair`, `choices`, `quickSlots` | opt |
+| builder-specified (set in the platform's Adventure tab) | `generateSideCharacterOnNewGame`, `randomizedStart`, `romancePair`, `choices`, `quickSlots`, the world's personas (key unverified) | opt |
 | standard 13 in `standards.md` (new worlds) | `stage.mode`, `stage.spriteFraming`, `stage.spriteShape` | opt |
 | `project/direction.md` | `arcManagerGuidance` | opt |
 | intention story notes + event notes in `notes/` | `storyTriggers[]` (including `hiddenFromPlayer`) | opt |
@@ -127,9 +127,9 @@ Read `project/foundation.md` and extract the following. The section names in the
 
 **`calendarConfig.seasons`, `daysPerSeason`, `daysOfWeek`, `daySegments`** — Structural calendar configuration. Season length and day segments follow standard 1 in `standards.md`, which also says where the world declares its segment names. Seasons and day names follow the world's own cycle.
 
-**`calendarConfig.startingYear`** / **`calendarConfig.baseYear`** (optional, integer) — The calendar year Day 1 starts in. Use 1400 for medieval, 3025 for sci-fi, etc. Newer platform builds read `baseYear`; current exports carry both keys with the same value. Write both, and keep them equal.
+**`calendarConfig.startingYear`** / **`calendarConfig.baseYear`** (optional, integer) — The calendar year Day 1 starts in. Use 1400 for medieval, 3025 for sci-fi, etc. A fresh world on the platform carries `baseYear` only. Write `baseYear`. Whether `startingYear` is still read is unverified, so a world that already has both keeps them equal.
 
-**`generateSideCharacterOnNewGame`** (optional, boolean) — The Adventure tab's "AI generate side character" toggle. When `true`, the platform has the AI generate a side character at New Game (how many, and on what basis, is not yet verified against the platform). This is a builder choice, not world content: no note supplies it, and the export never sets it from the notes. A re-export preserves whatever value the existing `.sbworld` holds. The Adventure tab's other New Game options (`randomizedStart`, `romancePair`, `choices` and the quick starts in `quickSlots`) are also saved in the world; they are builder choices too, and a re-export preserves them the same way (`../../docs/target-system.md`, Adventure tab).
+**`generateSideCharacterOnNewGame`** (optional, boolean) — The Adventure tab's "AI generate side character" toggle. When `true`, the platform has the AI generate a side character at New Game (how many, and on what basis, is not yet verified against the platform). This is a builder choice, not world content: no note supplies it, and the export never sets it from the notes. A re-export preserves whatever value the existing `.sbworld` holds. The Adventure tab's other New Game options (`randomizedStart`, `romancePair`, `choices`, the quick starts in `quickSlots` and the world's personas, whose key is unverified) are also saved in the world; they are builder choices too, and a re-export preserves them the same way (`../../docs/target-system.md`, Adventure tab).
 
 ---
 
@@ -141,7 +141,7 @@ Read `calendar.md` (this skill's reference file) for design guidance on weather 
 
 **`calendarConfig.dailyInfluenceCapLoss`** (optional, integer) — Maximum negative influence a character can lose per day. Lower values mean slower relationship decay. Default is 5.
 
-Older exports carry a single `calendarConfig.dailyInfluenceCap` field. Where an existing `.sbworld` still has it alongside the split keys, the split keys take precedence; write the split keys.
+The platform still writes a single `calendarConfig.dailyInfluenceCap` field beside the split keys, in a fresh world as well as in older exports. The split keys take precedence; write the split keys and leave the single key as found.
 
 **`calendarConfig.influenceMagnitudeTiers`** (optional, multi-line string) — The influence magnitude ladder: one rung per line, value first, each naming the kind of act worth that many points in this world. The highest rung is the ceiling the AI cannot pass, and each rung spends that many points of the daily cap. Write the rungs in the world's own terms:
 
@@ -151,9 +151,9 @@ Older exports carry a single `calendarConfig.dailyInfluenceCap` field. Where an 
 ±3: A life-shaping act — saving someone from danger, a deep betrayal of trust
 ```
 
-**Scene-ending guidance** (optional, integers) — `calendarConfig.earliestClosePrompts` (the earliest prompt count at which a scene may close cleanly), `calendarConfig.minPromptsBeforeTransition` (the usual minimum), and `calendarConfig.usualMaxPrompts` (the usual maximum). Platform values in current exports are 6, 10 and 16. Change them only when the world's scenes should run deliberately shorter or longer.
+**Scene-ending guidance** (optional, integers) — `calendarConfig.earliestClosePrompts` (the earliest prompt count at which a scene may close cleanly), `calendarConfig.minPromptsBeforeTransition` (the usual minimum), and `calendarConfig.usualMaxPrompts` (the usual maximum). Platform defaults are 5, 8 and 12, and a fresh world holds those values. Change them only when the world's scenes should run deliberately shorter or longer.
 
-**`calendarConfig.dailyPlannerDirective`** (optional) — Standing rules about daily structure. The platform UI now labels it "Daily Directive": the scene AI sees it at every scene opening as the standing shape of the day, before any day-specific events. The JSON key is unchanged. Examples: "On weekdays, morning and afternoon MUST be classroom lessons. Evenings are free." / "Every day must include at least one scene in the guild hall." / "Weekend days are fully open for character-driven activities."
+**`dailyPlannerDirective`** (optional) — Standing rules about daily structure. It is a top-level key of the world file: a fresh world holds it there, and `calendarConfig` has no such key. The platform UI labels it "Daily Directive", and its help text says the AI reads the rules at the start of each day, before that day's events. Examples: "On weekdays, morning and afternoon MUST be classroom lessons. Evenings are free." / "Every day must include at least one scene in the guild hall." / "Weekend days are fully open for character-driven activities."
 
 **`calendarConfig.weatherPools`** (optional) — Nested object: season → day segment → string array. Each string is a one-line weather description. 10–16 entries per season/segment. The segments must match the project's `daySegments` configuration. Derive from `project/foundation.md` and the world's setting; see `calendar.md` for writing guidance.
 
@@ -235,7 +235,7 @@ frontmatter field, use those values directly as the entry's
 has specified the trigger words. When the field is absent or empty,
 fall back to the derivation rules below.
 
-**Keywords** — Derive from the note's `aliases` frontmatter and any key terms in the note body. Use `+` between words for AND (both must appear together). Single terms are OR with other array entries. Keep keywords specific enough that they only fire when the topic is actually relevant.
+**Keywords** — Derive from the note's `aliases` frontmatter and any key terms in the note body. Use `+` between words for AND (both must appear together). Single terms are OR with other array entries. The platform matches whole words only, ignoring case, so list every form the entry needs (`dragon`, `dragons`); Japanese, Chinese and Korean keywords match anywhere. A Keyword window setting on the Lore tab sets how many recent day segments the engine searches (`../../docs/target-system.md`, Lore tab). Keep keywords specific enough that they only fire when the topic is actually relevant.
 
 **Content** — Summarize the concept note into a precise, dense lore injection. 50 tokens of exact context beats 300 tokens of vague description. Aim for what the AI most needs to know at the moment the topic arises.
 
@@ -279,7 +279,7 @@ For each character note in `notes/`, produce a character record. Process one cha
 
 **`appearance`** (optional) — Used for sprite generation and as context for all in-game AIs. Use the Body section's appearance preamble of the character note verbatim or lightly condensed. Cover species/type and sex if relevant, apparent age and body type, notable features, clothing style. For a long-lived character state the age they appear to be, never their real age (rule in `../worldbuilder-character/card-format.md`).
 
-**`startingInfluence`** (optional, integer) — Initial relationship value for this character, which may be negative (`-10` for a character who starts out hostile to the player). Omit the key to let the platform assign its default; the UI shows the omitted state as "Auto". Never write the string `"Auto"`.
+**`startingInfluence`** (optional, integer) — Initial relationship value for this character, which may be negative (`-10` for a character who starts out hostile to the player). The range is -50 to 100. Omit the key to let the platform assign its default; the UI shows the omitted state as "Auto". Never write the string `"Auto"`.
 
 **`color`** (optional, string) — The character's name color in dialogue, as a Tailwind CSS text-color class of the form `text-<hue>-<shade>`. Pick a hue from the character's own palette (hair, signature garment). The allowed shades, the uniqueness rule and the classes the platform defines are in standard 7 in `standards.md`. Do not write a hex value or a bare color name.
 
@@ -347,7 +347,7 @@ A character may ship with fewer, down to one `default` set. A single-set charact
 
 Add additional states only where they're meaningfully distinct from these (Formal for a character who attends ceremonial occasions; Combat for a fighter, etc.). Do not create states for transient emotional conditions.
 
-The `description` drives art generation context; keep it concrete and consistent with the character's Body preamble. The `expressions.neutral` prompt is the base image generation prompt for that state.
+The `description` drives art generation context, and the story reads each set's `name` and `description` to pick a set for every line (the `default` set is used when it picks none), so it also says when the look fits. Keep it concrete and consistent with the character's Body preamble. The `expressions.neutral` prompt is the base image generation prompt for that state.
 
 ### Expression tier
 
@@ -377,11 +377,11 @@ Read the Art style section of `project/foundation.md`. Translate the plain-langu
 
 **`artStyle.sprite.style_prefix`** / **`style_suffix`** / **`negative_prompt`** (optional) — Same structure for character sprites. Sprite style should be consistent with background style but may have different technical requirements (consistent character proportions). Write the `style_suffix` background text from the Background rule in `expression-standard.md`: a transparent background for cut-out sprites, and one fixed two-colour gradient per set for sprites drawn on a backdrop. The exported text is a derived copy of that rule. Only image models that take a negative prompt use it; the others ignore it.
 
-**`artStyle.sprite.clothingRules`** (optional, string array) — Clothing directives for sprite generation, one rule per array entry (the UI shows one per line). Use them for world-wide costume rules: recognizable silhouettes and color motifs per character, a uniform element a faction always wears, a ban on copying costumes from existing franchises. Derive them from the character notes' Body sections and the foundation document's art style reference.
+**`artStyle.sprite.clothingRules`** (optional, string array) — Clothing directives for sprite generation, one rule per array entry (the UI shows one per line). The platform uses them only when the story generates a portrait for a character it invents; they are not added to every sprite, and canon sprite sets keep their own clothes. Use them for world-wide costume rules for such characters: recognizable silhouettes and color motifs per character, a uniform element a faction always wears, a ban on copying costumes from existing franchises. Derive them from the character notes' Body sections and the foundation document's art style reference.
 
-**`artStyle.sprite.same_character_consistency`** (optional, boolean) — When enabled, appends a same-character consistency line to each sprite prompt to improve visual consistency across expressions.
+**`artStyle.sprite.same_character_consistency`** (optional, boolean) — When enabled, the platform appends "Same character, same background." to expression pictures and to Iterate Sprite, and not to New Sprite, to improve visual consistency across expressions.
 
-**Style Reference Images** (`artStyle.background.style_reference`, `artStyle.sprite.style_reference`, `artStyle.vnScene.style_reference`, each with a `style_reference_enabled` switch) — A picture in the wanted look, sent with every picture of that kind the world draws. They are imported in the platform, and the export does not write them.
+**Style Reference Images** (`artStyle.background.style_reference`, `artStyle.sprite.style_reference`, `artStyle.vnScene.style_reference`, each with a `style_reference_enabled` switch) — A picture in the wanted look, sent with every picture of that kind the world draws. They are imported in the platform, and the export does not write them. Each is an `asset://sandboxWorldAssets/<id>` string whose picture sits in the archive as a WebP with manifest kind `style_reference`; `style_reference_enabled` is written only when the switch is off, and absent means on. A re-export carries these assets forward (`export-procedure.md`, section 2).
 
 **`artStyle.sprite` and emergent characters.** Ainime draws characters it invents during play from the sprite guidance alone. Tune `artStyle.sprite` for them under standard 9 in `standards.md`.
 
@@ -399,9 +399,11 @@ Do not attempt to write `artStyle` content during Wide-phase work — this is a 
 
 Stock locations are optional — when image generation is enabled in-game, the AI creates locations on the fly. Stock locations are used in hybrid mode (AI picks from stock when a match exists, generates when it doesn't) or when image generation is turned off entirely (stock images are the only backgrounds).
 
-**Naming matters.** The location name is the **only thing the AI sees** when choosing a background — make it descriptive. Use underscores to separate words. Include the place, its vibe or details, and optionally a character owner. Examples: `cafe_cozy_morning`, `hidden_shrine_ruins_mistymorning`, `alex_apartment_livingroom_evening`, `rooftop_bar_cityview_evening`. The more descriptive the name, the better the AI matches scenes to locations.
+**Naming matters.** The location name is the **only thing the AI sees** when choosing a background — make it descriptive. Use underscores to separate words. Include the place, its vibe or details, and optionally a character owner. Examples: `cafe_cozy_morning`, `hidden_shrine_ruins_morning_mist`, `alex_apartment_livingroom_evening`, `rooftop_bar_cityview_evening`. The more descriptive the name, the better the AI matches scenes to locations.
 
 `locations` is an object keyed by day segment; each segment holds a list of entries with `name`, `url` and `prompt` (one background image per segment per location). The AI Location Builder can generate location names and image prompts from the world's setting, arcs, characters, and lorebook. It runs iteratively — the first run creates the most essential locations, each subsequent run fills in more niche and atmospheric spots.
+
+A world can also hold location pictures in other shapes (9:16 and 1:1 sets beside the 16:9 one), described in `../../docs/target-system.md` under the Locations tab. How a set is stored is unverified. A re-export keeps every set's pictures.
 
 ---
 
@@ -419,20 +421,21 @@ Three fixed slots triggered by the game engine (not the AI). Author one audio tr
 
 ### Gameplay Moods (optional)
 
-AI-picked moods. The AI chooses the best-fitting mood name each turn from this list. Add as many as you want — more specific moods give the AI richer choices. Each entry has a `category` with one of three values:
+AI-picked moods. The AI chooses the best-fitting mood name each turn from this list. Add as many as you want — more specific moods give the AI richer choices. The player's Jukebox shows each mood's name as a title and its `description` beside the track, so write descriptions that read well to a player as well as steer the selector. Each entry has a `category` with one of three values:
 
 - **`standard`**: Scene music the AI picks by season, time of day, weather, event or story beat. The `description` says when it fits, for example "Outdoor daytime during Spring. Fresh, optimistic."
-- **`ambient`**: Music tied to a place. The `name` starts with `location_` and the `description` names the place and what happens there.
-- **`character_theme`**: One character's signature theme. The `description` names the character and the track. The entry also sets `characterRef` to the character's name and `referenceImage` to `character:<Name>`.
+- **`ambient`**: An atmospheric bed for the world, named `*_ambient` as the platform's Mood Builder names it (`classroom_ambient`). The platform says these are not one per place; the `description` says what setting the bed suits. Whether the engine requires the suffix is unverified.
+- **`character_theme`**: One character's signature theme. The `description` names the character and the track. The entry also sets `characterRef` to the character's name and `referenceImage` to `character:<Name>`. Any mood can carry a `referenceImage`, and the World Builder can link it to the main menu picture, a character or a location picture; the stored form of each link other than the character one is unverified (`../../docs/target-system.md`, Moods tab). A mood can also override the world's music prefix and suffix and hold extra instructions; those keys are unverified.
 
 ---
 
-## Theme (optional)
+## UI tab (optional; formerly Theme)
 
 Visual customization of the game UI. Not world content — purely presentation.
 
 - **Custom Colors** — Primary Accent (borders, glows), Secondary Accent (UI text, labels), textbox gradient colors.
 - **Typography** — custom font for dialogue text. When "Override player font" is on, this font applies to everyone who plays this world.
+- **Stage and text box** — the sprite layout, sprite types, the text box mode (Automatic, Classic or Log) and, for the Portraits layout, a picture size and a frame. Standard 13 sets three of the `stage` keys; the rest are tuned in the platform and preserved on re-export. The stored keys for the text box mode and the Portraits settings are unverified (`../../docs/target-system.md`, UI tab).
 
 ---
 

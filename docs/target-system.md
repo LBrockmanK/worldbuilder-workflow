@@ -25,7 +25,7 @@ All field names below are the exact JSON keys. These fields are produced by `wor
 
 ### Field notes
 
-**`settingSummary`** — The primary always-active context the engine reads for every scene. Should establish where, when, what the community is like, what the player's situation is, and what the overall tone is. Write it as concrete and specific as possible — this is the context the AI reads constantly.
+**`settingSummary`** — The primary always-active context the engine reads for every scene. The World Builder warns that a game cannot start with fewer than 20 words here, and marks it and Genre & Tone as required. Should establish where, when, what the community is like, what the player's situation is, and what the overall tone is. Write it as concrete and specific as possible — this is the context the AI reads constantly.
 
 **`genre`** — Full field label is "Genre & Tone". Not just a genre tag; it is an explicit description for the AI covering primary genre, tonal range (how dark can it go, how light), and content notes.
 
@@ -114,8 +114,9 @@ Set `recurrence: "yearly"` for annual events (festivals, observances), `"weekly"
 - **`generateSideCharacterOnNewGame`** (boolean) — "Invent a side character at New Game".
 - **`randomizedStart`** (object) — "Randomize the opening arc": dice woven through `initialStoryArc`, which may rewrite it. Holds an NPC `pool`, `threatTypes` and `roles`, among other keys; the full shape is not documented here.
 - **`romancePair`** (object) — "Random NPC romance pair": `enabled`, a `pool` and a list of `dynamics`.
-- **`choices`** (object) — How many reply choices the AI writes at the end of every reply, with optional labelled, coloured choice slots. The default is four unlabelled choices "in different directions".
-- **`quickSlots`** (array) — Quick starts: played saves bundled in the world, which the player picks on the new-game screen instead of starting a new story. Each slot holds an `id`, `title`, `description`, `adventureArc`, the player `persona` (`name`, `backstory`, `appearancePrompt`, `nameColor`), `sourcePlayerName`, the `day` and `segment` the save stands at, any characters the story invented (`emergent`, `alsoEmergent`), and `saveRef`, an `asset://` reference to the save file bundled in the archive.
+- **`choices`** (object) — How many reply choices the AI writes at the end of every reply, with optional labelled, coloured choice slots. The default is four unlabelled choices "in different directions". The block also holds a Chaos mode setting: whether it is on at the start, how often a reply ends in cursed choices (once in 2 to 60 turns, default 12) and how many there are (1 to 6, default 3). The stored keys are unverified.
+- **Personas** — The Adventure tab's Personas section lists who a player can be in this world: a portrait, backstory, look and starting text for each. A persona is offered on New story, in chosen quick slots, or kept as a draft, and a character's "Write a persona" saves one with the world. Each is a builder choice the export preserves. The stored key is unverified.
+- **`quickSlots`** (array) — Quick starts, which can also offer their own personas (the key is unverified): played saves bundled in the world, which the player picks on the new-game screen instead of starting a new story. Each slot holds an `id`, `title`, `description`, `adventureArc`, the player `persona` (`name`, `backstory`, `appearancePrompt`, `nameColor`), `sourcePlayerName`, the `day` and `segment` the save stands at, any characters the story invented (`emergent`, `alsoEmergent`), and `saveRef`, an `asset://` reference to the save file bundled in the archive.
 
 "Ignore Opening Story Arc" sits on the same tab; no world key for it was found.
 
@@ -133,13 +134,13 @@ Set `recurrence: "yearly"` for annual events (festivals, observances), `"weekly"
 | `calendarConfig.weatherPools` | Weather Pools | object | `worldbuilder-calendar` → `notes/` (event notes) |
 | `storyTriggers` | Events / Recurring Events | StoryTrigger[ ] | `worldbuilder-calendar` → `notes/` (event notes) |
 | `eventCalendarSummary` | Event Calendar Summary | string | `worldbuilder-calendar` → `notes/` (event notes) |
-| `calendarConfig.startingYear`, `calendarConfig.baseYear` | Starting Year | integer | Builder choice; both keys present, equal |
+| `calendarConfig.startingYear`, `calendarConfig.baseYear` | Starting Year | integer | Builder choice; a fresh world carries `baseYear` only, and whether `startingYear` is still read is unverified |
 | `calendarConfig.dailyInfluenceCapGain` / `dailyInfluenceCapLoss` | Daily Influence Cap (Gain / Loss) | integer | Builder choice (default 5) |
 | `calendarConfig.influenceMagnitudeTiers` | Influence Magnitude Ladder | string (one rung per line) | Builder choice, written in the world's terms |
-| `calendarConfig.earliestClosePrompts` / `minPromptsBeforeTransition` / `usualMaxPrompts` | Scene Ending Guidance | integer | Builder choice (platform values 6 / 10 / 16) |
+| `calendarConfig.earliestClosePrompts` / `minPromptsBeforeTransition` / `usualMaxPrompts` | Scene Ending Guidance | integer | Builder choice (platform defaults 5 / 8 / 12) |
 | `yearContexts` | Life Stages | object keyed `"0"`, `"1"`, … | `project/direction.md` + arc notes; see the export skill's Life Stages section |
 
-> **`dailyPlannerDirective`** — String field, labelled "Daily Directive" in the platform UI. The scene AI sees it at every scene opening as the standing shape of the day (for example, what each day segment is for). Story-level guidance belongs in `arcManagerGuidance`.
+> **`dailyPlannerDirective`** — String field at the top level of the world file (not under `calendarConfig`), labelled "Daily Directive" in the platform UI. The AI reads it at the start of each day, before that day's events, as the standing shape of the day (for example, what each day segment is for). Story-level guidance belongs in `arcManagerGuidance`.
 
 ### Field notes
 
@@ -182,7 +183,7 @@ Set `recurrence: "yearly"` for annual events (festivals, observances), `"weekly"
 }
 ```
 
-**`keywords`** — Array of trigger strings. Comma-separated entries are OR (any one triggers). Use `+` between words for AND (both must appear). Keep keywords specific enough that they only fire when the topic is actually relevant.
+**`keywords`** — Array of trigger strings. Comma-separated entries are OR (any one triggers). Use `+` between words for AND (both must appear). The platform matches whole words only and ignores case, so a keyword `ash` does not fire on "wash", and each form the entry needs (`dragon`, `dragons`) is listed. A Japanese, Chinese or Korean keyword matches anywhere in the text. The Lore tab's Keyword window (the last 2, 3, 4, 6 or 8 day segments; default 3) sets how far back the engine looks, so a keyword said in the Morning keeps its entry in through later segments; its stored key is unverified. Always-on and roll entries ignore the window. Keep keywords specific enough that they only fire when the topic is actually relevant.
 
 **`content`** — The lore text injected into context when keywords match. Aim for precision over length — 50 tokens of exact context beats 300 tokens of unfocused description.
 
@@ -213,7 +214,7 @@ One object per character in the `characters` array.
 | `futureStorySeeds` | Future story ideas | The card's Future Storylines, for the Arc Manager; the Dungeon Master does not receive it; see below |
 | `availableFromDay` | Available Day | Earliest possible introduction day |
 | `spriteSets` | Sprite Sets | Visual states for artwork |
-| `startingInfluence` | Starting Influence | Integer, may be negative; omit for the platform default ("Auto" in the UI) |
+| `startingInfluence` | Starting Influence | Integer from -50 to 100; omit for the platform default ("Auto" in the UI) |
 | `color` | Name Color | Tailwind CSS text-color class string, e.g. `"text-<hue>-<shade>"` |
 
 **`type`** — Mains are optional: a world with only side characters can start. Side characters are written at the same depth as mains. The one difference is that a side character gets no personal story arc until play promotes them: the characters the player spends time with become mains as the game goes on. A main whose `availableFromDay` arrives gets their arc, traits and likes that night.
@@ -249,7 +250,7 @@ Physical description for image generation and LLM reference. Cover: species/type
 ]
 ```
 
-Each sprite set is a named visual state (Casual, Working, Formal, etc.). The `description` guides art generation; the `expressions` object maps each expression name to an image — either a generation prompt (at skill output time) or an `asset://` URL (in the final `.sbworld`). Expression keys must be drawn from the world's `availableExpressions` list.
+Each sprite set is a named visual state (Casual, Working, Formal, etc.). The `description` guides art generation, and the story reads each set's `name` and `description` to pick a set and expression for every line (the `default` set is used when it picks none), so the description says when the look fits; the `expressions` object maps each expression name to an image — either a generation prompt (at skill output time) or an `asset://` URL (in the final `.sbworld`). Expression keys must be drawn from the world's `availableExpressions` list.
 
 | Sprite set field | Type | Purpose |
 |---|---|---|
@@ -318,6 +319,8 @@ Each entry has three fields:
 - **`url`** — Either an asset reference (`asset://sandboxWorldAssets/<uuid>`) for a bundled image registered in `manifest.json` with `kind: "location"`, or empty string `""` when no image is provided (the platform can generate one from `prompt`).
 - **`prompt`** — Optional. A text description of the location used by the platform's built-in AI image generator. Omit when a bundled image is provided. Prompts describe the empty scene only — no people, characters, or figures unless a specific location is deliberately designed to include them. Each prompt is self-contained: describe the location on its own terms without referencing other locations (no "near the blacksmith" or "across from the inn").
 
+**Location sets.** A world can hold the same locations with pictures in more than one shape: 16:9 Desktop always, plus 9:16 Phone and 1:1 Square. Names, prompts and times of day are shared across sets. Play shows the picture from the set closest to the screen's shape, and a place with no picture in that set shows its picture from another set. The story never sees sets. How a set is stored in `world.json` and in the manifest is unverified.
+
 **Narrative location descriptions** belong in `loreEntries`, not the `locations` object. Write a lorebook entry for each major location covering what the place looks like, who uses it, what it means, and one vivid specific detail. The `locations` object is for art assets.
 
 ---
@@ -335,10 +338,12 @@ The Art Style tab configures image generation prompts for backgrounds and charac
 | `artStyle.sprite.style_prefix` | Prefix for all sprite generation prompts |
 | `artStyle.sprite.style_suffix` | Suffix for all sprite prompts |
 | `artStyle.sprite.negative_prompt` | Negative prompt for sprites |
-| `artStyle.sprite.clothingRules` | String array of clothing directives for sprite generation, one rule per entry |
+| `artStyle.sprite.clothingRules` | String array of clothing directives, one rule per entry. The platform uses them when the story generates a portrait for a character it invents; they are not added to every sprite, and clothes a player describes still win. Canon sprite sets keep their own clothes |
 | `artStyle.vnScene` | Object for visual-novel scenes: `enabled` (boolean) and the strings `style_prefix`, `style_suffix`, `negative_prompt`. Standard 10 in `skills/worldbuilder-ainime-export/standards.md` says how to write it |
-| `artStyle.{background,sprite,vnScene}.style_reference` | A Style Reference Image for that kind of picture, sent with every picture of that kind the world draws, in the World Builder and in play. The image model is told to copy only how it is drawn |
-| `artStyle.{background,sprite,vnScene}.style_reference_enabled` | Boolean switch for the matching reference image, so it can stop being sent without being removed |
+| `artStyle.{background,sprite,vnScene}.style_reference` | A Style Reference Image for that kind of picture, sent with every picture of that kind the world draws, in the World Builder and in play. The image model is told to copy only how it is drawn. Stored as an `asset://sandboxWorldAssets/<id>` string; the archive bundles the picture as a WebP under `assets/` with manifest `kind: "style_reference"` |
+| `artStyle.{background,sprite,vnScene}.style_reference_enabled` | Boolean switch for the matching reference image, so it can stop being sent without being removed. Written only when the switch is off (`false`); absent means on |
+
+Gemini, OpenRouter and custom chat endpoints use a Style Reference Image. NovelAI uses it only on V4.5, ComfyUI loads it into a node titled `AinimeStyle`, and NanoGPT and OpenAI image endpoints skip it. The VN scene reference is sent with composed scenes whether or not the VN Scene Generation switch is on, and counts toward the model's maximum reference images.
 
 The Foundation phase produces a **plain-language art style reference** describing the desired visual style, color palette, and reference works. This is translated into prompt-engineering format during export.
 
@@ -372,9 +377,9 @@ The `moods` array configures the world's music. Each entry is either a link to a
 
 **`slot`** — Present only on system moods. Identifies the fixed playback slot.
 
-**`name`** — Snake-case identifier. Convention: `{context}_{descriptive_name}` — e.g. `spring_tenacious_sprout`, `mines_dig_deeper`, `location_bathhouse`, `reina_theme`.
+**`name`** — Snake-case identifier. The Jukebox shows it to the player as a title (`rain_on_the_window` reads "Rain on the Window"). Convention: `{context}_{descriptive_name}` — e.g. `spring_tenacious_sprout`, `mines_dig_deeper`, `bathhouse_ambient`, `reina_theme`.
 
-**`description`** — When and where this mood plays, written for the AI music selector. Describes scene context (season, location, activity, weather, emotional state) so the engine can match music to the current game state. This is the most important field for AI-generated music — it is the selection signal.
+**`description`** — When and where this mood plays, written for the AI music selector. Describes scene context (season, location, activity, weather, emotional state) so the engine can match music to the current game state. This is the most important field for AI-generated music — it is the selection signal. The Jukebox also shows the description to the player beside each track.
 
 **`prompt`** — Text prompt for AI music generation. Empty string when `url` provides a direct audio link instead.
 
@@ -407,13 +412,13 @@ General-purpose tracks the engine selects based on scene context. Typical covera
 
 ### Ambient moods (`category: "ambient"`)
 
-Location-specific atmospheric tracks that play when the player enters a named location:
+Atmospheric beds for the world, named `*_ambient` by the platform's Mood Builder (`classroom_ambient`, `forest_ambient`). The platform's help text says the builder makes beds "not one per place". Whether the engine requires the suffix or any prefix is unverified. Examples of settings that suit a bed:
 
 - Shops and services (blacksmith, carpenter, clinic, general store)
 - Social spaces (inn daytime vs. evening)
 - Special locations (bathhouse, deep woods, underground water features)
 
-Ambient moods layer over or replace standard moods based on location context.
+The story picks an ambient mood in the same way as any other gameplay mood.
 
 ### Character theme moods (`category: "character_theme"`)
 
@@ -435,7 +440,7 @@ Per-character leitmotifs. One entry per major character, with two additional fie
 
 **`characterRef`** — UUID of the character entry in the `characters` array.
 
-**`referenceImage`** — Asset URL for the character's reference image, used by the AI music generator for visual-to-audio synthesis.
+**`referenceImage`** — The mood's reference image, used by the AI music generator for visual-to-audio synthesis. Any mood can carry one, not only a character theme. The World Builder offers Import image (a PNG is refused), Use main menu image, Use character image and Use location image (one time of day of a place); the last three link to a picture already in the world. A character theme here holds an asset URL; the exact stored form of each link is unverified, and `skills/worldbuilder-ainime-export/SKILL.md` gives `character:<Name>` for a character link. Each mood can also override the world's music prefix and suffix and hold extra instructions for its prompt; the stored keys are unverified.
 
 ### Music sourcing
 
@@ -486,6 +491,8 @@ The platform shows characters in one of two layouts. **Portraits** puts a chest-
 | `stage.floor`, `stage.floorOffset` | Where they stand, Floor position | Feet on `"screen"` (the screen bottom, sprites continue behind the text box) or on `"textBox"`, shifted by a fraction of the play area |
 | `stage.spriteHeight` | Base sprite height | One scale for every sprite |
 | `stage.slots`, `stage.phoneSlots` | Places | Horizontal positions in percent, one list per number of characters on stage |
+| (key unverified) | Text box (Automatic, Classic or Log) | The world's default text box mode: Automatic is one line at a time in Visual novel and the scrolling log in Portraits; Classic is one line with buttons to read back; Log shows every line of the scene. Players can still pick their own |
+| (key unverified) | Picture size, Frame behind each picture | Portraits layout only: the size of every picture, and a dark rounded frame behind each. Players can still change both in Options |
 | `stage.speakerPortrait` | Speaker portrait | Shows the speaker's chest-up picture beside the text box. Off by default |
 | `stage.focus` | Darken everyone but the speaker | `"dim"` (the default) or `"none"` |
 | `stage.characters.<name>`, `stage.phone.characters.<name>` | Character adjustments | One character's own `scale` (60% to 140%), vertical offset or facing, per device |
@@ -512,7 +519,7 @@ Advanced overrides for specific engine prompts, organized into switchable prompt
 
 | JSON field | Content |
 |---|---|
-| `customPrompts` | Object with keys: `dm` (director), `am` (arc manager), `na` (narrator), `td` (translator), and others; holds persona sub-section and World Builder generation-template overrides from a user-created prompt set; empty while the Default prompt set is active |
+| `customPrompts` | Object keyed by writer (for example `dm`, `am`, `na`, `td`); what each abbreviation stands for is unverified. The Prompts tab names the writers Dungeon Master, Arc Manager, Narrative Architect and others, and the Transition Director no longer exists; holds persona sub-section and World Builder generation-template overrides from a user-created prompt set; empty while the Default prompt set is active |
 | `activePromptSet` | Reference to the active prompt set, e.g. `{ "kind": "default" }` |
 | `worldPromptSet` | A prompt set stored in the world, which travels with its export (marked "world" in the Prompts tab) |
 
@@ -561,7 +568,7 @@ notes/ (character)     → characters[].name, lastName, type, role, availableFro
                          baseProfile, futureStorySeeds, appearance, spriteSets[] (incl. per-set
                          appearance, baseImage, basePrompt); sex is read for
                          pronouns, never exported
-                         [Body sections → artStyle.sprite.clothingRules]
+                         [Body sections → artStyle.sprite.clothingRules, which steers invented characters only]
 
 project/foundation.md (music ref)
                        → moods[] (system, standard, ambient mood entries),
@@ -584,16 +591,16 @@ The `worldbuilder-ainime-export` skill produces formatted output ready for entry
 These fields are auto-generated or configured by the platform — do not produce content for them:
 
 - `worldId` — UUID assigned by the platform
-- `generateSideCharacterOnNewGame`, `randomizedStart`, `romancePair`, `choices`, `quickSlots` — New Game options set in the platform; preserved on re-export, never derived from notes (see the Adventure tab)
+- `generateSideCharacterOnNewGame`, `randomizedStart`, `romancePair`, `choices`, `quickSlots` and the world's personas — New Game options set in the platform; preserved on re-export, never derived from notes (see the Adventure tab)
 - `spriteSets[].cutouts`, `expressionPrompts` and platform-made version sets — produced by the platform's own sprite tools; preserved on re-export
 - `stage.*` other than the three keys standard 13 sets — stage tuning done in the platform's preview; preserved on re-export
-- `artStyle.*.style_reference`, `style_reference_enabled` — reference images imported in the platform
+- `artStyle.*.style_reference`, `style_reference_enabled` — reference images imported in the platform; a re-export carries the bundled `style_reference` assets forward (export procedure, section 2)
 - `locationPreferences`, `weatherInstructions`, `moodPreferences`, `loreBuilderPreferences`, `loreBuilderTopics` — builder steering (see Builder steering fields)
 - `worldPromptSet` — prompt-set customization
 - `characters[].image` — generated artwork
 - `activePromptSet` — prompt-set reference; prompt sets are builder customization
 - `locations.<segment>[].url` — when platform-generated; bundled location images use `asset://sandboxWorldAssets/<uuid>` and are export-produced
-- `artStyle.sprite.same_character_consistency` — platform setting
+- `artStyle.sprite.same_character_consistency` — platform setting; adds "Same character, same background." to expression pictures and Iterate Sprite, not to New Sprite
 - `artStyle.sprite.use_tag_style_prompts` — platform setting
 - `uiTheme.*` — UI configuration, set after content
 - `customPrompts.*` — advanced overrides, not standard workflow
