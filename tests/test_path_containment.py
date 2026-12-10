@@ -74,6 +74,17 @@ class GameNames(unittest.TestCase):
             self.assertIn("plain", str(cm.exception), argv)
         self.assertFalse((self.root / "outside").exists())
 
+    def test_the_builder_checks_every_configured_game_even_when_game_names_another(self):
+        cfg = {"author": "a", "source_dir": "source", "lorebook": "book.json", "cards": {},
+               "games": {"adv": {"base": "../outside", "worldName": "W", "main": []}, "../outside": {}}}
+        (self.wdir / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        (self.wdir / "source").mkdir()
+        with mock.patch.object(sys, "argv", ["build_world.py", "--world", str(self.wdir), "--game", "adv"]):
+            with mock.patch.object(build_world, "load_authored", side_effect=AssertionError("read")):
+                with self.assertRaises(SystemExit) as cm:
+                    build_world.main()
+        self.assertIn("plain", str(cm.exception))
+
     def test_the_collage_tool_refuses_a_traversing_game(self):
         with self.assertRaises(SystemExit) as cm:
             style_collage.main(["--world", str(self.wdir), "--game", "../outside"])

@@ -201,8 +201,9 @@ def load_lorebook(path: Path) -> list[dict]:
 
 
 def load_lorebooks(value, src: Path, wdir: Path) -> tuple[list[dict], list[str]]:
-    """The entries of the configuration's "lorebook": one file name (a string, read from the source folder) or a list
-    of file names, each read from the source folder or, for an extracted embedded-lore file, from the world folder.
+    """The entries of the configuration's "lorebook": one file name (a string) or a list of file names. A name that
+    starts with `worlds/<name>/` is a path inside the world folder (that prefix dropped), as for an extracted
+    embedded-lore file; any other name is a file name in the source folder.
     The books load in order and their entries concatenate. A title or derived id present in two books fails the build
     naming both books. The report lines name each book and its entry count (none for the single-string form)."""
     if isinstance(value, str):
@@ -1086,8 +1087,10 @@ def main():
     if not (wdir / "config.json").is_file():
         raise SystemExit(f"{wdir} holds no config.json: --world names a world folder")
     cfg = json.loads((wdir / "config.json").read_text(encoding="utf-8"))
-    for game_id in ([a.game] if a.game else list(cfg["games"])):
-        fullbody_build.game_folder(wdir, game_id)   # a game name is a folder and file name: refuse before any read or write
+    # a game name is a folder and file name, and a game's base game is read by name: check every configured game, and
+    # --game too, whichever one is built, before any read or write
+    for game_id in [*cfg["games"], *([a.game] if a.game else [])]:
+        fullbody_build.game_folder(wdir, game_id)
     src = resolve_source_dir(wdir, cfg["source_dir"])
     files = sorted(p.name for p in src.glob("*.png"))
     unconfigured = [f for f in files if f not in cfg["cards"]]

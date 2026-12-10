@@ -37,10 +37,10 @@ Usage:
 Every picture field of a world file is a slot; its address comes from its place in the world, never from the source
 file's name:
     sprites/<character>/<sprite set>/<expression>.png    (a set's base picture uses its neutral's address)
-    locations/<location slug>.png    (the entry name when it is plain, letters, digits, dots, hyphens and underscores; any other name
+    locations/<location slug>.png    (the entry name when it is plain, ASCII letters, digits, dots, hyphens and underscores; any other name
                                       has each run of other characters turned into one hyphen, its case kept and a leading or
                                       trailing hyphen dropped, so "Blood Day" is locations/Blood-Day.png; two entry names that
-                                      give one slug are refused, naming both)
+                                      give one slug are refused, naming both, and so is a name whose slug would be empty, or is `.` or `..`)
     menu/background.png    menu/thumbnail.png
     style/<portion>.png    (a style reference, kind `style`: always packed inside the archive, never linked)
 
@@ -91,17 +91,18 @@ fix is to rebuild the world file with the world builder), or that does not pass 
 the script audit (a check the settings waive with a recorded reason passes) and a model read of the world file whose
 digest matches. It reads the tracked world file's bytes as they are on disk. After the picture fields are rewritten
 it asserts that the shipped file differs from the audited one only by the audit-only keys (an event's kind and
-justification, a character's cardId) and the picture references, and runs the script audit again on the shipped
+justification, a character's cardId), the picture references and, for a character whose audited `image` is absent,
+an `image` equal to the first sprite set's neutral, and runs the script audit again on the shipped
 bytes. A new file audit/<UTC time>-package.txt in the game folder then records the archive's name, the export time,
-the digests of the audited and the shipped world file, the name and digest of each accepted report and the source
-picture of every sprite; a repeated build reuses a passing script report with the same text.
+the digests of the audited and the shipped world file, the name and digest of each accepted report, the source
+picture of every sprite and the source of each character's own picture; a repeated build reuses a passing script report with the same text.
 --characters and --locations cut a subset for a trial import (a character is named by the `cardId` of the world
 file, a location by its slug in the art settings; the main menu pictures always go along). A subset is always
 packed, takes no tag and lies in exports/trial/, never under exports/releases/, with no record file, so `publish`
 cannot see it. It is audited as cut: it needs a model read of its own bytes, which --fleet (a fleet plugin folder)
 runs when none exists. --unconverted packs each picture's own bytes and type with no conversion to WebP; it is for a
 packed build only. A character whose `image` names a picture has that picture packed as a sprite and the field kept
-(packed in a linked build too, never linked); an empty `image` takes the first sprite set's neutral. A field that
+(packed in a linked build too, never linked); an empty or absent `image` takes the first sprite set's neutral. A field that
 already holds an asset reference is carried unchanged, and the manifest's missingAssets counts each such reference
 that has no packed file.
 Output is non-destructive for `build`: an existing release file is refused, never overwritten. `publish` removes only
@@ -1386,7 +1387,8 @@ def select(world_dir: Path, world: dict, art: dict, characters, locations, strip
 
 def shipped_differences(audited: dict, shipped: dict) -> list[str]:
     """Where the shipped world file differs from the audited one by anything but the audit-only keys (an event's
-    kind and justification, a character's cardId) and picture paths replaced by asset references or links."""
+    kind and justification, a character's cardId), picture paths replaced by asset references or links and, for a
+    character whose audited file has no `image`, a shipped `image` equal to the first sprite set's neutral."""
     problems = []
 
     def walk(a, b, path):
@@ -1460,7 +1462,8 @@ def write_package_report(game_dir: Path, archive: Path, exported_at: str, audite
     lines += [f"shipped-world-sha256: {audit_world.sha256(data)}",
               f"shipped-script-report: {report.name} sha256 {audit_world.sha256(report.read_bytes())}",
               "shipped differs from the audited file only by: the event keys kind and justification, the character key "
-              "cardId, and picture paths replaced by asset references or links (asserted before the build)",
+              "cardId, picture paths replaced by asset references or links, and an `image` added to a character that had "
+              "none, equal to the first sprite set's neutral (asserted before the build)",
               "sprites:"]
     for name, sets in sprite_sources.items():
         if not sets:
