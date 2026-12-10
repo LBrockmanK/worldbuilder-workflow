@@ -112,3 +112,61 @@ def plant_model_report(game_dir: Path, message="NO FINDINGS", name="20260101T000
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("world-file-sha256: " + digest + "\nfile: test\nrole: auditor\n\n" + message + "\n", encoding="utf-8")
     return path
+
+
+# --- the sprite parts the builder reads, written as files (no drawing code) -----------------------------------------------
+
+STYLE_TEXT = "inked."
+IDENTITY = "a tall woman"
+LOOK = f"{STYLE_TEXT} {IDENTITY}."          # the look preamble a full-body prompt record holds: the style text, then the identity line
+NEUTRAL_ACTING = "standing facing the camera, arms relaxed at the sides; a calm neutral expression."
+EXPRESSION_STAY = " The character stays the same size as in Image 1, standing on the same ground line."
+NEUTRAL_FINAL = {"head_size": 300, "head_top_row": 100, "feet_row": 1900}
+FRAMINGS = ("chest", "thigh", "ankle", "full")
+
+
+def acting_for(expression: str) -> str:
+    """The acting text a prompt record holds for an expression."""
+    return NEUTRAL_ACTING if expression == "neutral" else f"Face: a {expression} face. Body language: a {expression} pose."
+
+
+def prompt_record(look: str, acting: str, expression: str) -> str:
+    """The prompt record saved beside a roll at drawing time: the lines the builder parses (Subject, Pose and expression)."""
+    stay = "" if expression == "neutral" else EXPRESSION_STAY
+    return ("$imagegen\nUse case: identity-preserve\nSubject: " + look + "\nPose and expression: " + acting + stay
+           + "\nStyle: identical to Image 1.\n")
+
+
+def make_full_body_character(wdir: Path, cid: str = "aa", expressions=EXPRESSIONS, look: str = LOOK) -> dict:
+    """The files a full-body character has once its pictures are drawn and cut: the neutral and its normalisation
+    record, each accepted roll with its prompt record and normalisation record, the expression manifest and the cut
+    pictures of every framing. Returns {"rolls": {expression: stored path}, "neutral": stored path, "files": {...}}."""
+    import hashlib
+    neutral = f"worlds/{wdir.name}/art/neutrals/{cid}/{cid}_neutral.png"
+    png(wdir / "art" / "neutrals" / cid / f"{cid}_neutral.png")
+    mdir = wdir / "art" / "expressions" / cid
+    files, rolls = {}, {"neutral": neutral}
+    for e in expressions:
+        if e == "neutral":
+            continue
+        png(mdir / f"{cid}_{e}_a-r1.png")
+        files[e] = {"file": f"{cid}_{e}_a-r1.png", "reason": ""}
+        rolls[e] = f"worlds/{wdir.name}/art/expressions/{cid}/{cid}_{e}_a-r1.png"
+    (mdir / "manifest.json").write_text(json.dumps({"neutral": neutral, "expressions": files}), encoding="utf-8")
+    norm = wdir / "art" / "normalised" / cid
+    norm.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha256(json.dumps(NEUTRAL_FINAL, sort_keys=True).encode("utf-8")).hexdigest()
+    for e, rel in rolls.items():
+        side = {"roll": rel}
+        if e == "neutral":
+            side["final"] = dict(NEUTRAL_FINAL)
+        else:
+            side["head_check"] = {"status": "recorded"}
+            side["neutral"] = {"sidecar": f"worlds/{wdir.name}/art/normalised/{cid}/{cid}_neutral_norm.json", "digest": digest}
+        (norm / f"{cid}_{e}_norm.json").write_text(json.dumps(side), encoding="utf-8")
+        record = (wdir / rel.split(f"worlds/{wdir.name}/", 1)[1]).with_suffix(".prompt.txt")
+        record.write_text(prompt_record(look, acting_for(e), e), encoding="utf-8")
+    for e in expressions:
+        for framing in FRAMINGS:
+            png(wdir / "art" / "crops" / cid / f"{cid}_{e}_{framing}.png")
+    return {"rolls": rolls, "neutral": neutral}

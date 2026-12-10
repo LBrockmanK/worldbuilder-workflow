@@ -1,4 +1,4 @@
-"""The audit tool starts under `python -I` (isolated mode drops the script's folder from sys.path), its call site
+"""The audit tool and the world builder start under `python -I` (isolated mode drops the script's folder from sys.path), its call site
 imports, and the model read reaches a runner under `python -I`. Subprocesses only; nothing is generated."""
 import json, re, subprocess, sys, tempfile, unittest
 from pathlib import Path
@@ -55,12 +55,27 @@ class Isolated(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr[-400:])
             self.assertEqual(len(list((tmp / "w" / "g" / "audit").glob("*-model.txt"))), 1)
 
+    def test_the_builder_runs_help_under_isolated_mode(self):
+        for tool in ("build_world.py",):
+            p = subprocess.run([sys.executable, "-I", str(SCRIPTS / tool), "--help"],
+                               capture_output=True, text=True, cwd=SCRIPTS.parent)
+            self.assertEqual(p.returncode, 0, f"{tool}: {p.stderr[-400:]}")
+            self.assertIn("--world", p.stdout, tool)
+
+    def test_the_builder_finds_the_full_body_build_module_and_the_audit_tool_under_isolated_mode(self):
+        # the builder imports both from its own folder; under -I that fails unless the scripts folder is on the path
+        code = ("import importlib.util, sys; s = importlib.util.spec_from_file_location('bw', sys.argv[1]); "
+                "m = importlib.util.module_from_spec(s); s.loader.exec_module(m); import fullbody_build, audit_world")
+        p = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPTS / "build_world.py")],
+                           capture_output=True, text=True, cwd=SCRIPTS.parent)
+        self.assertEqual(p.returncode, 0, p.stderr[-400:])
+
     def test_every_documented_command_carries_the_isolated_flag(self):
-        docs = [AUDIT, SCRIPTS / "auditor-brief.md"]
+        docs = [AUDIT, SCRIPTS / "auditor-brief.md", SCRIPTS / "build_world.py"]
         bare = []
         for path in docs:
             for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                if re.search(r"python (?!-I)(scripts/audit|<fleet>)", line):
+                if re.search(r"python (?!-I)(scripts/audit|scripts/build|<fleet>|<plugin>)", line):
                     bare.append(f"{path.name}:{n}: {line.strip()[:80]}")
         self.assertEqual(bare, [])
 

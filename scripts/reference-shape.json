@@ -1,0 +1,113 @@
+{
+  "source": "Fields of Mistria exports/ainime/world.json, 2026-10-17",
+  "top": {
+    "settingSummary": "str",
+    "genre": "str",
+    "inspirations": "list",
+    "tonalInspirations": "list",
+    "keyTropesAndThemes": "list",
+    "communityDescription": "str",
+    "introText": "str",
+    "initialStoryArc": "str",
+    "arcManagerGuidance": "str",
+    "calendarConfig": "dict",
+    "eventCalendarSummary": "str",
+    "storyTriggers": "list",
+    "loreEntries": "list",
+    "artStyle": "dict",
+    "characters": "list",
+    "availableExpressions": "list",
+    "moods": "list",
+    "locations": "dict",
+    "mainMenuBackground": "str",
+    "mainMenuBackgroundThumbnail": "str",
+    "worldId": "str",
+    "author": "str",
+    "worldName": "str",
+    "yearContexts": "dict",
+    "customPrompts": "dict",
+    "activePromptSet": "dict",
+    "generateSideCharacterOnNewGame": "bool"
+  },
+  "character": {
+    "name": "str",
+    "lastName": "str",
+    "type": "str",
+    "role": "str",
+    "availableFromDay": "int",
+    "appearance": "str",
+    "baseProfile": "str",
+    "spriteSets": "list",
+    "image": "str",
+    "color": "str",
+    "cardId": "str"
+  },
+  "loreEntry": {
+    "id": "str",
+    "keywords": "list",
+    "content": "str",
+    "availableFromDay": "int",
+    "enabled": "bool"
+  },
+  "optional": {
+    "top": [
+      "authorCredit",
+      "stage"
+    ],
+    "character": [
+      "startingInfluence",
+      "cardId"
+    ],
+    "spriteSet": [
+      "framing",
+      "versionOf",
+      "expressionPrompts"
+    ],
+    "storyTrigger": [
+      "hiddenFromPlayer",
+      "justification",
+      "kind",
+      "playerBlurb",
+      "recurrence",
+      "recurrenceIntervalDays"
+    ]
+  },
+  "spriteSet": {
+    "name": "str",
+    "description": "str",
+    "expressions": "dict",
+    "appearance": "str",
+    "baseImage": "str",
+    "framing": "str",
+    "versionOf": "str",
+    "expressionPrompts": "dict"
+  },
+  "stage": {
+    "characters": "dict",
+    "mode": "str",
+    "spriteFraming": "str",
+    "spriteShape": "str",
+    "vnReferenceFraming": "str",
+    "phone": "dict"
+  },
+  "storyTrigger": {
+    "id": "str",
+    "name": "str",
+    "triggerOnDay": "int",
+    "promptInjection": "str",
+    "recurring": "bool",
+    "recurrence": "str",
+    "recurrenceIntervalDays": "int",
+    "hiddenFromPlayer": "bool",
+    "justification": "str",
+    "kind": "str",
+    "playerBlurb": "str"
+  },
+  "artStyleVnScene": {
+    "enabled": "bool",
+    "style_prefix": "str",
+    "style_suffix": "str",
+    "negative_prompt": "str",
+    "style_reference": "str"
+  }
+}
