@@ -31,6 +31,7 @@ file's name:
     sprites/<character>/<sprite set>/<expression>.png    (a set's base picture uses its neutral's address)
     locations/<location entry name>.png
     menu/background.png    menu/thumbnail.png
+    style/<portion>.png    (a style reference, kind `style`: always packed inside the archive, never linked)
 
 `readme` writes the repository's card, its README.md, whole from the `card` block of release.json, the world file of
 the first content version in `contents` and the record file of published versions: on a new repository it commits the
@@ -110,6 +111,7 @@ PREFIX = "asset://sandboxWorldAssets/"
 IMAGE_EXTENSIONS = (".png", ".webp", ".jpg", ".jpeg")
 MIME = {".png": "image/png", ".webp": "image/webp", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
 KINDS = ("sprite", "location", "menu")
+STYLE_PORTIONS = ("background", "sprite", "vnScene")  # the artStyle portions that take a style reference picture
 ASSET_KIND = {"sprite": "character_sprite", "location": "location"}
 DEFAULT_WEBP_QUALITY = 90
 COMPONENT = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -368,7 +370,7 @@ def load_card(world_dir: Path, settings: dict):
 
 @dataclass
 class Slot:
-    kind: str                # sprite, location or menu
+    kind: str                # sprite, location, menu or style (a style reference: never in KINDS, never linked)
     address: str
     source: str              # the picture path as written in the world file (relative to the world folder)
     locator: tuple           # where the field sits in the world file
@@ -385,6 +387,15 @@ def _walk_strings(node, path=()):
             yield from _walk_strings(v, path + (i,))
     elif isinstance(node, str):
         yield path, node
+
+
+def check_world_path(value, what: str) -> str:
+    """A picture path of the world file stays inside the world's folder: relative, with no '..' part."""
+    parts = value.replace(chr(92), "/").split("/") if isinstance(value, str) else []
+    if (not isinstance(value, str) or not value or value.startswith(("/", chr(92))) or re.match(r"^[A-Za-z]:", value)
+            or ".." in parts or chr(0) in value):
+        raise ReleaseError(f"{what} {value!r} is absolute or leaves the world's folder; a picture path stays inside it")
+    return value
 
 
 def picture_slots(world: dict, base: Path | None = None) -> list[Slot]:
@@ -419,6 +430,19 @@ def picture_slots(world: dict, base: Path | None = None) -> list[Slot]:
         if world.get(key):
             add("menu", address, world[key], (key,), asset_kind)
 
+    for portion in STYLE_PORTIONS:
+        block = (world.get("artStyle") or {}).get(portion)
+        if not isinstance(block, dict) or "style_reference" not in block:
+            continue
+        ref = block["style_reference"]
+        if ref != "":  # an absent key or an empty string means no picture; any other value, null included, is checked
+            field = f"artStyle.{portion}.style_reference"
+            check_world_path(ref, field)
+            if base is not None and not (Path(base) / ref).resolve().is_relative_to(Path(base).resolve()):
+                raise ReleaseError(f"{field} {ref!r} leaves the world's folder through a link; a picture path stays inside it")
+            # always packed: a style reference is never linked (KINDS leaves `style` out, so linked_kinds refuses it)
+            add("style", f"style/{portion}.png", ref, ("artStyle", portion, "style_reference"), "style_reference")
+
     known = {s.locator for s in slots}
     unknown = [".".join(map(str, p)) for p, v in _walk_strings(world)
                if v.lower().endswith(IMAGE_EXTENSIONS) and p not in known
@@ -452,6 +476,8 @@ def all_slots(world_dir: Path, settings: dict) -> list[Slot]:
     by_address: dict[str, Slot] = {}
     for content in settings["contents"]:
         for s in picture_slots(load_world(world_dir, settings, content), world_dir):
+            if s.kind == "style":
+                continue  # never published as a linked picture, so no address conflict arises from it
             _merge_slot(by_address, s)
     return sorted(by_address.values(), key=lambda s: s.address)
 
