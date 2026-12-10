@@ -1,4 +1,4 @@
-"""The audit tool and the world builder start under `python -I` (isolated mode drops the script's folder from sys.path), its call site
+"""The audit tool, the world builder and the style collage tool start under `python -I` (isolated mode drops the script's folder from sys.path), its call site
 imports, and the model read reaches a runner under `python -I`. Subprocesses only; nothing is generated."""
 import json, re, subprocess, sys, tempfile, unittest
 from pathlib import Path
@@ -55,8 +55,8 @@ class Isolated(unittest.TestCase):
             self.assertEqual(p.returncode, 0, p.stderr[-400:])
             self.assertEqual(len(list((tmp / "w" / "g" / "audit").glob("*-model.txt"))), 1)
 
-    def test_the_builder_runs_help_under_isolated_mode(self):
-        for tool in ("build_world.py",):
+    def test_the_builder_and_the_collage_tool_run_help_under_isolated_mode(self):
+        for tool in ("build_world.py", "style_collage.py"):
             p = subprocess.run([sys.executable, "-I", str(SCRIPTS / tool), "--help"],
                                capture_output=True, text=True, cwd=SCRIPTS.parent)
             self.assertEqual(p.returncode, 0, f"{tool}: {p.stderr[-400:]}")
@@ -71,11 +71,11 @@ class Isolated(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr[-400:])
 
     def test_every_documented_command_carries_the_isolated_flag(self):
-        docs = [AUDIT, SCRIPTS / "auditor-brief.md", SCRIPTS / "build_world.py"]
+        docs = [AUDIT, SCRIPTS / "auditor-brief.md", SCRIPTS / "build_world.py", SCRIPTS / "style_collage.py"]
         bare = []
         for path in docs:
             for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-                if re.search(r"python (?!-I)(scripts/audit|scripts/build|<fleet>|<plugin>)", line):
+                if re.search(r"python (?!-I)(scripts/audit|scripts/build|scripts/style|<fleet>|<plugin>)", line):
                     bare.append(f"{path.name}:{n}: {line.strip()[:80]}")
         self.assertEqual(bare, [])
 
