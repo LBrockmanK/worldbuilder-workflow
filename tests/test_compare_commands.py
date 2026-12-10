@@ -27,9 +27,9 @@ def make_archive(path: Path, assets: dict, ids: dict, world_extra=None, manifest
     return path
 
 
-def run_tool(*args):
+def run_tool(*args, cwd=None):
     return subprocess.run([sys.executable, "-I", "-B", str(TOOL), *args], capture_output=True, text=True,
-                          encoding="utf-8", cwd=SCRIPTS.parent)
+                          encoding="utf-8", cwd=cwd or SCRIPTS.parent, timeout=60)
 
 
 class Archives(unittest.TestCase):
@@ -182,6 +182,34 @@ class Checkouts(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("DIFFERENT", p.stdout)
         self.assertIn("not written", p.stdout)
+
+    def test_a_builder_that_writes_nothing_on_both_sides_is_a_difference(self):
+        new = make_buildable_world(self.root / "new world")
+        silent_old = stub_plugin(self.root / "so", self.root / "log-o", writes=False)
+        silent_new = stub_plugin(self.root / "sn", self.root / "log-n", writes=False)
+        p = self.run_checkouts(new, "--old-plugin", str(silent_old), "--new-plugin", str(silent_new))
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("DIFFERENT", p.stdout)
+        self.assertIn("built:world.json", p.stdout)
+        self.assertEqual(cp.compare_built({"built": {}}, {"built": {}}), [f"built:{f}" for f in cp.BUILT_FILES])
+
+    def test_a_relative_scratch_path_is_made_absolute(self):
+        new = make_buildable_world(self.root / "new world")
+        p = run_tool("checkouts", "--old", str(self.old), "--new", str(new), "--scratch", "rel scratch", "--keep", cwd=self.root)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertTrue((self.root / "rel scratch" / "old" / "old world" / "adv" / "world.json").is_file())
+
+    def test_a_scratch_inside_a_world_folder_or_a_plugin_checkout_is_refused_before_anything_is_created(self):
+        new = make_buildable_world(self.root / "new world")
+        po, pn = stub_plugin(self.root / "po", self.root / "lo"), stub_plugin(self.root / "pn", self.root / "ln")
+        for inside in (self.old / "scr", new / "deep" / "scr", po / "scr", pn / "scr"):
+            p = run_tool("checkouts", "--old", str(self.old), "--new", str(new), "--old-plugin", str(po),
+                         "--new-plugin", str(pn), "--scratch", str(inside), "--keep")
+            self.assertEqual(p.returncode, 1, (inside, p.stdout, p.stderr))
+            self.assertNotIn("Traceback", p.stderr)
+            self.assertIn("inside", p.stdout + p.stderr)
+            self.assertFalse(inside.exists(), inside)
+            self.assertFalse(inside.parent.name == "deep" and inside.parent.exists())
 
     def test_a_game_that_is_not_in_the_world_is_refused(self):
         new = make_buildable_world(self.root / "new world")

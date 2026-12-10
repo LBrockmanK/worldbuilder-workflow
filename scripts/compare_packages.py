@@ -110,8 +110,10 @@ def build_and_check(plugin: Path, side_dir: Path, world: Path, game: str) -> dic
 
 
 def compare_built(old: dict, new: dict) -> list[str]:
-    """built:<file> for each built file whose digest differs or that one side did not write."""
-    return [f"built:{f}" for f in BUILT_FILES if old["built"].get(f) != new["built"].get(f)]
+    """built:<file> for each built file whose digest differs or that a side did not write (a file that neither side wrote
+    counts too: a build that did not happen proves nothing)."""
+    return [f"built:{f}" for f in BUILT_FILES
+            if f not in old["built"] or f not in new["built"] or old["built"][f] != new["built"][f]]
 
 
 def compare_archives(old: dict, new: dict) -> list[str]:
@@ -271,11 +273,16 @@ def run_checkouts(a) -> int:
     if a.game and a.game not in games:
         raise SystemExit(f"game {a.game!r} is not a game of {world_new} (games: {games})")
     if a.scratch:
+        scratch = a.scratch.resolve()        # the builders run in other folders: a relative path would be read again there
+        for name, folder in (("old world folder", world_old), ("new world folder", world_new),
+                             ("old plugin checkout", a.old_plugin.resolve()), ("new plugin checkout", a.new_plugin.resolve())):
+            if scratch == folder or folder in scratch.parents:
+                raise SystemExit(f"{scratch} lies inside the {name} {folder}: the scratch folder must be outside every "
+                                 f"checkout, which the comparison never writes to")
         try:
-            a.scratch.mkdir(parents=True)
+            scratch.mkdir(parents=True)
         except FileExistsError:
-            raise SystemExit(f"{a.scratch} exists: the scratch folder must be new")
-        scratch = a.scratch
+            raise SystemExit(f"{scratch} exists: the scratch folder must be new")
     else:
         scratch = Path(tempfile.mkdtemp(prefix="compare-checkouts-"))
     bad = 0
