@@ -345,6 +345,32 @@ class Build(unittest.TestCase):
                 build_world.sprite_sets(self.wdir, "aa", art["characters"]["aa"], art)
             self.assertIn("neutral", str(cm.exception))
 
+    def _edit_manifest(self, folder, **changes):
+        mpath = self.wdir / "art" / folder / "aa" / "manifest.json"
+        m = json.loads(mpath.read_text(encoding="utf-8"))
+        m["expressions"]["happy"]["file"] = changes["happy"]
+        mpath.write_text(json.dumps(m), encoding="utf-8")
+
+    def test_an_expression_path_outside_the_folder_is_refused_in_both_manifests_and_never_opened_or_written(self):
+        png(self.root / "elsewhere.png", size=(6, 6))
+        png(self.root / "worlds" / "elsewhere.png", size=(6, 6))
+        art = self._square_manifest()
+        flat = {k: v for k, v in self.art.items() if k != "sprite_type"}
+        for bad in (str(self.root / "elsewhere.png"), "../../../../elsewhere.png"):
+            for folder, kind in (("square", art), ("expressions", flat)):
+                self._edit_manifest(folder, happy=bad)
+                with mock.patch.object(build_world, "STANDARD_EXPRESSIONS", self.exprs), \
+                        mock.patch("PIL.Image.open", side_effect=AssertionError("opened")):
+                    with self.assertRaises(SystemExit, msg=f"{folder} {bad}") as cm:
+                        build_world.sprite_sets(self.wdir, "aa", kind["characters"]["aa"], kind)
+                self.assertNotIn("AssertionError", str(cm.exception))
+
+    def test_an_expression_path_inside_the_folder_is_still_built(self):
+        art = self._square_manifest()
+        with mock.patch.object(build_world, "STANDARD_EXPRESSIONS", self.exprs):
+            sets = build_world.sprite_sets(self.wdir, "aa", art["characters"]["aa"], art)
+        self.assertEqual(sets[0]["expressions"]["sad"], "art/square/aa/aa_sad.png")
+
     def test_appearance_replacements_reword_the_built_appearance_only(self):
         for e in self.exprs:
             f = self.record(e)

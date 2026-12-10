@@ -42,16 +42,20 @@ def is_full_body(art: dict) -> bool:
 
 # --- stored paths -------------------------------------------------------------------------------------------------
 
+def _refuse_absolute(value: str, what: str) -> None:
+    text = value.replace(chr(92), "/")
+    if text.startswith("/") or re.match(r"[A-Za-z]:", text) or Path(value).is_absolute():
+        raise SystemExit(f"{what}: {value!r} is an absolute path; a stored path is relative to the world folder")
+
+
 def stored_rel(value, what: str = "path") -> str:
     """The path a settings file stores, as a posix path inside the world folder. A path that starts with
     `worlds/<name>/` loses that prefix; any other relative path is already inside the folder. An absolute path, and a path
     that leaves the world folder, are refused naming `what`."""
     if not isinstance(value, str) or not value.strip():
         raise SystemExit(f"{what}: a path is expected, not {value!r}")
-    text = value.replace(chr(92), "/")
-    if text.startswith("/") or re.match(r"[A-Za-z]:", text) or Path(value).is_absolute():
-        raise SystemExit(f"{what}: {value!r} is an absolute path; a stored path is relative to the world folder")
-    parts = [p for p in text.split("/") if p not in ("", ".")]
+    _refuse_absolute(value, what)
+    parts = [p for p in value.replace(chr(92), "/").split("/") if p not in ("", ".")]
     if len(parts) >= 3 and parts[0] == "worlds":
         parts = parts[2:]
     rel = posixpath.normpath("/".join(parts)) if parts else "."
@@ -67,6 +71,29 @@ def stored_path(wdir: Path, value, what: str = "path") -> Path:
     if not path.resolve().is_relative_to(Path(wdir).resolve()):
         raise SystemExit(f"{what}: {value!r} resolves outside the world folder")
     return path
+
+
+def manifest_file(wdir: Path, folder: Path, value, what: str = "path") -> tuple[Path, str]:
+    """(file, its posix path inside the world folder) for a file name a manifest stores relative to the manifest's own
+    `folder`. The same refusals as stored_path apply (absolute, leaves the world folder, resolves outside through a link);
+    no `worlds/<name>/` prefix is dropped, because the name is not a world-relative stored path."""
+    if not isinstance(value, str) or not value.strip():
+        raise SystemExit(f"{what}: a path is expected, not {value!r}")
+    _refuse_absolute(value, what)
+    base = Path(folder).resolve().relative_to(Path(wdir).resolve()).as_posix()
+    rel = posixpath.normpath(f"{base}/{value.replace(chr(92), '/')}")
+    return stored_path(wdir, rel, what), rel
+
+
+GAME_NAME = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def check_game_name(game) -> str:
+    """A game name becomes a folder name and the start of file names, so it must be plain: letters, digits, dots, hyphens
+    and underscores, and not `.` or `..`. Refused otherwise, naming the game."""
+    if not isinstance(game, str) or not GAME_NAME.fullmatch(game) or game in (".", ".."):
+        raise SystemExit(f"game name {game!r} is not plain: use letters, digits, dots, hyphens and underscores only")
+    return game
 
 
 # --- settings -----------------------------------------------------------------------------------------------------
@@ -280,7 +307,8 @@ def bust_set(wdir: Path, cid: str, art: dict, char: dict, rolls: dict[str, str],
     m = json.loads(mpath.read_text(encoding="utf-8"))
     root = Path(wdir).resolve()
     files = {"neutral": stored_path(wdir, m["neutral"], f"{cid}: the square manifest's neutral"),
-             **{e: mpath.parent / v["file"] for e, v in m["expressions"].items()}}
+             **{e: manifest_file(wdir, mpath.parent, v["file"], f"{cid} {e}: the square manifest's picture")[0]
+                for e, v in m["expressions"].items()}}
     if set(files) != set(rolls):
         raise SystemExit(f"{cid}: the square manifest and the accepted rolls differ in {sorted(set(files) ^ set(rolls))}; "
                          f"they must hold the same expressions")

@@ -135,9 +135,7 @@ def is_local(spec: dict) -> bool:
 
 def load_local_card(world_dir: Path, spec: dict) -> dict:
     """The data block of a local card: a JSON Character Card V2 file inside the world folder."""
-    path = (world_dir / spec["file"]).resolve()
-    if world_dir.resolve() not in path.parents:
-        raise SystemExit(f"local card {spec['file']!r} is not inside the world folder {world_dir}")
+    path = stored_path(world_dir, spec["file"], f"local card {spec['file']!r}").resolve()
     if not path.is_file():
         raise SystemExit(f"local card {spec['file']!r} does not exist at {path}")
     card = json.loads(path.read_text(encoding="utf-8"))
@@ -149,7 +147,7 @@ def load_local_card(world_dir: Path, spec: dict) -> dict:
 def load_cards(world_dir: Path, cfg: dict, src: Path) -> dict:
     """Every configured card's data, keyed by its config key: from the source folder, or from the world folder for a
     local card. One loader for the builder and the tools that read the same cards."""
-    return {f: load_local_card(world_dir, s) if is_local(s) else decode_card(src / f) for f, s in cfg["cards"].items()}
+    return {f: load_local_card(world_dir, s) if is_local(s) else decode_card(stored_path(src, f, f"card {f!r}")) for f, s in cfg["cards"].items()}
 
 
 def game_cards(cfg: dict, game_id: str) -> dict:
@@ -202,19 +200,12 @@ def load_lorebooks(value, src: Path, wdir: Path) -> tuple[list[dict], list[str]]
     The books load in order and their entries concatenate. A title or derived id present in two books fails the build
     naming both books. The report lines name each book and its entry count (none for the single-string form)."""
     if isinstance(value, str):
-        return load_lorebook(src / value), []
+        return load_lorebook(stored_path(src, value, f"lorebook {value}")), []
     if not isinstance(value, list) or not value or not all(isinstance(n, str) and n for n in value):
         raise SystemExit(f"\"lorebook\" must be a file name or a non-empty list of file names, not {value!r}")
     entries, report, owner = [], [], {}
     for name in value:
-        if Path(name).is_absolute():
-            raise SystemExit(f"lorebook {name}: an absolute path is refused; name a file in the source folder or the world folder")
-        in_src, in_world = src / name, wdir / name
-        for base, path in ((src, in_src), (wdir, in_world)):
-            root, resolved = base.resolve(), path.resolve()
-            if resolved != root and root not in resolved.parents:
-                raise SystemExit(f"lorebook {name}: resolves outside the folder {base}; a listed file must lie inside "
-                                 "the source folder or the world folder")
+        in_src, in_world = stored_path(src, name, f"lorebook {name}"), stored_path(wdir, name, f"lorebook {name}")
         if in_src.is_file() and in_world.is_file():
             raise SystemExit(f"lorebook {name}: found in both the source folder and the world folder")
         path = in_src if in_src.is_file() else in_world
@@ -594,21 +585,21 @@ def sprite_sets(wdir: Path, cid: str, art_char: dict, art: dict | None = None) -
     if set(m["expressions"]) != set(STANDARD_EXPRESSIONS) - {"neutral"}:
         return []  # a sprite set ships only with all 18 expressions accepted
     neutral_file = stored_path(wdir, m["neutral"], f"{cid}: the manifest's neutral")
-    for f in [neutral_file] + [mpath.parent / v["file"] for v in m["expressions"].values()]:
+    shown = {e: fullbody_build.manifest_file(wdir, mpath.parent, v["file"], f"{cid} {e}: the manifest's picture")
+             for e, v in m["expressions"].items()}
+    for f in [neutral_file] + [p for p, _ in shown.values()]:
         if not f.exists():
             raise SystemExit(f"{cid}: sprite image {f} is missing; regenerate it or restore it before building")
-    rel = lambda f: f"art/expressions/{cid}/{f}"
     neutral = neutral_file.relative_to(wdir).as_posix()
     default = {
         "name": "default",
         "description": "",
-        "expressions": {"neutral": neutral, **{e: rel(v["file"]) for e, v in m["expressions"].items()}},
+        "expressions": {"neutral": neutral, **{e: r for e, (_, r) in shown.items()}},
         "appearance": art_char.get("identity", ""),
         "baseImage": neutral,
     }
     if art and art.get("sprite_type") == "full_body":  # the default set is the chest-up bust set (fullbody_build.bust_set); the other framings are version sets
-        rolls = {"neutral": m["neutral"], **{e: f"art/expressions/{cid}/{v['file']}"
-                                             for e, v in m["expressions"].items()}}
+        rolls = {"neutral": m["neutral"], **{e: r for e, (_, r) in shown.items()}}
         return fullbody_build.version_sets(wdir, cid, art, art_char, rolls)   # its first set is the bust default
     return [default]
 
@@ -1080,6 +1071,8 @@ def main():
     if not (wdir / "config.json").is_file():
         raise SystemExit(f"{wdir} holds no config.json: --world names a world folder")
     cfg = json.loads((wdir / "config.json").read_text(encoding="utf-8"))
+    for game_id in ([a.game] if a.game else list(cfg["games"])):
+        fullbody_build.check_game_name(game_id)   # a game name is a folder and file name: refuse before any read or write
     src = resolve_source_dir(wdir, cfg["source_dir"])
     files = sorted(p.name for p in src.glob("*.png"))
     unconfigured = [f for f in files if f not in cfg["cards"]]

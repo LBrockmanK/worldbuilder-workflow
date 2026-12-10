@@ -21,10 +21,13 @@ choose, rank or judge it. The same inputs give the same bytes.
 The art folder is ignored by git, so the pictures are made again by this tool in every checkout that needs them. The world
 folder may sit under any name and in any folder.
 """
-import argparse, json
+import argparse, json, sys
 from pathlib import Path
 
 from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I drops the script folder; the sibling module is found through it
+import fullbody_build
 
 CELL = (768, 512)
 BACKGROUNDS = 4
@@ -34,8 +37,14 @@ GAP = 32
 FULL_SUFFIX = "--full"
 
 
+def _file(world_dir: Path, rel) -> Path:
+    """The picture a stored path names, read by the stored-path rule: a `worlds/<name>/` prefix is dropped, and an absolute
+    path or one that leaves the world folder is refused."""
+    return fullbody_build.stored_path(world_dir, rel, f"picture {rel!r}")
+
+
 def _exists(world_dir: Path, rel) -> bool:
-    return isinstance(rel, str) and rel != "" and (world_dir / rel).is_file()
+    return isinstance(rel, str) and rel != "" and _file(world_dir, rel).is_file()
 
 
 def background_sources(world: dict, world_dir: Path) -> list[str]:
@@ -90,7 +99,7 @@ def background_collage(sources: list[str], world_dir: Path) -> Image.Image | Non
     rows = 2 if len(sources) == 4 else 1
     sheet = Image.new("RGB", (cols * CELL[0], rows * CELL[1]), (255, 255, 255))
     for i, rel in enumerate(sources):
-        with Image.open(world_dir / rel) as im:
+        with Image.open(_file(world_dir, rel)) as im:
             cell = _cover(im.convert("RGB"), CELL)
         sheet.paste(cell, ((i % cols) * CELL[0], (i // cols) * CELL[1]))
     return sheet
@@ -99,7 +108,7 @@ def background_collage(sources: list[str], world_dir: Path) -> Image.Image | Non
 def sprite_collage(sources: list[str], world_dir: Path) -> Image.Image | None:
     figures = []
     for rel in sources:
-        with Image.open(world_dir / rel) as im:
+        with Image.open(_file(world_dir, rel)) as im:
             im = im.convert("RGBA")
         box = im.getchannel("A").getbbox()
         if box is None:     # nothing opaque: nothing to show
@@ -143,6 +152,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     world_dir = Path(args.world).resolve()
     games = [args.game] if args.game else sorted(p.parent.name for p in world_dir.glob("*/world.json"))
+    for game in games:
+        fullbody_build.check_game_name(game)
     if not games:
         raise SystemExit(f"{world_dir.name}: no built world.json under {world_dir}")
     for game in games:
