@@ -263,6 +263,17 @@ class FakeGit:
 
 
 @pytest.fixture(autouse=True)
+def audit_gate_stands_in(monkeypatch):
+    """These tests are about pictures, records, hosting and publishing, on a small world that carries no model
+    report. The release command's audit gate and its package report are tested for real in test_release_build.py; here
+    the three functions that touch the audit reports are replaced, and everything else in `build` runs."""
+    gate = wr.Gate(Path("script-report.txt"), Path("model-report.txt"))
+    monkeypatch.setattr(wr, "audit_gate", lambda *a, **k: gate)
+    monkeypatch.setattr(wr, "audit_shipped", lambda *a, **k: Path("shipped-report.txt"))
+    monkeypatch.setattr(wr, "write_package_report", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
 def no_real_network(monkeypatch):
     """No test reaches the Hub or any other network service: the client with no login is never made for real, and
     only the local test server may be fetched. (Every test client gets a stand-in package API.)"""
@@ -347,7 +358,8 @@ def test_settings_have_the_hugging_face_shape(world):
     (lambda s: s["pictures"].update(prefix="a/b"), "not plain letters"),
     (lambda s: s["releases"].update(prefix="pictures"), "different"),
     (lambda s: s["pictures"].update(linked_kinds=["video"]), "linked_kinds"),
-    (lambda s: s.pop("host"), "malformed"),
+    (lambda s: s.pop("contents"), "malformed"),
+        (lambda s: s["host"].pop("branch"), "malformed"),
 ])
 def test_bad_settings_are_refused(world, edit, match):
     write_settings(world, edit)
