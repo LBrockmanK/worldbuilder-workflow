@@ -1,0 +1,30 @@
+{
+  "source": "https://ainime-games.com/build/assets/app-CoQx43jP.css",
+  "read": "2026-10-22",
+  "note": "The text colour classes (text-<hue>-<shade>) the platform's stylesheet defines at shades 300 to 600, read from the live stylesheet. A character colour outside this set renders black on the platform. A hue with no shades defines none of them.",
+  "additions": [{"read": "2026-11-16", "source": "Ainime platform changes since 2026-10-22 (the vault report +/reports/Ainime platform changes since 2026-10-22)", "added": ["text-zinc-300", "text-neutral-300"]}],
+  "classes": {
+    "red": ["300", "400", "500", "600"],
+    "orange": ["300", "400", "500"],
+    "amber": ["300", "400", "500", "600"],
+    "yellow": ["300", "400", "600"],
+    "lime": ["300", "400"],
+    "green": ["300", "400", "500", "600"],
+    "emerald": ["300", "400", "500", "600"],
+    "teal": ["300", "400", "500", "600"],
+    "cyan": ["300", "400", "500"],
+    "sky": ["300", "400", "500"],
+    "blue": ["300", "400", "600"],
+    "indigo": ["300", "400", "500", "600"],
+    "violet": ["300", "400", "500", "600"],
+    "purple": ["300", "400", "500", "600"],
+    "fuchsia": ["300", "400", "500"],
+    "pink": ["300", "400", "500"],
+    "rose": ["300", "400", "500", "600"],
+    "slate": ["300", "400", "500"],
+    "gray": ["300", "400", "500", "600"],
+    "zinc": ["300", "400", "500"],
+    "stone": ["300", "400", "500"],
+    "neutral": ["300"]
+  }
+}
