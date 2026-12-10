@@ -1153,6 +1153,79 @@ def release_dir(world_dir: Path, tag: str) -> Path:
     return Path(world_dir) / "exports" / "releases" / tag
 
 
+def zip_date(manifest: dict) -> tuple:
+    """The members' date: the manifest's export time, else now."""
+    try:
+        d = dt.datetime.strptime(manifest["exportedAt"][:19], "%Y-%m-%dT%H:%M:%S")
+        return d.timetuple()[:6]
+    except (KeyError, ValueError):
+        return dt.datetime.now().timetuple()[:6]
+
+
+def strip_audit_keys(world: dict, world_raw: bytes) -> bytes:
+    """The world bytes to pack: each storyTriggers entry loses the audit-only keys. A world with none of those keys
+    is packed byte for byte as given."""
+    triggers = world.get("storyTriggers")
+    if not isinstance(triggers, list) or not any(
+            isinstance(t, dict) and any(k in t for k in sbtool.AUDIT_ONLY_TRIGGER_KEYS) for t in triggers):
+        return world_raw
+    for t in triggers:
+        if isinstance(t, dict):
+            for k in sbtool.AUDIT_ONLY_TRIGGER_KEYS:
+                t.pop(k, None)
+    return (json.dumps(world, indent=2, ensure_ascii=False) + chr(10)).encode("utf-8")
+
+
+def write_archive(world_path: Path, manifest_path: Path, assets: Path, out: Path) -> Path:
+    """The one writer of the .sbworld format: a stored zip with the manifest first, then the world file, the assets
+    folder entry and the asset files. Line endings are LF. The manifest is packed as given and never rewritten. An
+    existing output is refused; a failed write removes only the file this call created."""
+    world, world_raw = sbtool.load_json(world_path)
+    world_raw = strip_audit_keys(world, world_raw)
+    manifest, manifest_raw = sbtool.load_json(manifest_path)
+    if out.exists():
+        raise sbtool.ToolError(f"refusing to build: output exists: {out}")
+    sbtool.check_asset_files(manifest, assets)
+    counts = sbtool.derived_counts(manifest, world)
+    if counts != manifest.get("counts"):
+        diff = {k: (manifest.get("counts", {}).get(k), v)
+                for k, v in counts.items() if manifest.get("counts", {}).get(k) != v}
+        raise sbtool.ToolError(f"manifest.counts disagrees with the data (recorded, computed): {diff}")
+    missing = sbtool.missing_assets(manifest, world_raw)
+    if missing != manifest.get("missingAssets"):
+        raise sbtool.ToolError(f"manifest.missingAssets is {manifest.get('missingAssets')} but "
+                               f"{missing} referenced asset ids have no bundledAssets entry")
+    date = zip_date(manifest)
+
+    def info(name: str) -> zipfile.ZipInfo:
+        zi = zipfile.ZipInfo(name, date_time=date)
+        zi.compress_type = zipfile.ZIP_STORED
+        zi.create_system = 0
+        return zi
+
+    owned = False
+    try:
+        try:
+            fh = open(out, "xb")  # exclusive: fails if the output appeared since the check above
+        except FileExistsError:
+            raise sbtool.ToolError(f"refusing to build: output exists: {out}")
+        owned = True
+        with fh, zipfile.ZipFile(fh, "w", compression=zipfile.ZIP_STORED) as zf:
+            zf.writestr(info("manifest.json"), manifest_raw)
+            zf.writestr(info("world.json"), world_raw)
+            d = info("assets/")
+            d.external_attr = 16
+            zf.writestr(d, b"")
+            for name in sorted(p.name for p in assets.iterdir()):
+                zf.writestr(info(f"assets/{name}"), (assets / name).read_bytes())
+    except BaseException:
+        if owned:  # only remove what this call created
+            out.unlink(missing_ok=True)
+        raise
+    print(f"built {out} ({len(manifest.get('bundledAssets', []))} assets, missingAssets={manifest.get('missingAssets')})")
+    return out
+
+
 def build_release(world_dir, content, pictures, tag, now=None) -> Path:
     """One .sbworld from two settings: the content version and linked or packed pictures. Returns the file."""
     world_dir = Path(world_dir)
@@ -1243,7 +1316,7 @@ def build_release(world_dir, content, pictures, tag, now=None) -> Path:
         (staging / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
         (staging / "world.json").write_bytes(
             (json.dumps(world, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
-        sbtool.cmd_build(staging / "world.json", staging / "manifest.json", assets, out, False, False, False)
+        write_archive(staging / "world.json", staging / "manifest.json", assets, out)
     finally:
         staging_ctx.cleanup()
     problems = check_release_archive(out, pictures, base, expect_links=has_links)

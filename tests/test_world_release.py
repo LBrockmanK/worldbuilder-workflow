@@ -3552,3 +3552,173 @@ def test_a_world_with_no_style_reference_is_unchanged(world):
     manifest, _, _, _ = read_archive(out)
     assert len(manifest["bundledAssets"]) == 8
     assert "style_reference" not in {e["kind"] for e in manifest["bundledAssets"]}
+
+
+# ---- the archive writer (moved from the archive tool; the release command is the only builder of the format)
+
+W1, W2, W3 = ("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222",
+              "33333333-3333-3333-3333-333333333333")
+
+
+def writer_fixture(root: Path, ids=(W1, W2), referenced=(W1, W2, W3), missing=1, counts_assets=None):
+    """A tiny layout for the archive writer: world.json, manifest.json and assets/."""
+    root.mkdir()
+    assets = root / "assets"
+    assets.mkdir()
+    for i in ids:
+        (assets / f"{i}.png").write_bytes(b"png-" + i.encode())
+    world = {"characters": [{"x": f"asset://sandboxWorldAssets/{r}"} for r in referenced], "moods": ["a"]}
+    manifest = {
+        "format": "sandbox-world", "worldName": "T", "exportedAt": "2026-09-14T13:56:34.422Z",
+        "counts": {"characters": len(referenced), "moods": 1, "bundledAudio": 0,
+                   "bundledAssets": len(ids) if counts_assets is None else counts_assets},
+        "bundledMusic": [],
+        "bundledAssets": [{"id": i, "path": f"assets/{i}.png", "mime": "image/png", "kind": "character_sprite"}
+                          for i in ids],
+        "missingAssets": missing,
+    }
+    (root / "world.json").write_text(json.dumps(world, indent=2, ensure_ascii=False), encoding="utf-8", newline="\n")
+    (root / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8",
+                                        newline="\n")
+    return root
+
+
+def write_it(fx: Path, out: Path):
+    return wr.write_archive(fx / "world.json", fx / "manifest.json", fx / "assets", out)
+
+
+def crc_map(path: Path):
+    with zipfile.ZipFile(path) as z:
+        return sorted((i.filename, i.CRC, i.file_size) for i in z.infolist())
+
+
+def test_writer_round_trip_is_stored_with_the_manifest_first(tmp_path):
+    from sbworld_tool import main as tool_main
+    fx = writer_fixture(tmp_path / "fx")
+    out = tmp_path / "a.sbworld"
+    write_it(fx, out)
+    ex = tmp_path / "ex"
+    assert tool_main(["extract", str(out), "--into", str(ex)]) == 0
+    assert (ex / "world.json").read_bytes() == (fx / "world.json").read_bytes()
+    assert (ex / "manifest.json").read_bytes() == (fx / "manifest.json").read_bytes()
+    out2 = tmp_path / "b.sbworld"
+    write_it(ex, out2)
+    assert crc_map(out) == crc_map(out2)
+    with zipfile.ZipFile(out2) as z:
+        assert [i.filename for i in z.infolist()][:3] == ["manifest.json", "world.json", "assets/"]
+        assert {i.compress_type for i in z.infolist()} == {zipfile.ZIP_STORED}
+        assert {i.date_time for i in z.infolist()} == {(2026, 9, 14, 13, 56, 34)}
+
+
+def test_writer_normalizes_crlf(tmp_path):
+    fx = writer_fixture(tmp_path / "fx")
+    for f in ("world.json", "manifest.json"):
+        p = fx / f
+        p.write_bytes(p.read_bytes().replace(b"\n", b"\r\n"))
+    out = tmp_path / "a.sbworld"
+    write_it(fx, out)
+    with zipfile.ZipFile(out) as z:
+        assert b"\r" not in z.read("world.json") and b"\r" not in z.read("manifest.json")
+
+
+def test_writer_refuses_an_existing_output(tmp_path):
+    fx = writer_fixture(tmp_path / "fx")
+    out = tmp_path / "a.sbworld"
+    out.write_bytes(b"keep")
+    with pytest.raises(wr.sbtool.ToolError, match="output exists"):
+        write_it(fx, out)
+    assert out.read_bytes() == b"keep"
+
+
+def test_writer_fails_when_the_manifest_lists_a_missing_file(tmp_path):
+    fx = writer_fixture(tmp_path / "fx")
+    (fx / "assets" / f"{W2}.png").unlink()
+    with pytest.raises(wr.sbtool.ToolError, match="no file"):
+        write_it(fx, tmp_path / "a.sbworld")
+    assert not (tmp_path / "a.sbworld").exists()
+
+
+def test_writer_fails_on_a_file_without_an_entry(tmp_path):
+    fx = writer_fixture(tmp_path / "fx")
+    (fx / "assets" / f"{W3}.png").write_bytes(b"x")
+    with pytest.raises(wr.sbtool.ToolError, match="no manifest entry"):
+        write_it(fx, tmp_path / "a.sbworld")
+
+
+def test_writer_fails_when_the_counts_disagree(tmp_path):
+    fx = writer_fixture(tmp_path / "fx", counts_assets=5)
+    with pytest.raises(wr.sbtool.ToolError, match="counts disagrees"):
+        write_it(fx, tmp_path / "a.sbworld")
+
+
+def test_writer_fails_when_missing_assets_disagree(tmp_path):
+    fx = writer_fixture(tmp_path / "fx", missing=0)
+    with pytest.raises(wr.sbtool.ToolError, match="missingAssets"):
+        write_it(fx, tmp_path / "a.sbworld")
+
+
+def test_writer_never_rewrites_the_manifest_it_was_given(tmp_path):
+    fx = writer_fixture(tmp_path / "fx")
+    before = (fx / "manifest.json").read_bytes()
+    write_it(fx, tmp_path / "a.sbworld")
+    assert (fx / "manifest.json").read_bytes() == before
+
+
+def test_a_failed_write_never_deletes_a_file_it_did_not_create(tmp_path, monkeypatch):
+    fx = writer_fixture(tmp_path / "fx")
+    out = tmp_path / "a.sbworld"
+    out.write_bytes(b"someone else's archive")
+    real_exists = Path.exists
+    monkeypatch.setattr(Path, "exists", lambda self: False if self == out else real_exists(self))
+    with pytest.raises(wr.sbtool.ToolError, match="output exists"):
+        write_it(fx, out)
+    monkeypatch.undo()
+    assert out.read_bytes() == b"someone else's archive"
+
+
+def test_a_failed_write_removes_the_file_it_created(tmp_path, monkeypatch):
+    fx = writer_fixture(tmp_path / "fx")
+    out = tmp_path / "a.sbworld"
+    real_read = Path.read_bytes
+
+    def boom(self):
+        if self.suffix == ".png":
+            raise OSError("disk gone")
+        return real_read(self)
+    monkeypatch.setattr(Path, "read_bytes", boom)
+    with pytest.raises(OSError):
+        write_it(fx, out)
+    monkeypatch.undo()
+    assert not out.exists()
+
+
+def test_writer_strips_the_audit_only_keys_from_story_triggers(tmp_path):
+    fx = writer_fixture(tmp_path / "fx")
+    world = json.loads((fx / "world.json").read_text(encoding="utf-8"))
+    world["storyTriggers"] = [
+        {"id": "t1", "name": "Fair", "triggerOnDay": 3, "kind": "world"},
+        {"id": "t2", "name": "Visit", "triggerOnDay": 5, "kind": "character", "justification": "Paces the days."},
+    ]
+    (fx / "world.json").write_text(json.dumps(world, indent=2, ensure_ascii=False), encoding="utf-8", newline="\n")
+    out = tmp_path / "a.sbworld"
+    write_it(fx, out)
+    with zipfile.ZipFile(out) as z:
+        shipped = json.loads(z.read("world.json").decode("utf-8"))
+    assert [set(t) for t in shipped["storyTriggers"]] == [{"id", "name", "triggerOnDay"}] * 2
+    assert "kind" in json.loads((fx / "world.json").read_text(encoding="utf-8"))["storyTriggers"][0]
+
+
+@pytest.mark.skipif(not os.environ.get("SBWORLD_ARCHIVE") or not Path(os.environ["SBWORLD_ARCHIVE"]).exists(),
+                    reason="set SBWORLD_ARCHIVE to a real .sbworld to run this test")
+def test_a_real_archive_round_trips_through_extract_and_the_writer(tmp_path):
+    from sbworld_tool import main as tool_main
+    real = Path(os.environ["SBWORLD_ARCHIVE"])
+    ex = tmp_path / "ex"
+    assert tool_main(["extract", str(real), "--into", str(ex)]) == 0
+    out = tmp_path / "rebuilt.sbworld"
+    write_it(ex, out)
+    with zipfile.ZipFile(real) as a, zipfile.ZipFile(out) as b:
+        for name in ("world.json", "manifest.json"):
+            assert a.read(name) == b.read(name)
+        assert sorted((i.filename, i.CRC, i.file_size) for i in a.infolist()) == \
+            sorted((i.filename, i.CRC, i.file_size) for i in b.infolist())

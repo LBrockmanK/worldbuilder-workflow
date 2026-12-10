@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
-"""Rebuild tool for ainime .sbworld export archives.
+"""Extract and prune tool for ainime .sbworld export archives.
 
 An .sbworld is a stored (uncompressed) zip: manifest.json, world.json, an
-assets/ directory entry, then assets/<id>.<ext> files. A project keeps
-world.json and manifest.json versioned beside an assets/ folder and builds
-the archive from the three; the archive is never edited in place.
+assets/ directory entry, then assets/<id>.<ext> files. This tool reads
+archives and trims an extracted layout. It writes no archive: the release
+command (world_release.py build) is the only builder of the format.
 
 Usage:
     python sbworld_tool.py extract <archive> [--into DIR]
-    python sbworld_tool.py build --world W --manifest M --assets A [--out FILE]
-                                 [--accept-missing] [--update-counts]
-                                 [--refresh-exported-at]
     python sbworld_tool.py prune --world W --manifest M --assets A
                                  [--apply [--in-place]]
 
@@ -26,7 +23,6 @@ import os
 import re
 import shutil
 import sys
-import tempfile
 import zipfile
 from pathlib import Path
 
@@ -91,20 +87,6 @@ def load_json(path: Path) -> tuple[dict, bytes]:
 AUDIT_ONLY_TRIGGER_KEYS = ("kind", "justification")
 
 
-def strip_audit_keys(world: dict, world_raw: bytes) -> bytes:
-    """The world bytes to pack: each storyTriggers entry loses the audit-only keys. The versioned file keeps them.
-    A world with none of those keys is packed byte for byte as given."""
-    triggers = world.get("storyTriggers")
-    if not isinstance(triggers, list) or not any(
-            isinstance(t, dict) and any(k in t for k in AUDIT_ONLY_TRIGGER_KEYS) for t in triggers):
-        return world_raw
-    for t in triggers:
-        if isinstance(t, dict):
-            for k in AUDIT_ONLY_TRIGGER_KEYS:
-                t.pop(k, None)
-    return (json.dumps(world, indent=2, ensure_ascii=False) + chr(10)).encode("utf-8")
-
-
 def referenced_ids(world_raw: bytes) -> set[str]:
     return set(ASSET_URI.findall(world_raw.decode("utf-8")))
 
@@ -157,115 +139,6 @@ def check_asset_files(manifest: dict, assets: Path) -> None:
         problems.append(f"{len(extra)} files have no manifest entry (first: {extra[0]})")
     if problems:
         raise ToolError("; ".join(problems))
-
-
-# ---------------------------------------------------------------- build
-
-def zip_date(manifest: dict) -> tuple:
-    try:
-        d = dt.datetime.strptime(manifest["exportedAt"][:19], "%Y-%m-%dT%H:%M:%S")
-        return d.timetuple()[:6]
-    except (KeyError, ValueError):
-        return dt.datetime.now().timetuple()[:6]
-
-
-def safe_basename(name: object) -> str:
-    """A worldName reduced to a safe file name stem: no separators, no
-    Windows-invalid characters, never absolute, never empty."""
-    text = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", str(name))
-    text = text.strip(" .") or "world"
-    return text.replace("..", "_")[:80]
-
-
-def write_atomic(path: Path, data: bytes) -> None:
-    """Write beside the target, then replace: an interrupted write never
-    leaves a partial file in place of the original."""
-    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
-    tmp = Path(tmp_name)  # created exclusively by this call; the only file it may remove
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-
-
-def cmd_build(world_path: Path, manifest_path: Path, assets: Path, out: Path | None,
-              accept_missing: bool, update_counts: bool, refresh_exported_at: bool) -> Path:
-    world, world_raw = load_json(world_path)
-    world_raw = strip_audit_keys(world, world_raw)
-    manifest, manifest_raw = load_json(manifest_path)
-    if out is None:
-        out = manifest_path.parent / f"{safe_basename(manifest.get('worldName', 'world'))}-{stamp()}.sbworld"
-        if out.resolve().parent != manifest_path.resolve().parent:
-            raise ToolError(f"refusing to build: default output leaves the manifest folder: {out}")
-    if out.exists():
-        raise ToolError(f"refusing to build: output exists: {out}")
-
-    check_asset_files(manifest, assets)
-
-    new_manifest = json.loads(json.dumps(manifest))
-    counts = derived_counts(manifest, world)
-    if counts != manifest.get("counts"):
-        if not update_counts:
-            diff = {k: (manifest.get("counts", {}).get(k), v)
-                    for k, v in counts.items() if manifest.get("counts", {}).get(k) != v}
-            raise ToolError(f"manifest.counts disagrees with the data (recorded, computed): {diff}; "
-                            "pass --update-counts to record the computed values")
-        new_manifest["counts"] = counts
-    missing = missing_assets(manifest, world_raw)
-    if missing != manifest.get("missingAssets"):
-        if not accept_missing:
-            raise ToolError(f"manifest.missingAssets is {manifest.get('missingAssets')} but "
-                            f"{missing} referenced asset ids have no bundledAssets entry; "
-                            "pass --accept-missing to record the computed value")
-        new_manifest["missingAssets"] = missing
-    if refresh_exported_at:
-        now = dt.datetime.now(dt.timezone.utc)
-        new_manifest["exportedAt"] = now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
-
-    if new_manifest != manifest:
-        manifest_bytes = serialize_manifest(new_manifest, manifest_raw.endswith(b"\n"))
-    else:
-        manifest_bytes = manifest_raw  # unchanged: copy the bytes as given
-
-    if new_manifest != manifest:
-        # the versioned manifest must match what is packed, or the next build fails again
-        write_atomic(manifest_path, manifest_bytes)
-
-    date = zip_date(new_manifest)
-
-    def info(name: str) -> zipfile.ZipInfo:
-        zi = zipfile.ZipInfo(name, date_time=date)
-        zi.compress_type = zipfile.ZIP_STORED
-        zi.create_system = 0
-        return zi
-
-    owned = False
-    try:
-        try:
-            fh = open(out, "xb")  # exclusive: fails if the output appeared since the check above
-        except FileExistsError:
-            raise ToolError(f"refusing to build: output exists: {out}")
-        owned = True
-        with fh, zipfile.ZipFile(fh, "w", compression=zipfile.ZIP_STORED) as zf:
-            zf.writestr(info("manifest.json"), manifest_bytes)
-            zf.writestr(info("world.json"), world_raw)
-            d = info("assets/")
-            d.external_attr = 16
-            zf.writestr(d, b"")
-            for name in sorted(p.name for p in assets.iterdir()):
-                zf.writestr(info(f"assets/{name}"), (assets / name).read_bytes())
-    except BaseException:
-        if owned:  # only remove what this invocation created
-            out.unlink(missing_ok=True)
-        raise
-    n = len(new_manifest.get("bundledAssets", []))
-    print(f"built {out} ({n} assets, missingAssets={new_manifest.get('missingAssets')})")
-    return out
 
 
 # ---------------------------------------------------------------- prune
@@ -399,15 +272,7 @@ def main(argv: list[str] | None = None) -> int:
         sp.add_argument("--manifest", type=Path, required=True)
         sp.add_argument("--assets", type=Path, required=True)
 
-    b = sub.add_parser("build", help="write a stored archive from world, manifest and assets")
-    common(b)
-    b.add_argument("--out", type=Path)
-    b.add_argument("--accept-missing", action="store_true",
-                   help="record the computed missingAssets instead of failing on a mismatch")
-    b.add_argument("--update-counts", action="store_true",
-                   help="record the computed counts instead of failing on a mismatch")
-    b.add_argument("--refresh-exported-at", action="store_true",
-                   help="set manifest exportedAt to now (default: preserved)")
+    sub.add_parser("build", help="not a command: the release command builds archives")
 
     r = sub.add_parser("prune", help="remove assets no world.json field references")
     common(r)
@@ -416,13 +281,16 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--in-place", action="store_true",
                    help="with --apply, overwrite the manifest (default: timestamped copy beside it)")
 
+    args = sys.argv[1:] if argv is None else argv
+    if args and args[0] == "build":  # whatever follows is ignored: no option of the old build is parsed
+        print("error: build is not a command of this tool; build an archive with the release command: "
+              "python world_release.py build --world <world folder> --content NAME --pictures packed",
+              file=sys.stderr)
+        return 1
     a = p.parse_args(argv)
     try:
         if a.cmd == "extract":
             cmd_extract(a.archive, a.into)
-        elif a.cmd == "build":
-            cmd_build(a.world, a.manifest, a.assets, a.out,
-                      a.accept_missing, a.update_counts, a.refresh_exported_at)
         else:
             cmd_prune(a.world, a.manifest, a.assets, a.in_place, a.apply)
     except ToolError as exc:
