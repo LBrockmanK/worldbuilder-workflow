@@ -36,8 +36,11 @@ Standard library only. Tests: python -m pytest tests
 import argparse
 import copy
 import json
+import os
 import re
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 QUOTE = re.compile(r"「(.*?)」")
@@ -601,8 +604,33 @@ def tidy_file(list_path):
     before = list(lines)
     _tidy_discrepancy_table(lines)
     if lines != before:
-        p.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+        _replace_text(p, _write_temp(p, "\n".join(lines) + "\n"))
     return lines != before
+
+
+def _write_temp(p, text):
+    """Write `text` (UTF-8, line ends as given) to a new temporary file in the folder of `p` and return its path.
+    The temporary file is deleted again when the write fails."""
+    fd, name = tempfile.mkstemp(prefix=p.name + ".", suffix=".tmp", dir=str(p.parent))
+    tmp = Path(name)
+    try:
+        os.close(fd)
+        tmp.write_bytes(text.encode("utf-8"))
+        shutil.copymode(str(p), str(tmp))
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return tmp
+
+
+def _replace_text(p, tmp):
+    """Move the temporary file over `p` in one step, so `p` is never opened for truncation. On failure the
+    temporary file is deleted and the error raised."""
+    try:
+        os.replace(str(tmp), str(p))
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def removed_file(list_path):
@@ -614,8 +642,10 @@ def removed_file(list_path):
 def _append_removed(p, entries):
     rf = removed_file(p)
     head = "" if rf.exists() else "Lines taken out of `%s` before the batch landed. Nothing was reworded.\n\n" % p.name
-    with open(rf, "a", encoding="utf-8", newline="\n") as f:
-        f.write(head + "".join(entries))
+    data = (head + "".join(entries)).encode("utf-8")
+    with open(rf, "ab") as f:
+        f.write(data)
+    return data
 
 
 def remove_lines(list_path, line_numbers, reason, settings):
@@ -634,20 +664,39 @@ def remove_lines(list_path, line_numbers, reason, settings):
         _decrement_coverage(kept, cited_sources(l, settings))
     _tidy_discrepancy_table(kept)
     why = (lambda n: reason.get(n, "removed")) if isinstance(reason, dict) else (lambda n: reason)
-    # the record first: if it cannot be written, the list still holds every line
+    # the new list goes to a temporary file first, then the record is appended, then the temporary file replaces the list
+    tmp = _write_temp(p, "\n".join(kept) + "\n")
     rf = removed_file(p)
-    old_record = rf.read_bytes() if rf.exists() else None
-    _append_removed(p, ["- removed (%s): %s\n" % (why(n), l) for n, l in zip(drop, removed)])
+    size_before = rf.stat().st_size if rf.exists() else None
     try:
-        p.write_text("\n".join(kept) + "\n", encoding="utf-8", newline="\n")
+        appended = _append_removed(p, ["- removed (%s): %s\n" % (why(n), l) for n, l in zip(drop, removed)])
     except BaseException:
-        # the list could not be rewritten: put the Removed file back as it was
-        if old_record is None:
-            rf.unlink(missing_ok=True)
-        else:
-            rf.write_bytes(old_record)
+        tmp.unlink(missing_ok=True)
+        raise
+    try:
+        _replace_text(p, tmp)
+    except BaseException:
+        _undo_append(rf, size_before, appended)
         raise
     return removed
+
+
+def _undo_append(rf, size_before, appended):
+    """Take this run's appended bytes back out of the Removed file, but only when the file is exactly what it was
+    plus those bytes; otherwise another writer has added to it, so leave it and say so on standard error."""
+    try:
+        data = rf.read_bytes()
+        if len(data) == (size_before or 0) + len(appended) and data.endswith(appended):
+            if size_before is None:
+                rf.unlink()
+            else:
+                with open(rf, "r+b") as f:
+                    f.truncate(size_before)
+            return
+    except OSError:
+        pass
+    print("the list could not be rewritten; the Removed file %s holds entries for lines that are still in the list" % rf.name,
+          file=sys.stderr)
 
 
 def fix_coverage(list_path, settings):
@@ -669,7 +718,7 @@ def fix_coverage(list_path, settings):
                 changed.append((cells[0], old, derived.get(cells[0], 0)))
                 lines[i] = _set_count(l, derived.get(cells[0], 0), "no usable facts")
     if changed:
-        p.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+        _replace_text(p, _write_temp(p, "\n".join(lines) + "\n"))
         _append_removed(p, ["- Coverage count corrected for %s: %s -> %d (derived from the list's rows)\n" % c for c in changed])
     return changed
 

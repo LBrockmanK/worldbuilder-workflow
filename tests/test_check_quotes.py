@@ -463,29 +463,83 @@ class FixWaveQuoteTests(unittest.TestCase):
             with self.subTest(closer=closer):
                 self.assertEqual(cq.cited_sources('raw/a.txt' + closer, s), ['raw/a.txt'])
 
-    def test_a_failed_list_rewrite_restores_the_removed_file(self):
+    def removal_case(self, d, old_record):
+        """A world whose list holds FACT1, the line number of FACT1, the list text, and the Removed file path (written when old_record is bytes)."""
+        w, p = write_world(d, build())
+        before = p.read_bytes()
+        rf = cq.removed_file(p)
+        if old_record is not None:
+            rf.write_bytes(old_record)
+        n1 = before.decode('utf-8').splitlines().index(FACT1) + 1
+        return w, p, rf, n1, before
+
+    def leftovers(self, p):
+        return [x.name for x in p.parent.iterdir() if x.name.endswith('.tmp')]
+
+    def test_a_failure_while_writing_the_temporary_file_changes_neither_file(self):
         from unittest import mock
-        real = Path.write_text
+        real = Path.write_bytes
 
         def failing(self, *a, **k):
-            if self.name.startswith('Fact list'):
+            if self.name.endswith('.tmp'):
                 raise OSError('disk full')
             return real(self, *a, **k)
-        for existed in (False, True):
-            with self.subTest(existed=existed), tempfile.TemporaryDirectory() as d:
-                w, p = write_world(d, build())
-                before = p.read_text(encoding='utf-8')
-                rf = cq.removed_file(p)
-                if existed:
-                    rf.write_bytes(b'old record\n')
-                n1 = before.splitlines().index(FACT1) + 1
-                with mock.patch.object(Path, 'write_text', failing), self.assertRaises(OSError):
+        for old in (None, b'old record\n'):
+            with self.subTest(old=old), tempfile.TemporaryDirectory() as d:
+                w, p, rf, n1, before = self.removal_case(d, old)
+                with mock.patch.object(Path, 'write_bytes', failing), self.assertRaises(OSError):
                     cq.remove_lines(p, [n1], 'r', cq.Settings.load(w))
-                self.assertEqual(p.read_text(encoding='utf-8'), before)
-                if existed:
-                    self.assertEqual(rf.read_bytes(), b'old record\n')
-                else:
-                    self.assertFalse(rf.exists())
+                self.assertEqual(p.read_bytes(), before)
+                self.assertEqual(rf.read_bytes() if rf.exists() else None, old)
+                self.assertEqual(self.leftovers(p), [])
+
+    def test_a_failed_append_leaves_the_list_whole_and_no_temporary_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            w, p, rf, n1, before = self.removal_case(d, None)
+            rf.mkdir()          # the Removed file cannot be opened for appending
+            with self.assertRaises(OSError):
+                cq.remove_lines(p, [n1], 'r', cq.Settings.load(w))
+            self.assertEqual(p.read_bytes(), before)
+            self.assertEqual(self.leftovers(p), [])
+
+    def test_a_failed_replace_takes_this_runs_entries_back_out_of_the_removed_file(self):
+        from unittest import mock
+        for old in (None, b'old record\n'):
+            with self.subTest(old=old), tempfile.TemporaryDirectory() as d:
+                w, p, rf, n1, before = self.removal_case(d, old)
+                with mock.patch.object(cq.os, 'replace', side_effect=OSError('locked')), self.assertRaises(OSError):
+                    cq.remove_lines(p, [n1], 'r', cq.Settings.load(w))
+                self.assertEqual(p.read_bytes(), before)
+                self.assertEqual(rf.read_bytes() if rf.exists() else None, old)
+                self.assertEqual(self.leftovers(p), [])
+
+    def test_a_failed_replace_keeps_the_removed_file_when_another_writer_added_to_it(self):
+        from unittest import mock
+        for old in (None, b'old record\n'):
+            with self.subTest(old=old), tempfile.TemporaryDirectory() as d:
+                w, p, rf, n1, before = self.removal_case(d, old)
+
+                def other_writer_then_fail(*a, **k):
+                    with open(rf, 'ab') as f:
+                        f.write(b'- other entry\n')
+                    raise OSError('locked')
+                err = io.StringIO()
+                with mock.patch.object(cq.os, 'replace', side_effect=other_writer_then_fail), \
+                        contextlib.redirect_stderr(err), self.assertRaises(OSError):
+                    cq.remove_lines(p, [n1], 'r', cq.Settings.load(w))
+                text = rf.read_bytes().decode('utf-8')
+                self.assertIn('- other entry', text)
+                self.assertIn('removed (r): ' + FACT1, text)
+                self.assertIn('still in the list', err.getvalue())
+                self.assertEqual(p.read_bytes(), before)
+                self.assertEqual(self.leftovers(p), [])
+
+    def test_a_successful_removal_leaves_no_temporary_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            w, p, rf, n1, before = self.removal_case(d, None)
+            cq.remove_lines(p, [n1], 'r', cq.Settings.load(w))
+            self.assertNotIn(FACT1, p.read_text(encoding='utf-8'))
+            self.assertEqual(self.leftovers(p), [])
 
     def test_a_source_that_cannot_be_read_is_unreadable_not_a_crash(self):
         with tempfile.TemporaryDirectory() as d:
