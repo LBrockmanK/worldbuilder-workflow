@@ -4,7 +4,7 @@
 Reads the project's source documents (foundation.md, direction.md), generates
 candidate field values, and diffs them against the project's versioned
 exports/ainime/world.json.  That file is the source of truth; the .sbworld
-archive is built from it (with sbworld_tool.py) and is never edited here.
+archive is built from it (with the release command's `build`, world_release.py) and is never edited here.
 This script writes world.json only and never reads or writes an archive.
 
 Changes are never applied silently -- the diff is shown first, and only
@@ -270,7 +270,7 @@ def main():
 
     save_world(world_path, world, eol, trailing)
     print(f"  Wrote {world_path}")
-    print("  Build the archive with sbworld_tool.py when the edits are done.")
+    print("  Build the archive with the release command (world_release.py build) when the edits are done.")
     print("Done.")
 
 

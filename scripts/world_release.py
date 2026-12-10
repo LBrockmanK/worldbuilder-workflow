@@ -15,6 +15,12 @@ release.json at its root:
               "license": {"id": "cc-by-nc-4.0"},
               "versions": {"club": "One line on this content version."}}}
 
+Only `name` and `contents` are required: a packed `build` needs nothing more. `host`, `pictures` and `releases` are
+needed by `readme`, `pictures`, `publish` and a linked `build`, which refuse a release.json without one of them and
+name the missing block. A world file's own folder is its game folder: the game's name is that folder's name, and its
+audit reports lie in <game folder>/audit. The audit settings are config.json in the world folder, else beside the
+world file, else none; the art settings are art.json in the world folder, else beside the world file.
+
 The command names no world, account or repository: all of that is in release.json. The settings hold no token. The
 token is read only from the environment variable HF_TOKEN, and its value is never written to a file, a record, a log
 line or an error message.
@@ -22,14 +28,19 @@ line or an error message.
 Usage:
     python world_release.py readme --world W [--apply]
     python world_release.py pictures --world W [--apply] [--override ADDRESS=FILE ...]
-    python world_release.py build --world W --content NAME --pictures linked|packed --tag TAG
+    python world_release.py build --world W --content NAME --pictures linked|packed --tag TAG [--unconverted]
+    python world_release.py build --world W --content NAME --pictures packed --characters ID ... --locations SLUG ...
+                                  [--fleet FLEET_PLUGIN_FOLDER]
     python world_release.py tag-source --world W --tag TAG
     python world_release.py publish --world W --tag TAG
 
 Every picture field of a world file is a slot; its address comes from its place in the world, never from the source
 file's name:
     sprites/<character>/<sprite set>/<expression>.png    (a set's base picture uses its neutral's address)
-    locations/<location entry name>.png
+    locations/<location slug>.png    (the entry name when it is plain, ASCII letters, digits, dots, hyphens and underscores; any other name
+                                      has each run of other characters turned into one hyphen, its case kept and a leading or
+                                      trailing hyphen dropped, so "Blood Day" is locations/Blood-Day.png; two entry names that
+                                      give one slug are refused, naming both, and so is a name whose slug would be empty, or is `.` or `..`)
     menu/background.png    menu/thumbnail.png
     style/<portion>.png    (a style reference, kind `style`: always packed inside the archive, never linked)
 
@@ -73,14 +84,36 @@ add-or-replace commits to the host: no code path deletes or renames anything in 
 or renames a picture address; a replaced file keeps its older versions in the repository's history, and the files
 of earlier releases stay on the host. `tag-source`
 keeps its GitHub login check: the active login must own the source repository.
+`build` is the only builder of the archive format. Before anything is written it refuses a world file that lacks the
+export standard's required fields (a non-empty settingSummary; for a full-body world the stage block's mode,
+spriteFraming and spriteShape), that is stale against the art settings' locations block (it names what differs; the
+fix is to rebuild the world file with the world builder), or that does not pass both parts of the audit as it ships:
+the script audit (a check the settings waive with a recorded reason passes) and a model read of the world file whose
+digest matches. It reads the tracked world file's bytes as they are on disk. After the picture fields are rewritten
+it asserts that the shipped file differs from the audited one only by the audit-only keys (an event's kind and
+justification, a character's cardId), the picture references and, for a character whose audited `image` is absent,
+an `image` equal to the first sprite set's neutral, and runs the script audit again on the shipped
+bytes. A new file audit/<UTC time>-package.txt in the game folder then records the archive's name, the export time,
+the digests of the audited and the shipped world file, the name and digest of each accepted report, the source
+picture of every sprite and the source of each character's own picture; a repeated build reuses a passing script report with the same text.
+--characters and --locations cut a subset for a trial import (a character is named by the `cardId` of the world
+file, a location by its slug in the art settings; the main menu pictures always go along). A subset is always
+packed, takes no tag and lies in exports/trial/, never under exports/releases/, with no record file, so `publish`
+cannot see it. It is audited as cut: it needs a model read of its own bytes, which --fleet (a fleet plugin folder)
+runs when none exists. --unconverted packs each picture's own bytes and type with no conversion to WebP; it is for a
+packed build only. A character whose `image` names a picture has that picture packed as a sprite and the field kept
+(packed in a linked build too, never linked); an empty or absent `image` takes the first sprite set's neutral. A field that
+already holds an asset reference is carried unchanged, and the manifest's missingAssets counts each such reference
+that has no packed file.
 Output is non-destructive for `build`: an existing release file is refused, never overwritten. `publish` removes only
 the folder of the tag it has just published and checked. Needs Pillow (WebP conversion and
-the PNG metadata count) and huggingface_hub (the only user of that package), and for tag-source, git and the GitHub
-command-line tool. Install: python -m pip install --user huggingface_hub Pillow
+the PNG metadata count) and huggingface_hub (the only user of that package: a packed `build` and `tag-source` do not
+import it, and need Pillow only), and for tag-source, git and the GitHub command-line tool. Install: python -m pip install --user huggingface_hub Pillow
 """
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime as dt
 import decimal
 import hashlib
@@ -129,6 +162,7 @@ PATHS_PER_CALL = 50
 HUB = "https://huggingface.co"
 INSTALL_LINE = "python -m pip install --user huggingface_hub Pillow"
 SAMPLE_SIZE = 20
+HOST_BLOCKS = ("host", "pictures", "releases")  # what readme, pictures, publish and a linked build need
 
 
 # ------------------------------------------------------------------ helpers
@@ -172,6 +206,15 @@ def check_component(value, what: str) -> str:
     return value
 
 
+def location_slug(name) -> str:
+    """The address part of a location entry name: each run of characters outside the plain set becomes one hyphen,
+    the case is kept and a leading or trailing hyphen is dropped. A plain name gives itself."""
+    if isinstance(name, str) and COMPONENT.match(name) and name not in (".", ".."):
+        return name
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", name if isinstance(name, str) else "").strip("-")
+    return check_component(slug, f"the location entry name {name!r} as an address")
+
+
 def character_slug(character: dict) -> str:
     card = character.get("cardId")
     if card:
@@ -183,7 +226,10 @@ def character_slug(character: dict) -> str:
 
 # ------------------------------------------------------------------ settings
 
-def load_settings(world_dir: Path) -> dict:
+def load_settings(world_dir: Path, need=(), command: str = "this command") -> dict:
+    """Read and check release.json. Only the name and the content versions are required: a packed `build` needs
+    nothing more. `need` names the blocks (host, pictures, releases) the calling command uses; a settings file
+    without one of them is refused naming the block. A block that is present is always checked."""
     path = Path(world_dir) / "release.json"
     if not path.is_file():
         raise ReleaseError(f"no release.json in {world_dir}")
@@ -196,21 +242,29 @@ def load_settings(world_dir: Path) -> dict:
             check_component(name, "a content version name")
             if not c.get("world_file"):
                 raise ReleaseError(f"content {name!r} has no world_file")
-        host = s["host"]
-        if host["kind"] != "huggingface":
-            raise ReleaseError(f"host.kind {host['kind']!r} is not supported; only huggingface is")
-        if not isinstance(host["repository"], str) or not REPOSITORY.match(host["repository"])                 or host["repository"] == "OWNER/NAME":
-            raise ReleaseError(f"host.repository {host['repository']!r} is not an <owner>/<name> repository name")
-        check_component(host["branch"], "host.branch")
-        if not isinstance(host["mature"], bool):
-            raise ReleaseError("host.mature must be true or false")
-        check_component(s["pictures"]["prefix"], "pictures.prefix")
-        check_component(s["releases"]["prefix"], "releases.prefix")
-        if s["pictures"]["prefix"] == s["releases"]["prefix"]:
+        for block in need:
+            if block not in s:
+                raise ReleaseError(f'release.json has no "{block}" block, which {command} needs; the release procedure '
+                                   "describes it")
+        if "host" in s:
+            host = s["host"]
+            if host["kind"] != "huggingface":
+                raise ReleaseError(f"host.kind {host['kind']!r} is not supported; only huggingface is")
+            if not isinstance(host["repository"], str) or not REPOSITORY.match(host["repository"]) \
+                    or host["repository"] == "OWNER/NAME":
+                raise ReleaseError(f"host.repository {host['repository']!r} is not an <owner>/<name> repository name")
+            check_component(host["branch"], "host.branch")
+            if not isinstance(host["mature"], bool):
+                raise ReleaseError("host.mature must be true or false")
+        if "pictures" in s:
+            check_component(s["pictures"]["prefix"], "pictures.prefix")
+            bad = [k for k in s["pictures"]["linked_kinds"] if k not in KINDS]
+            if bad:
+                raise ReleaseError(f"linked_kinds {bad} are not among {list(KINDS)}")
+        if "releases" in s:
+            check_component(s["releases"]["prefix"], "releases.prefix")
+        if "pictures" in s and "releases" in s and s["pictures"]["prefix"] == s["releases"]["prefix"]:
             raise ReleaseError("pictures.prefix and releases.prefix must be different")
-        bad = [k for k in s["pictures"]["linked_kinds"] if k not in KINDS]
-        if bad:
-            raise ReleaseError(f"linked_kinds {bad} are not among {list(KINDS)}")
     except (KeyError, TypeError) as exc:
         raise ReleaseError(f"release.json is missing or malformed: {exc!r}")
     return s
@@ -370,7 +424,7 @@ def load_card(world_dir: Path, settings: dict):
 
 @dataclass
 class Slot:
-    kind: str                # sprite, location, menu or style (a style reference: never in KINDS, never linked)
+    kind: str                # sprite, location, menu, style or portrait (the last two: never in KINDS, never linked)
     address: str
     source: str              # the picture path as written in the world file (relative to the world folder)
     locator: tuple           # where the field sits in the world file
@@ -406,10 +460,14 @@ def picture_slots(world: dict, base: Path | None = None) -> list[Slot]:
     slots: list[Slot] = []
 
     def add(kind, address, source, locator, asset_kind):
+        if isinstance(source, str) and source.startswith(PREFIX):
+            return  # the field already holds an asset reference: carried unchanged, and counted when no file backs it
         slots.append(Slot(kind, address, source, locator, asset_kind, (Path(base) / source) if base else None))
 
     for ci, c in enumerate(world.get("characters", [])):
         slug = character_slug(c)
+        if c.get("image") and not str(c["image"]).startswith(("http://", "https://")):  # a character's own picture: packed as a sprite, never linked, and the field is kept
+            add("portrait", f"portraits/{slug}.png", c["image"], ("characters", ci, "image"), "character_sprite")
         for si, s in enumerate(c.get("spriteSets", [])):
             set_name = check_component(s.get("name"), "a sprite set name")
             for expr, src in s.get("expressions", {}).items():
@@ -420,11 +478,16 @@ def picture_slots(world: dict, base: Path | None = None) -> list[Slot]:
             if s.get("baseImage"):
                 add("sprite", f"sprites/{slug}/{set_name}/neutral.png", s["baseImage"],
                     ("characters", ci, "spriteSets", si, "baseImage"), "character_sprite")
+    location_names: dict[str, str] = {}  # address part -> the entry name that gave it
     for seg, entries in world.get("locations", {}).items():
         for i, e in enumerate(entries):
-            name = check_component(e.get("name"), "a location entry name")
+            name = e.get("name")
+            slug = location_slug(name)
+            if location_names.setdefault(slug, name) != name:
+                raise ReleaseError(f"the location entry names {location_names[slug]!r} and {name!r} give one address, "
+                                   f"locations/{slug}.png")
             if e.get("url"):
-                add("location", f"locations/{name}.png", e["url"], ("locations", seg, i, "url"), "location")
+                add("location", f"locations/{slug}.png", e["url"], ("locations", seg, i, "url"), "location")
     for key, address, asset_kind in (("mainMenuBackground", "menu/background.png", "main_menu_background"),
                                      ("mainMenuBackgroundThumbnail", "menu/thumbnail.png", "main_menu_thumbnail")):
         if world.get(key):
@@ -476,7 +539,7 @@ def all_slots(world_dir: Path, settings: dict) -> list[Slot]:
     by_address: dict[str, Slot] = {}
     for content in settings["contents"]:
         for s in picture_slots(load_world(world_dir, settings, content), world_dir):
-            if s.kind == "style":
+            if s.kind in ("style", "portrait"):
                 continue  # never published as a linked picture, so no address conflict arises from it
             _merge_slot(by_address, s)
     return sorted(by_address.values(), key=lambda s: s.address)
@@ -493,11 +556,14 @@ def redact(text: str, secrets) -> str:
     return out
 
 
-def check_dependencies(importer=None) -> None:
-    """Refuse, printing the install line, when huggingface_hub or Pillow cannot be imported."""
+def check_dependencies(importer=None, hub: bool = True) -> None:
+    """Refuse, printing the install line, when Pillow or (with `hub`) huggingface_hub cannot be imported. A packed
+    build does not use the host, so it asks for Pillow only."""
     importer = importer or importlib.import_module
     missing = []
     for module, package in (("huggingface_hub", "huggingface_hub"), ("PIL", "Pillow")):
+        if module == "huggingface_hub" and not hub:
+            continue
         try:
             importer(module)
         except ImportError:
@@ -1006,7 +1072,7 @@ def cmd_readme(world_dir, apply=False, hub=None, fetch=check_addresses, log=prin
     A card and record file that are already current are left alone. The anonymous fetch that confirms the written
     card is retried like the picture check."""
     world_dir = Path(world_dir)
-    settings = load_settings(world_dir)
+    settings = load_settings(world_dir, HOST_BLOCKS, "`readme`")
     repository = settings["host"]["repository"]
     card, warnings = load_card(world_dir, settings)
     for w in warnings:
@@ -1080,7 +1146,7 @@ def metadata_keys(paths) -> Counter:
 def cmd_pictures(world_dir, apply=False, overrides=None, hub=None, fetch=check_addresses, minutes=10, every=30,
                  log=print, sleep=time.sleep, rng=random) -> Plan:
     world_dir = Path(world_dir)
-    settings = load_settings(world_dir)
+    settings = load_settings(world_dir, HOST_BLOCKS, "`pictures`")
     slots = [s for s in all_slots(world_dir, settings) if s.kind in settings["pictures"]["linked_kinds"]]
     plan = sync_pictures(slots, read_record(world_dir), overrides)
     log(f"{len(plan.add)} to add, {len(plan.replace)} to replace, {len(plan.same)} unchanged, "
@@ -1153,25 +1219,323 @@ def release_dir(world_dir: Path, tag: str) -> Path:
     return Path(world_dir) / "exports" / "releases" / tag
 
 
-def build_release(world_dir, content, pictures, tag, now=None) -> Path:
-    """One .sbworld from two settings: the content version and linked or packed pictures. Returns the file."""
+def zip_date(manifest: dict) -> tuple:
+    """The members' date: the manifest's export time, else now."""
+    try:
+        d = dt.datetime.strptime(manifest["exportedAt"][:19], "%Y-%m-%dT%H:%M:%S")
+        return d.timetuple()[:6]
+    except (KeyError, ValueError):
+        return dt.datetime.now().timetuple()[:6]
+
+
+def strip_audit_keys(world: dict, world_raw: bytes) -> bytes:
+    """The world bytes to pack: each storyTriggers entry loses the audit-only keys. A world with none of those keys
+    is packed byte for byte as given."""
+    triggers = world.get("storyTriggers")
+    if not isinstance(triggers, list) or not any(
+            isinstance(t, dict) and any(k in t for k in sbtool.AUDIT_ONLY_TRIGGER_KEYS) for t in triggers):
+        return world_raw
+    for t in triggers:
+        if isinstance(t, dict):
+            for k in sbtool.AUDIT_ONLY_TRIGGER_KEYS:
+                t.pop(k, None)
+    return (json.dumps(world, indent=2, ensure_ascii=False) + chr(10)).encode("utf-8")
+
+
+def write_archive(world_path: Path, manifest_path: Path, assets: Path, out: Path) -> Path:
+    """The one writer of the .sbworld format: a stored zip with the manifest first, then the world file, the assets
+    folder entry and the asset files. Line endings are LF. The manifest is packed as given and never rewritten. An
+    existing output is refused; a failed write removes only the file this call created."""
+    world, world_raw = sbtool.load_json(world_path)
+    world_raw = strip_audit_keys(world, world_raw)
+    manifest, manifest_raw = sbtool.load_json(manifest_path)
+    if out.exists():
+        raise sbtool.ToolError(f"refusing to build: output exists: {out}")
+    sbtool.check_asset_files(manifest, assets)
+    counts = sbtool.derived_counts(manifest, world)
+    if counts != manifest.get("counts"):
+        diff = {k: (manifest.get("counts", {}).get(k), v)
+                for k, v in counts.items() if manifest.get("counts", {}).get(k) != v}
+        raise sbtool.ToolError(f"manifest.counts disagrees with the data (recorded, computed): {diff}")
+    missing = sbtool.missing_assets(manifest, world_raw)
+    if missing != manifest.get("missingAssets"):
+        raise sbtool.ToolError(f"manifest.missingAssets is {manifest.get('missingAssets')} but "
+                               f"{missing} referenced asset ids have no bundledAssets entry")
+    date = zip_date(manifest)
+
+    def info(name: str) -> zipfile.ZipInfo:
+        zi = zipfile.ZipInfo(name, date_time=date)
+        zi.compress_type = zipfile.ZIP_STORED
+        zi.create_system = 0
+        return zi
+
+    owned = False
+    try:
+        try:
+            fh = open(out, "xb")  # exclusive: fails if the output appeared since the check above
+        except FileExistsError:
+            raise sbtool.ToolError(f"refusing to build: output exists: {out}")
+        owned = True
+        with fh, zipfile.ZipFile(fh, "w", compression=zipfile.ZIP_STORED) as zf:
+            zf.writestr(info("manifest.json"), manifest_raw)
+            zf.writestr(info("world.json"), world_raw)
+            d = info("assets/")
+            d.external_attr = 16
+            zf.writestr(d, b"")
+            for name in sorted(p.name for p in assets.iterdir()):
+                zf.writestr(info(f"assets/{name}"), (assets / name).read_bytes())
+    except BaseException:
+        if owned:  # only remove what this call created
+            out.unlink(missing_ok=True)
+        raise
+    print(f"built {out} ({len(manifest.get('bundledAssets', []))} assets, missingAssets={manifest.get('missingAssets')})")
+    return out
+
+
+# ------------------------------------------------------------------ the audit gate, the stale check, subset packages
+
+def _refused(call, *args, **kw):
+    """Run an audit or builder function whose refusals end the run with a message (SystemExit); the release command
+    reports such a refusal as its own."""
+    try:
+        return call(*args, **kw)
+    except SystemExit as exc:
+        if isinstance(exc.code, str):
+            raise ReleaseError(exc.code) from None
+        raise
+
+
+def audit_bytes(world: dict) -> bytes:
+    """The bytes a world file is audited as when it is not read from disk: the serialisation the builder writes."""
+    return (json.dumps(world, indent=2, ensure_ascii=False) + chr(10)).encode("utf-8")
+
+
+def read_config(world_dir: Path, game_dir: Path) -> dict:
+    """The world's settings file for the audit: config.json in the world folder, else beside the world file, else none."""
+    for folder in (Path(world_dir), Path(game_dir)):
+        path = folder / "config.json"
+        if path.is_file():
+            return json.loads(path.read_text(encoding="utf-8"))
+    return {}
+
+
+def check_stale(world_dir: Path, art: dict, world: dict, label: str) -> None:
+    """Refuse a stale world file: when the art settings hold a locations block, the built world file must list every
+    configured location under every day segment and carry the menu background and thumbnail, as the builder's own
+    mapping gives them."""
+    block = (art or {}).get("locations")
+    if not block:
+        return
+    from build_world import location_layout, menu_image_path  # the builder's own mapping, so the two cannot drift
+    expected, menu, thumbnail = _refused(location_layout, block)
+    if block.get("menu_image"):
+        _refused(menu_image_path, Path(world_dir), block["menu_image"])  # refuses a link or path leading out of the folder
+    missing = []
+    actual = world.get("locations") or {}
+    if set(actual) != set(expected):
+        missing.append(f"locations segments {sorted(actual)}, expected {sorted(expected)}")
+    for seg, entries in expected.items():
+        have = actual.get(seg, [])
+        want = [(e["name"], e["url"]) for e in entries]
+        got = [(e.get("name"), e.get("url")) for e in have]
+        if got == want:
+            continue
+        if len(got) != len(want):
+            missing.append(f"{seg}: {len(got)} entries, expected {len(want)}")
+        missing += [f"{n} in {seg} (missing)" for n, _ in want if n not in {g for g, _ in got}]
+        missing += [f"{n} in {seg} (unexpected)" for n, _ in got if n not in {w for w, _ in want}]
+        missing += [f"{n} in {seg} (image {u}, expected {dict(want)[n]})" for n, u in got
+                    if n in dict(want) and u != dict(want)[n]]
+        if not any(seg in m for m in missing):
+            missing.append(f"{seg}: entries are out of order or repeated")
+    for key, want in (("mainMenuBackground", menu), ("mainMenuBackgroundThumbnail", thumbnail)):
+        if world.get(key) != want:
+            missing.append(f"{key} (is {world.get(key)!r}, expected {want!r})")
+    if missing:
+        shown = ", ".join(missing[:12]) + (f" and {len(missing) - 12} more" if len(missing) > 12 else "")
+        raise ReleaseError(f"{label} is stale: it lacks or mismatches {shown}. Rebuild it with the world builder "
+                           "(build_world.py --world <world folder>) before building a release.")
+
+
+def select(world_dir: Path, world: dict, art: dict, characters, locations, strip: bool = True) -> dict:
+    """The world file cut down to the listed character ids and location slugs (None keeps everything). A character
+    is named by the `cardId` the builder writes into the tracked world file. With strip (the default) the audit-only
+    keys are left out (an event's `kind` and `justification`, a character's `cardId`); the audit itself reads the cut
+    file with them (strip=False)."""
+    out = copy.deepcopy(world)
+    if characters is not None:
+        names = {c["cardId"]: c.get("name") for c in out.get("characters", []) if c.get("cardId")}
+        unknown = [c for c in characters if c not in names]
+        if unknown:
+            raise ReleaseError(f"no such character id(s): {unknown}; known: {sorted(names)}")
+        out["characters"] = [c for c in out["characters"] if c.get("cardId") in characters]
+    if locations is not None:
+        known = ((art or {}).get("locations") or {}).get("entries", {})
+        unknown = [s for s in locations if s not in known]
+        if unknown:
+            raise ReleaseError(f"no such location slug(s): {unknown}; known: {sorted(known)}")
+        names = {f"{s}_{seg.lower()}" for s in locations for seg in out.get("locations", {})}
+        out["locations"] = {seg: [e for e in lst if e["name"] in names] for seg, lst in out.get("locations", {}).items()}
+    if strip:
+        for t in out.get("storyTriggers", []):
+            for k in sbtool.AUDIT_ONLY_TRIGGER_KEYS:
+                t.pop(k, None)
+        for c in out.get("characters", []):
+            c.pop("cardId", None)
+    return out
+
+
+def shipped_differences(audited: dict, shipped: dict) -> list[str]:
+    """Where the shipped world file differs from the audited one by anything but the audit-only keys (an event's
+    kind and justification, a character's cardId), picture paths replaced by asset references or links and, for a
+    character whose audited file has no `image`, a shipped `image` equal to the first sprite set's neutral."""
+    problems = []
+
+    def walk(a, b, path):
+        if isinstance(a, dict) and isinstance(b, dict):
+            drop = set(sbtool.AUDIT_ONLY_TRIGGER_KEYS) if path.startswith("storyTriggers[") and "." not in path else set()
+            if path.startswith("characters[") and "." not in path:
+                drop = {"cardId"}
+            for k in sorted(set(a) | set(b)):
+                sub = f"{path}.{k}" if path else k
+                if k in drop and k not in b:
+                    continue
+                if k == "image" and k not in a and path.startswith("characters[") and "." not in path and k in b \
+                        and b[k] == ((b.get("spriteSets") or [{}])[0].get("expressions") or {}).get("neutral"):
+                    continue   # no `image` key: the build gives the character the first set's neutral
+                if k not in a or k not in b:
+                    problems.append(f"{sub}: present only in the {'audited' if k in a else 'shipped'} file")
+                else:
+                    walk(a[k], b[k], sub)
+        elif isinstance(a, list) and isinstance(b, list):
+            if len(a) != len(b):
+                problems.append(f"{path}: {len(a)} entries audited, {len(b)} shipped")
+            else:
+                for i, (x, y) in enumerate(zip(a, b)):
+                    walk(x, y, f"{path}[{i}]")
+        elif a != b:
+            is_ref = isinstance(b, str) and b.startswith((PREFIX, "http://", "https://")) and isinstance(a, str) and (
+                a == "" or a.lower().endswith(IMAGE_EXTENSIONS) or a.startswith(PREFIX))
+            if not is_ref:
+                problems.append(f"{path}: audited {str(a)[:60]!r}, shipped {str(b)[:60]!r}")
+    walk(audited, shipped, "")
+    return problems
+
+
+@dataclass
+class Gate:
+    """The reports a build was admitted by: the script report and the model report of the audited world file."""
+    script: Path
+    model: Path
+
+
+def audit_gate(game_dir: Path, audited: bytes, config: dict, game: str, label: str, now, subset: bool = False,
+               fleet=None, model_runner=None) -> Gate:
+    """Both audit parts pass on the world file as it ships, before anything is staged. A waived check passes. A
+    subset is audited as cut, so it needs a model read of its own bytes, which `fleet` (a fleet plugin folder) runs
+    when the subset has none."""
+    import audit_world
+    script = _refused(audit_world.require_script_audit, game_dir, audited, config, now=now, label=label, game=game)
+    if subset and fleet is not None and audit_world.model_read_problems(game_dir, audited)[1] is None:
+        _refused(audit_world.model_read, game_dir, audited, fleet, now=now, runner=model_runner, label=label)
+    return Gate(script, _refused(audit_world.require_model_read, game_dir, audited))
+
+
+def audit_shipped(game_dir: Path, shipped: bytes, config: dict, game: str, label: str, now) -> Path:
+    """The script audit on the exact bytes of the archive's world file. The event keys were checked on the audited
+    file; the build strips them."""
+    import audit_world
+    return _refused(audit_world.require_script_audit, game_dir, shipped, config, now=now, game=game, event_keys=False,
+                    label=label)
+
+
+def write_package_report(game_dir: Path, archive: Path, exported_at: str, audited: bytes, gate: Gate, sprite_sources,
+                         shipped, now, own_pictures=None) -> Path:
+    """audit/<UTC timestamp>-package.txt, a new file: the archive's name, the export time, the digests of the audited
+    and the shipped world file, the name and digest of each accepted report and, per character, the source picture
+    of every sprite and of the character's own picture (`own_pictures`: name -> the path its `image` names)."""
+    import audit_world
+    data, report = shipped
+    lines = [f"archive: {archive.name}", f"exported-at: {exported_at}", f"world-file-sha256: {audit_world.sha256(audited)}"]
+    for label, path in (("script-report", gate.script), ("model-report", gate.model)):
+        lines.append(f"{label}: {path.name} sha256 {audit_world.sha256(path.read_bytes())}")
+    lines += [f"shipped-world-sha256: {audit_world.sha256(data)}",
+              f"shipped-script-report: {report.name} sha256 {audit_world.sha256(report.read_bytes())}",
+              "shipped differs from the audited file only by: the event keys kind and justification, the character key "
+              "cardId, picture paths replaced by asset references or links, and an `image` added to a character that had "
+              "none, equal to the first sprite set's neutral (asserted before the build)",
+              "sprites:"]
+    for name, sets in sprite_sources.items():
+        if not sets:
+            lines.append(f"  {name}: no sprites")
+        for set_name, expressions in sets.items():
+            lines += [f"  {name} / {set_name} / {expression}: {source}" for expression, source in expressions.items()]
+    lines += [f"  {name} / image: {source}" for name, source in (own_pictures or {}).items()]
+    return audit_world.write_new(Path(game_dir) / "audit" / f"{audit_world.stamp(now)}-package.txt",
+                                 "\n".join(lines) + "\n", numbered=True)
+
+
+def build_release(world_dir, content, pictures, tag=None, now=None, characters=None, locations=None, fleet=None,
+                  model_runner=None, unconverted=False) -> Path:
+    """One .sbworld from two settings: the content version and linked or packed pictures. Returns the file.
+
+    Before anything is written the world file must carry the export standard's required fields, must not be stale
+    against the art settings' locations block, and must pass the script audit and the model read as it ships; the
+    shipped file is audited again and may differ from the audited one only by the audit-only keys, the picture
+    references and, for a character whose audited file has no `image`, a shipped `image` equal to the first sprite
+    set's neutral. `characters` (ids) and `locations` (slugs) cut a small package for a trial import: always packed,
+    given no tag, written to exports/trial/ with no record file, and audited as cut. `unconverted` packs each
+    picture's own bytes (a packed build only). A new file in the game's audit folder records the build."""
     world_dir = Path(world_dir)
+    subset = characters is not None or locations is not None
     if pictures not in ("linked", "packed"):
         raise ReleaseError(f"pictures must be linked or packed, not {pictures!r}")
-    check_tag(tag)
-    settings = load_settings(world_dir)
+    if subset:
+        if pictures != "packed":
+            raise ReleaseError("a subset package is packed: it is made for a trial import and links no picture")
+        if tag is not None:
+            raise ReleaseError("a subset package takes no tag: it is never a release and `publish` cannot see it")
+    else:
+        if tag is None:
+            raise ReleaseError("build needs --tag (only a subset package takes none)")
+        check_tag(tag)
+    if unconverted and pictures != "packed":
+        raise ReleaseError("--unconverted packs each picture's own bytes in a packed build; a linked build links the originals")
+    settings = load_settings(world_dir, HOST_BLOCKS if pictures == "linked" else (), "a linked build")
+    when = now or dt.datetime.now(dt.timezone.utc)
+    world_path = Path(world_dir) / settings["contents"][content]["world_file"] if content in settings["contents"] else None
     world = load_world(world_dir, settings, content)
+    game_dir = world_path.parent
+    game = game_dir.name
+    config = read_config(world_dir, game_dir)
+    import audit_world
+    art = audit_world.read_art(world_dir, game_dir)
+    label = f"{settings['contents'][content]['world_file']}" + (" (subset)" if subset else "")
+    _refused(audit_world.require_export_fields, world, settings["contents"][content]["world_file"], art)
+    check_stale(world_dir, art, world, settings["contents"][content]["world_file"])  # the full block, before any subset is cut
+    src_bytes = world_path.read_bytes()  # the tracked file as it is on disk, so the digests of its reports match
+    if subset:
+        world = select(world_dir, world, art, characters, locations, strip=False)  # audited as cut, with the audit keys
+        audited = audit_bytes(world)
+    else:
+        audited = src_bytes
     slots = picture_slots(world, world_dir)
     linked_kinds = set(settings["pictures"]["linked_kinds"]) if pictures == "linked" else set()
     # the one predicate for 'this build links pictures': a slot of a listed kind exists in this world
     has_links = bool(linked_kinds & {s.kind for s in slots})
-    base = base_address(settings)
-    out_dir = release_dir(world_dir, tag)
-    stem = f"{settings['name']}_{content}_{pictures}_{tag}"
+    base = base_address(settings) if pictures == "linked" else ""
+    if subset:
+        out_dir = Path(world_dir) / "exports" / "trial"
+        stem = f"{settings['name']}_{content}_trial_{audit_world.stamp(when)}"
+    else:
+        out_dir = release_dir(world_dir, tag)
+        stem = f"{settings['name']}_{content}_{pictures}_{tag}"
     out, record_path = out_dir / f"{stem}.sbworld", out_dir / f"{stem}.record.json"
-    for target in (out, record_path):
+    for target in ((out,) if subset else (out, record_path)):
         if target.exists():
             raise ReleaseError(f"refusing to build: {target} exists")
+
+    gate = audit_gate(game_dir, audited, config, game, label, when, subset, fleet, model_runner)
 
     pictures_record_sha256 = None
     if has_links:
@@ -1191,6 +1555,11 @@ def build_release(world_dir, content, pictures, tag, now=None) -> Path:
                                    "publish it with `pictures --apply` first")
         pictures_record_sha256 = sha256_file(pictures_record_file(world_dir))
 
+    sprite_sources = {c.get("name"): {s["name"]: dict(s["expressions"]) for s in c.get("spriteSets", [])}
+                      for c in world.get("characters", [])}
+    own_pictures = {c.get("name"): c["image"] for c in world.get("characters", [])
+                    if isinstance(c.get("image"), str) and c["image"] and not c["image"].startswith(PREFIX)}
+    audited_world = json.loads(audited.decode("utf-8"))
     out_dir.mkdir(parents=True, exist_ok=True)
     entries, conversions, by_key = [], [], {}
     staging_ctx = tempfile.TemporaryDirectory(prefix="world-release-")
@@ -1211,7 +1580,7 @@ def build_release(world_dir, content, pictures, tag, now=None) -> Path:
                     raise ReleaseError(f"{s.path} is not an image type the package carries ({ext})")
                 aid = str(uuid.uuid4())
                 by_key[key] = aid
-                convert = ext != ".webp"
+                convert = ext != ".webp" and not unconverted
                 if convert:
                     ext = ".webp"
                 entries.append({"id": aid, "path": f"assets/{aid}{ext}", "mime": MIME[ext], "kind": s.asset_kind})
@@ -1226,30 +1595,40 @@ def build_release(world_dir, content, pictures, tag, now=None) -> Path:
         for c in world.get("characters", []):
             c.pop("cardId", None)
             sets = c.get("spriteSets") or []
-            if sets and "neutral" in sets[0].get("expressions", {}):
-                c["image"] = sets[0]["expressions"]["neutral"]
+            if not c.get("image") and sets and "neutral" in sets[0].get("expressions", {}):
+                c["image"] = sets[0]["expressions"]["neutral"]  # an empty image takes the first set's neutral; an own picture stays
         for t in world.get("storyTriggers", []):
             for k in sbtool.AUDIT_ONLY_TRIGGER_KEYS:
                 t.pop(k, None)
-        when = now or dt.datetime.now(dt.timezone.utc)
+        shipped = audit_bytes(world)  # exactly the bytes of the archive's world file
+        differences = shipped_differences(audited_world, world)
+        if differences:
+            raise ReleaseError("the shipped world file differs from the audited one by more than the audit-only keys, "
+                               "the picture references and an added `image` equal to the first sprite set's neutral; "
+                               "nothing was built:\n  " + "\n  ".join(differences[:20]))
+        shipped_report = audit_shipped(game_dir, shipped, config, game, label.replace("world.json", "world.json as packaged"), when)
+        ids = {e["id"] for e in entries}
         manifest = {
             "format": "sandbox-world", "formatVersion": 2,
             "worldId": world["worldId"], "worldName": world["worldName"],
             "exportedAt": when.strftime("%Y-%m-%dT%H:%M:%S.") + f"{when.microsecond // 1000:03d}Z",
             "counts": {"characters": len(world.get("characters", [])), "moods": len(world.get("moods", [])),
                        "bundledAudio": 0, "bundledAssets": len(entries)},
-            "bundledMusic": [], "bundledAssets": entries, "missingAssets": 0,
+            "bundledMusic": [], "bundledAssets": entries,
+            "missingAssets": len(sbtool.referenced_ids(shipped) - ids),  # a carried reference with no file counts here
         }
         (staging / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
-        (staging / "world.json").write_bytes(
-            (json.dumps(world, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
-        sbtool.cmd_build(staging / "world.json", staging / "manifest.json", assets, out, False, False, False)
+        (staging / "world.json").write_bytes(shipped)
+        write_archive(staging / "world.json", staging / "manifest.json", assets, out)
     finally:
         staging_ctx.cleanup()
     problems = check_release_archive(out, pictures, base, expect_links=has_links)
     if problems:
         out.unlink(missing_ok=True)
         raise ReleaseError("the release file failed its check and was removed:\n  " + "\n  ".join(problems))
+    write_package_report(game_dir, out, manifest["exportedAt"], audited, gate, sprite_sources, (shipped, shipped_report), when, own_pictures)
+    if subset:
+        return out
     commit, changed = git_state(world_dir)
     record = {
         "tag": tag, "name": settings["name"], "content": content, "pictures": pictures, "file": out.name,
@@ -1293,13 +1672,13 @@ def check_release_archive(path, mode, base, expect_links=True) -> list[str]:
                 problems.append(f"manifest entry {e['id']} has no file {e['path']}")
         for f in sorted(files - {e["path"] for e in entries}):
             problems.append(f"file {f} has no manifest entry")
-        used, links = set(), 0
+        used, links, unresolved = set(), 0, set()
         for p, s in _walk_strings(world):
             where = ".".join(map(str, p))
             if s.startswith(PREFIX):
                 used.add(s[len(PREFIX):])
                 if s[len(PREFIX):] not in ids:
-                    problems.append(f"reference {s} has no manifest entry")
+                    unresolved.add(s[len(PREFIX):])
             elif s.startswith(("http://", "https://")) and s.lower().endswith(IMAGE_EXTENSIONS):
                 links += 1
                 if mode == "packed":
@@ -1311,14 +1690,21 @@ def check_release_archive(path, mode, base, expect_links=True) -> list[str]:
         for e in entries:
             if e["id"] not in used:
                 problems.append(f"manifest entry {e['id']} is not referenced by the world file")
+        if len(unresolved) != manifest.get("missingAssets", 0):  # a carried reference with no file is counted, not hidden
+            problems += [f"reference {PREFIX}{i} has no manifest entry" for i in sorted(unresolved)] or [
+                f"missingAssets is {manifest.get('missingAssets')}, the world file has {len(unresolved)} references with no entry"]
         if mode == "linked" and expect_links and not links:
             problems.append("a linked file holds no link")
         for c in world.get("characters", []):
             if "cardId" in c:
                 problems.append(f"{c.get('name')}: audit-only key cardId left in")
             sets = c.get("spriteSets") or []
-            if sets and c.get("image") != sets[0].get("expressions", {}).get("neutral"):
-                problems.append(f"{c.get('name')}: image is not the first set's neutral")
+            image = c.get("image")
+            neutral = sets[0].get("expressions", {}).get("neutral") if sets else None
+            if image and image != neutral and not (isinstance(image, str) and image.startswith(PREFIX)):
+                problems.append(f"{c.get('name')}: image is not the first set's neutral and not a packed picture")
+            elif sets and not image:
+                problems.append(f"{c.get('name')}: image is not the first set's neutral (it is empty)")
         for t in world.get("storyTriggers", []):
             if any(k in t for k in sbtool.AUDIT_ONLY_TRIGGER_KEYS):
                 problems.append("audit-only trigger keys left in")
@@ -1727,7 +2113,7 @@ def publish_release(world_dir, tag, hub, run=default_run, fetch=check_addresses,
     world_dir = Path(world_dir)
     check_tag(tag)
     d = release_dir(world_dir, tag)
-    settings = load_settings(world_dir)
+    settings = load_settings(world_dir, HOST_BLOCKS, "`publish`")
     card, warnings = load_card(world_dir, settings)      # a refusal here writes nothing and removes nothing
     for w in warnings:
         log(f"warning: {w}")
@@ -1860,14 +2246,21 @@ def main(argv=None, environ=None, make_client=None, fetch=None) -> int:
     b.add_argument("--world", type=Path, required=True)
     b.add_argument("--content", required=True)
     b.add_argument("--pictures", choices=["linked", "packed"], required=True)
-    b.add_argument("--tag", required=True)
+    b.add_argument("--tag", help="the release tag (required, except for a subset package, which takes none)")
+    b.add_argument("--characters", nargs="*", metavar="ID",
+                   help="a subset package: only these character ids (the cardId of the world file), for a trial import")
+    b.add_argument("--locations", nargs="*", metavar="SLUG", help="a subset package: only these location slugs")
+    b.add_argument("--fleet", type=Path, help="a fleet plugin folder; a subset package runs its own model read through "
+                                              "it when the subset has none")
+    b.add_argument("--unconverted", action="store_true",
+                   help="pack each picture's own bytes, with no conversion to WebP (a packed build only)")
     for name in ("tag-source", "publish"):
         t = sub.add_parser(name)
         t.add_argument("--world", type=Path, required=True)
         t.add_argument("--tag", required=True)
     a = p.parse_args(argv)
     try:
-        check_dependencies()
+        check_dependencies(hub=a.cmd not in ("tag-source",) and not (a.cmd == "build" and a.pictures == "packed"))
     except ReleaseError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -1877,7 +2270,7 @@ def main(argv=None, environ=None, make_client=None, fetch=None) -> int:
     extra = {"fetch": fetch} if fetch else {}
     try:
         if a.cmd == "readme":
-            client = make_client(load_settings(a.world), env) if a.apply else None
+            client = make_client(load_settings(a.world, HOST_BLOCKS, "`readme`"), env) if a.apply else None
             cmd_readme(a.world, a.apply, client, **extra)
         elif a.cmd == "pictures":
             overrides = {}
@@ -1886,14 +2279,15 @@ def main(argv=None, environ=None, make_client=None, fetch=None) -> int:
                 if not f:
                     raise ReleaseError(f"--override takes ADDRESS=FILE, not {o!r}")
                 overrides[addr] = Path(f)
-            client = make_client(load_settings(a.world), env) if a.apply else None
+            client = make_client(load_settings(a.world, HOST_BLOCKS, "`pictures`"), env) if a.apply else None
             cmd_pictures(a.world, a.apply, overrides, client, **extra)
         elif a.cmd == "build":
-            build_release(a.world, a.content, a.pictures, a.tag)
+            build_release(a.world, a.content, a.pictures, a.tag, characters=a.characters, locations=a.locations,
+                          fleet=a.fleet, unconverted=a.unconverted)
         elif a.cmd == "tag-source":
             tag_source(a.world, a.tag)
         else:
-            publish_release(a.world, a.tag, make_client(load_settings(a.world), env), **extra)
+            publish_release(a.world, a.tag, make_client(load_settings(a.world, HOST_BLOCKS, "`publish`"), env), **extra)
     except (ReleaseError, sbtool.ToolError) as exc:
         print(f"error: {redact(exc, secrets)}", file=sys.stderr)
         return 1

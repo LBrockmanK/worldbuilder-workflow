@@ -1,0 +1,522 @@
+"""Seam: the script audit. Each of the five checks fails on one planted fault and passes without it; the world's
+own strip strings and a patterns file are flagged; names missing from a mood or a year context are reported; the
+config's audit block silences a false positive; a segment mismatch names both lists; reports are new timestamped
+files that open with the world file's digest. Temporary folders only."""
+import json, tempfile, unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+import fixture
+from fixture import SEGMENTS, clean_world_json
+
+import audit_world
+
+
+def run(world, config=None, **kw):
+    config = {"segments": SEGMENTS, **(config or {})}
+    return {c.number: c for c in audit_world.script_checks(world, config, **kw)}
+
+
+class Checks(unittest.TestCase):
+    def test_a_clean_world_passes_every_check(self):
+        checks = run(clean_world_json())
+        for n, c in checks.items():
+            self.assertEqual((n, c.status, c.lines), (n, "PASS", []))
+
+    def test_genre_line_outside_the_genre_field_fails_naming_field_and_text(self):
+        w = clean_world_json()
+        w["characters"][0]["baseProfile"] += " [Genre: Dark Fantasy, Political Intrigue]"
+        c = run(w)[1]
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("characters[Aa].baseProfile", c.lines[0])
+        self.assertIn("[Genre: Dark Fantasy", c.lines[0])
+        self.assertEqual(run(clean_world_json())[1].status, "PASS")  # the genre field itself may hold the form
+
+    def test_each_generic_bracketed_form_is_flagged(self):
+        for marker in audit_world.GENRE_MARKERS:
+            w = clean_world_json()
+            w["settingSummary"] += f" {marker} something]"
+            self.assertEqual(run(w)[1].status, "FAIL", marker)
+
+    def test_a_game_scoped_remove_text_string_is_flagged_in_the_games_it_names(self):
+        w = clean_world_json()
+        w["loreEntries"][0]["content"] += " Realm lore for all cards."
+        cfg = {"fixes": [{"kind": "remove_text", "text": "Realm lore for all cards.", "cards": ["Aa.png"], "count": 1,
+                          "games": ["noble"]}]}
+        self.assertEqual(run(w, cfg, game="noble")[1].status, "FAIL")
+        self.assertEqual(run(w, cfg, game="adventurer")[1].status, "PASS")
+        self.assertEqual(run(w, cfg)[1].status, "PASS")
+
+    def test_the_event_keys_are_checked_on_the_tracked_file_not_on_the_shipped_one(self):
+        w = clean_world_json()
+        del w["storyTriggers"][0]["kind"]
+        self.assertEqual(run(w)[5].status, "FAIL")
+        self.assertEqual(run(w, event_keys=False)[5].status, "PASS")
+        w["calendarConfig"]["daysPerSeason"] = 28  # every other calendar rule still applies to the shipped file
+        self.assertEqual(run(w, event_keys=False)[5].status, "FAIL")
+
+    def test_bespoke_string_named_by_a_remove_text_fix_is_flagged(self):
+        w = clean_world_json()
+        w["loreEntries"][0]["content"] += " Realm lore for all cards."
+        self.assertEqual(run(w)[1].status, "PASS")
+        cfg = {"fixes": [{"kind": "remove_text", "text": "Realm lore for all cards.", "cards": ["Aa.png"], "count": 1}]}
+        c = run(w, cfg)[1]
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("loreEntries[lore_castle].content", c.lines[0])
+
+    def test_patterns_file_flags_the_same_for_a_file_with_no_fix_list(self):
+        w = clean_world_json()
+        w["characters"][1]["appearance"] += " (Setting: Realm)"
+        with tempfile.TemporaryDirectory() as tmp:
+            pat = Path(tmp) / "patterns.txt"
+            pat.write_text("(Setting: Realm)\n\n", encoding="utf-8")
+            patterns = audit_world.read_patterns(pat)
+        self.assertEqual(patterns, ["(Setting: Realm)"])
+        c = run(w, patterns=patterns)[1]
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("characters[Bb].appearance", c.lines[0])
+
+    def test_working_document_wording_fails_and_exemption_silences_it(self):
+        w = clean_world_json()
+        w["initialStoryArc"] = "Play the scene as her alternate greeting sets it."
+        c = run(w)[2]
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("initialStoryArc", c.lines[0])
+        self.assertIn("alternate greeting", c.lines[0])
+        exempt = {"audit": {"exempt_phrases": ["alternate greeting", "greeting"]}}
+        self.assertEqual(run(w, exempt)[2].status, "PASS")
+
+    def test_default_phrase_list_is_each_flagged_and_additions_are_added(self):
+        for phrase in audit_world.DEFAULT_PHRASES:
+            w = clean_world_json()
+            w["settingSummary"] += f" Mind the {phrase} here."
+            self.assertEqual(run(w)[2].status, "FAIL", phrase)
+        w = clean_world_json()
+        w["settingSummary"] += " The widget is described."
+        self.assertEqual(run(w)[2].status, "PASS")
+        self.assertEqual(run(w, {"audit": {"phrases": ["widget"]}})[2].status, "FAIL")
+
+    def test_missing_name_in_a_mood_and_in_a_year_context_is_reported_not_failed(self):
+        w = clean_world_json()
+        w["moods"] = [{"name": "Dread", "description": "The air thickens when Zorblat walks in."}]
+        w["yearContexts"] = {"1": "The year Queen Mavis arrived."}
+        c = run(w)[3]
+        text = "\n".join(c.lines)
+        self.assertEqual(c.status, "REPORT")
+        self.assertIn('"Zorblat" first in moods[Dread].description', text)
+        self.assertIn("Mavis", text)
+        self.assertIn("yearContexts.1", text)
+        self.assertEqual(audit_world.failures(audit_world.script_checks(w, {"segments": SEGMENTS})), [])
+
+    def test_known_names_exemption_and_cast_lore_matches_silence_a_name(self):
+        w = clean_world_json()
+        w["moods"] = [{"name": "Dread", "description": "The air thickens when Zorblat walks in near Cole."}]
+        self.assertEqual(run(w)[3].status, "REPORT")
+        silenced = run(w, {"audit": {"known_names": ["Zorblat"]}})[3]
+        self.assertEqual((silenced.status, silenced.lines), ("PASS", []))
+
+    def test_sentence_initial_common_words_are_not_names(self):
+        w = clean_world_json()
+        w["settingSummary"] += " The castle is old. Every guard knows it. Then the market opens."
+        self.assertEqual(run(w)[3].status, "PASS")
+
+    def test_colours_outside_the_range_or_repeated_fail(self):
+        w = clean_world_json()
+        w["characters"][0]["color"] = "text-red-500"  # defined by the platform, but outside shades 300 to 400
+        c = run(w)[4]
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("characters[Aa].color", c.lines[0])
+        w["characters"][0]["color"] = "text-blue-400"  # now equal to Bb's
+        c = run(w)[4]
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("shared by Aa, Bb", c.lines[0])
+        w["characters"][0]["color"] = "c"
+        self.assertEqual(run(w)[4].status, "FAIL")
+
+    def test_a_colour_class_the_platform_stylesheet_does_not_define_fails_naming_the_character(self):
+        for undefined in ("text-neutral-400", "text-brown-300"):
+            w = clean_world_json()
+            w["characters"][0]["color"] = undefined
+            c = run(w)[4]
+            self.assertEqual(c.status, "FAIL", undefined)
+            self.assertIn("characters[Aa].color", c.lines[0])
+            self.assertIn(undefined, c.lines[0])
+            self.assertIn("stylesheet", c.lines[0])
+        for defined in ("text-blue-300", "text-yellow-400", "text-zinc-400", "text-emerald-300", "text-zinc-300", "text-neutral-300"):
+            w = clean_world_json()
+            w["characters"][0]["color"] = defined
+            self.assertEqual(run(w)[4].status, "PASS", defined)
+
+    def test_the_defined_classes_come_from_a_data_file_with_its_source_and_date(self):
+        data = json.loads(audit_world.PLATFORM_COLOURS_FILE.read_text(encoding="utf-8"))
+        self.assertTrue(data["source"].startswith("https://ainime-games.com/build/assets/app-"))
+        self.assertRegex(data["read"], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertEqual(data["classes"]["blue"], ["300", "400", "600"])
+        self.assertIn("300", data["classes"]["zinc"])
+        self.assertEqual(data["classes"]["neutral"], ["300"])
+        self.assertEqual(data["additions"][0]["read"], "2026-11-16")
+        self.assertEqual(data["additions"][0]["added"], ["text-zinc-300", "text-neutral-300"])
+        self.assertEqual(audit_world.PLATFORM_COLOURS, {f"text-{h}-{s}" for h, shades in data["classes"].items() for s in shades})
+
+    def test_a_colour_is_unique_across_the_whole_cast_of_the_config_not_only_this_games_file(self):
+        cards = {"Aa.png": {"as": "character", "id": "aa", "name": "Aa", "color": "text-red-300"},
+                 "Bb.png": {"as": "character", "id": "bb", "name": "Bb", "color": "text-blue-400"},
+                 "Only-in-the-other-game.png": {"as": "character", "id": "zz", "name": "Zz", "games": ["other"],
+                                                "color": "text-red-300"},
+                 "Fold.png": {"as": "fold", "into": "setting"}}
+        def tracked():  # the tracked world file carries each character's cardId
+            w = clean_world_json()
+            for ch, cid in zip(w["characters"], ("aa", "bb")):
+                ch["cardId"] = cid
+            return w
+        c = run(tracked(), {"cards": cards})[4]
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn('colour "text-red-300" is shared by Aa, Zz', c.lines[0])
+        cards["Only-in-the-other-game.png"]["color"] = "text-green-300"
+        self.assertEqual(run(tracked(), {"cards": cards})[4].status, "PASS")
+        cards["Only-in-the-other-game.png"]["color"] = "text-red-500"  # a card the world file does not hold is checked too
+        self.assertEqual(run(tracked(), {"cards": cards})[4].status, "FAIL")
+
+    def test_a_world_file_without_card_ids_is_checked_on_its_own_characters_only(self):
+        cards = {"Only.png": {"as": "character", "id": "only", "name": "Only", "color": "text-red-500"},
+                 "Other.png": {"as": "character", "id": "other", "name": "Other", "color": "text-green-300"}}
+        w = clean_world_json()
+        w["characters"][0].update(name="Only", color="text-green-300")  # no cardId: never merged into the card by name
+        self.assertEqual(run(w, {"cards": cards})[4].status, "PASS")
+        w["characters"][0]["cardId"] = "only"  # with the id the card's entry is replaced and shares green with Other's card
+        self.assertEqual(run(w, {"cards": cards})[4].status, "FAIL")
+
+    def test_two_characters_sharing_a_name_are_two_characters_for_the_colour_check(self):
+        cards = {"Aa.png": {"as": "character", "id": "aa", "name": "Aa", "color": "text-red-300"},
+                 "Bb.png": {"as": "character", "id": "bb", "name": "Bb", "color": "text-blue-400"},
+                 "Aa-local.png": {"as": "character", "id": "aa2", "name": "Aa", "color": "text-red-300"}}
+        w = clean_world_json()
+        w["characters"].append({**w["characters"][0], "color": "text-red-300"})  # the world holds both Aa characters
+        for ch, cid in zip(w["characters"], ("aa", "bb", "aa2")):
+            ch["cardId"] = cid
+        c = run(w, {"cards": cards})[4]
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn('colour "text-red-300" is shared by Aa, Aa', c.lines[0])
+        cards["Aa-local.png"]["color"] = "text-green-300"
+        w["characters"][2]["color"] = "text-green-300"
+        self.assertEqual(run(w, {"cards": cards})[4].status, "PASS")
+        w2 = clean_world_json()  # no config cards: two same-name characters in the world file alone
+        w2["characters"].append({**w2["characters"][0], "color": "text-red-300"})
+        self.assertEqual(run(w2)[4].status, "FAIL")
+        w2["characters"][2]["color"] = "text-green-300"
+        self.assertEqual(run(w2)[4].status, "PASS")
+
+    def test_a_game_that_exports_one_of_two_same_name_cards_is_matched_by_the_cards_id(self):
+        cards = {"First.png": {"as": "character", "id": "first", "name": "Same", "color": "text-red-300"},
+                 "Second.png": {"as": "character", "id": "second", "name": "Same", "color": "text-green-300", "games": ["g"]}}
+        cards["First.png"]["games"] = ["other"]
+        for colour, status in (("text-red-300", "FAIL"), ("text-green-300", "PASS")):
+            w = clean_world_json()
+            w["characters"] = [{**w["characters"][0], "name": "Same", "color": colour, "cardId": "second"}]
+            c = run(w, {"cards": cards})[4]
+            self.assertEqual(c.status, status, (colour, c.lines))
+
+    def test_calendar_days_per_season_fails(self):
+        w = clean_world_json()
+        w["calendarConfig"]["daysPerSeason"] = 28
+        c = run(w)[5]
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("daysPerSeason", c.lines[0])
+
+    def test_segment_mismatch_names_both_lists(self):
+        w = clean_world_json()
+        w["calendarConfig"]["daySegments"] = ["Morning", "Afternoon", "Evening", "Night"]
+        c = run(w)[5]
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("'Night'", c.lines[0])
+        self.assertIn("'Morning', 'Afternoon', 'Evening']", c.lines[0])
+
+    def test_coupled_fields_must_use_the_declared_keys(self):
+        for edit in (lambda w: w["calendarConfig"]["weatherPools"]["Spring"].update(Night=["x"]),
+                     lambda w: w["artStyle"]["background"]["time_contexts"].pop("evening"),
+                     lambda w: w["locations"].update(Night=[])):
+            w = clean_world_json()
+            edit(w)
+            self.assertEqual(run(w)[5].status, "FAIL")
+
+    def test_malformed_missing_or_empty_coupled_structures_fail(self):
+        edits = {
+            "a weather pool that is a list": lambda w: w["calendarConfig"]["weatherPools"].update(Spring=["clear"]),
+            "a season missing from the weather pools": lambda w: w["calendarConfig"]["weatherPools"].pop("Winter"),
+            "no weather pools at all": lambda w: w["calendarConfig"].pop("weatherPools"),
+            "time_contexts as a string": lambda w: w["artStyle"]["background"].update(time_contexts="light"),
+            "time_contexts missing": lambda w: w["artStyle"]["background"].pop("time_contexts"),
+            "locations as a list": lambda w: w.update(locations=[]),
+            "locations empty": lambda w: w.update(locations={}),
+            "locations missing": lambda w: w.pop("locations"),
+        }
+        for label, edit in edits.items():
+            w = clean_world_json()
+            edit(w)
+            c = run(w)[5]
+            self.assertEqual(c.status, "FAIL", label)
+
+    def test_every_story_trigger_declares_a_kind_from_the_fixed_set(self):
+        for kind in audit_world.TRIGGER_KINDS:
+            w = clean_world_json()
+            w["storyTriggers"][0]["kind"] = kind
+            w["storyTriggers"][0]["justification"] = "It is an appointment made before the story starts."
+            self.assertEqual(run(w)[5].status, "PASS", kind)
+        self.assertEqual(sorted(audit_world.TRIGGER_KINDS), ["character", "opening", "quest", "world"])
+        for label, edit in (("no kind", lambda t: t.pop("kind")), ("an unknown kind", lambda t: t.update(kind="side")),
+                            ("an empty kind", lambda t: t.update(kind=""))):
+            w = clean_world_json()
+            edit(w["storyTriggers"][0])
+            c = run(w)[5]
+            self.assertEqual(c.status, "FAIL", label)
+            self.assertIn("evt_market", c.lines[0])
+            self.assertIn("kind", c.lines[0])
+
+    def test_a_character_event_needs_its_justification(self):
+        w = clean_world_json()
+        w["storyTriggers"][0]["kind"] = "character"
+        self.assertEqual(run(w)[5].status, "FAIL")
+        w["storyTriggers"][0]["justification"] = "  "
+        self.assertEqual(run(w)[5].status, "FAIL")
+
+    def test_a_visible_event_needs_player_text_and_every_event_a_recurrence(self):
+        for label, edit in (("no player text", lambda t: t.pop("playerBlurb")),
+                            ("empty player text", lambda t: t.update(playerBlurb="")),
+                            ("white space only", lambda t: t.update(playerBlurb=" "+chr(9)+chr(10)+" ")),
+                            ("player text that is not text", lambda t: t.update(playerBlurb=["The market opens."])),
+                            ("hidden flag that is not true", lambda t: (t.pop("playerBlurb"), t.update(hiddenFromPlayer="yes")))):
+            w = clean_world_json()
+            edit(w["storyTriggers"][0])
+            c = run(w)[7]
+            self.assertEqual(c.status, "FAIL", label)
+            self.assertIn("evt_market", c.lines[0], label)
+            self.assertIn("playerBlurb", c.lines[0], label)
+
+    def test_player_text_of_only_invisible_characters_fails(self):
+        for label, text in (("zero-width space", chr(0x200b)), ("control character", chr(7)),
+                            ("mixed invisible", " " + chr(0x200b) + chr(0xfeff) + chr(7)),
+                            ("variation selector", chr(0xfe0f)), ("combining grapheme joiner", chr(0x034f))):
+            w = clean_world_json()
+            w["storyTriggers"][0]["playerBlurb"] = text
+            c = run(w)[7]
+            self.assertEqual(c.status, "FAIL", label)
+            self.assertIn("evt_market", c.lines[0], label)
+
+    def test_a_hidden_event_needs_no_player_text(self):
+        w = clean_world_json()
+        t = w["storyTriggers"][0]
+        t.pop("playerBlurb")
+        t["hiddenFromPlayer"] = True
+        self.assertEqual(run(w)[7].status, "PASS")
+
+    def test_an_event_without_a_recurrence_fails_hidden_or_visible(self):
+        for hidden in (False, True):
+            w = clean_world_json()
+            t = w["storyTriggers"][0]
+            t.pop("recurrence")
+            t["hiddenFromPlayer"] = hidden
+            c = run(w)[7]
+            self.assertEqual(c.status, "FAIL", hidden)
+            self.assertIn("evt_market", c.lines[0])
+            self.assertIn("recurrence", c.lines[0])
+
+    def test_check_seven_runs_on_the_packaged_file_too(self):
+        w = clean_world_json()
+        w["storyTriggers"][0].pop("playerBlurb")
+        self.assertEqual(run(w, event_keys=False)[7].status, "FAIL")
+        self.assertEqual(run(clean_world_json(), event_keys=False)[7].status, "PASS")
+
+    def test_trigger_day_beyond_twice_the_year_fails(self):
+        w = clean_world_json()
+        w["storyTriggers"][0]["triggerOnDay"] = 112
+        self.assertEqual(run(w)[5].status, "PASS")  # 4 seasons x 14 = 56, twice is 112
+        w["storyTriggers"][0]["triggerOnDay"] = 113
+        c = run(w)[5]
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("evt_market", c.lines[0])
+
+    def test_world_declaring_no_three_segments_fails(self):
+        c = {x.number: x for x in audit_world.script_checks(clean_world_json(), {})}[5]
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("declare", c.lines[0])
+        self.assertEqual(run(clean_world_json(), segments=SEGMENTS)[5].status, "PASS")  # --segments stands in
+
+
+    def test_time_contexts_are_keyed_by_the_segment_name_lowercased_with_underscores(self):
+        own = ["Evening", "Night", "Blood Day"]
+        w = clean_world_json()
+        w["calendarConfig"]["daySegments"] = own
+        w["calendarConfig"]["weatherPools"] = {s: {seg: ["clear"] for seg in own} for s in w["calendarConfig"]["weatherPools"]}
+        w["locations"] = {seg: [] for seg in own}
+        w["artStyle"]["background"]["time_contexts"] = {"evening": "x", "night": "x", "blood_day": "x"}
+        config = {"segments": own}
+        self.assertEqual({c.number: c for c in audit_world.script_checks(w, config)}[5].status, "PASS")
+        self.assertEqual(audit_world.time_context_key("Blood Day"), "blood_day")
+        w["artStyle"]["background"]["time_contexts"] = {"Evening": "x", "Night": "x", "Blood Day": "x"}  # the display names are the old, wrong keys
+        c = {c.number: c for c in audit_world.script_checks(w, config)}[5]
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("time_contexts", c.lines[0])
+
+    def test_a_games_own_segments_override_the_worlds(self):
+        own = ["Night", "Day", "Morning"]
+        w = clean_world_json()
+        w["calendarConfig"]["daySegments"] = own
+        pools = {seg: ["clear"] for seg in own}
+        w["calendarConfig"]["weatherPools"] = {s: dict(pools) for s in w["calendarConfig"]["weatherPools"]}
+        w["artStyle"]["background"]["time_contexts"] = {seg.lower().replace(" ", "_"): "light" for seg in own}
+        w["locations"] = {seg: [] for seg in own}
+        config = {"segments": SEGMENTS, "games": {"g": {"segments": own}, "h": {}}}
+        checks = {c.number: c for c in audit_world.script_checks(w, config, game="g")}
+        self.assertEqual(checks[5].status, "PASS", checks[5].lines)
+        self.assertEqual({c.number: c for c in audit_world.script_checks(w, config, game="h")}[5].status, "FAIL")  # no override: the world's list
+        self.assertEqual({c.number: c for c in audit_world.script_checks(w, config)}[5].status, "FAIL")
+        self.assertEqual(audit_world.declared_segments(config, "g"), own)
+        self.assertEqual(audit_world.declared_segments(config, "h"), SEGMENTS)
+
+
+class Waivers(unittest.TestCase):
+    REASON = "The platform defines too few colour classes for this cast."
+
+    def faulty(self):
+        w = clean_world_json()
+        w["characters"][0]["color"] = "c"  # a colour fault: check 4 fails
+        return w
+
+    def test_a_waived_failing_check_reports_waived_with_its_lines_and_does_not_fail(self):
+        cfg = {"audit": {"waived_checks": [{"check": 4, "reason": self.REASON}]}}
+        c = run(self.faulty(), cfg)[4]
+        self.assertEqual(c.status, "WAIVED")
+        self.assertTrue(c.lines)
+        text = chr(10).join(c.render())
+        self.assertTrue(text.startswith("WAIVED 4 "))
+        self.assertIn(self.REASON, c.render()[0])
+        self.assertIn("characters[Aa].color", text)
+        checks = audit_world.script_checks(self.faulty(), {"segments": SEGMENTS, **cfg})
+        self.assertEqual(audit_world.failures(checks), [])
+        self.assertIn("RESULT: PASS", audit_world.render_report("d", "f", checks))
+
+    def test_a_present_waiver_key_that_is_not_a_list_is_refused(self):
+        for bad in (None, False, 0, "", {}):
+            with self.subTest(value=bad), self.assertRaises(SystemExit):
+                run(self.faulty(), {"audit": {"waived_checks": bad}})
+
+    def test_an_empty_waiver_list_waives_nothing(self):
+        self.assertEqual(run(self.faulty(), {"audit": {"waived_checks": []}})[4].status, "FAIL")
+
+    def test_other_failing_checks_still_fail_with_a_waiver_present(self):
+        w = self.faulty()
+        w["calendarConfig"]["daysPerSeason"] = 28
+        checks = run(w, {"audit": {"waived_checks": [{"check": 4, "reason": self.REASON}]}})
+        self.assertEqual((checks[4].status, checks[5].status), ("WAIVED", "FAIL"))
+
+    def test_a_missing_or_short_reason_is_refused(self):
+        for entry in ({"check": 4}, {"check": 4, "reason": "ok"}, {"check": 4, "reason": "Too many characters for it"},
+                      {"check": 4, "reason": "five words in this sentence."}):
+            with self.assertRaises(SystemExit, msg=entry) as cm:
+                run(self.faulty(), {"audit": {"waived_checks": [entry]}})
+            self.assertIn("check 4", str(cm.exception))
+            self.assertIn("reason", str(cm.exception))
+
+    def test_an_unknown_report_only_or_malformed_check_is_refused(self):
+        for n, word in ((9, "no such script check"), (3, "report-only"), ("4", "integer")):
+            with self.assertRaises(SystemExit) as cm:
+                run(clean_world_json(), {"audit": {"waived_checks": [{"check": n, "reason": self.REASON}]}})
+            self.assertIn(word, str(cm.exception))
+
+    def test_a_world_without_a_waiver_is_unchanged(self):
+        self.assertEqual(run(self.faulty())[4].status, "FAIL")
+        self.assertEqual(run(self.faulty(), {"audit": {"waived_checks": []}})[4].status, "FAIL")
+        self.assertNotIn("waived", run(self.faulty())[4].render()[0])
+
+    def test_the_packaging_gate_passes_a_waived_check(self):
+        with tempfile.TemporaryDirectory() as d:
+            game_dir = Path(d)
+            data = (json.dumps(self.faulty()) + chr(10)).encode("utf-8")
+            cfg = {"segments": SEGMENTS}
+            with self.assertRaises(SystemExit):
+                audit_world.require_script_audit(game_dir, data, cfg)
+            cfg["audit"] = {"waived_checks": [{"check": 4, "reason": self.REASON}]}
+            report = audit_world.require_script_audit(game_dir, data, cfg)
+            self.assertIn("WAIVED 4", report.read_text(encoding="utf-8"))
+
+
+class Reports(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.game = Path(tmp.name) / "g"
+        self.game.mkdir()
+        self.data = json.dumps(clean_world_json()).encode("utf-8")
+
+    def at(self, second):
+        return datetime(2026, 10, 21, 12, 0, second, tzinfo=timezone.utc)
+
+    def test_report_opens_with_the_digest_and_is_a_new_timestamped_file(self):
+        _, path = audit_world.script_audit(self.game, self.data, {"segments": SEGMENTS}, now=self.at(1))
+        self.assertEqual(path.name, "20261021T120001Z-script.txt")
+        self.assertEqual(path.parent.name, "audit")
+        first = path.read_text(encoding="utf-8").splitlines()[0]
+        self.assertEqual(first, "world-file-sha256: " + audit_world.sha256(self.data))
+        self.assertIn("RESULT: PASS", path.read_text(encoding="utf-8"))
+
+    def test_two_runs_write_two_files_and_neither_is_overwritten(self):
+        _, a = audit_world.script_audit(self.game, self.data, {"segments": SEGMENTS}, now=self.at(1))
+        before = a.read_bytes()
+        _, b = audit_world.script_audit(self.game, self.data, {"segments": SEGMENTS}, now=self.at(2))
+        self.assertNotEqual(a, b)
+        self.assertEqual(a.read_bytes(), before)
+        with self.assertRaises(SystemExit) as cm:  # same second: refused
+            audit_world.script_audit(self.game, self.data, {"segments": SEGMENTS}, now=self.at(2))
+        self.assertIn("never overwritten", str(cm.exception))
+        self.assertEqual(len(list((self.game / "audit").glob("*-script.txt"))), 2)
+
+    def test_failing_report_names_the_check_and_the_field(self):
+        w = clean_world_json()
+        w["calendarConfig"]["daysPerSeason"] = 28
+        checks, path = audit_world.script_audit(self.game, json.dumps(w).encode(), {"segments": SEGMENTS}, now=self.at(3))
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("FAIL 5 calendar", text)
+        self.assertIn("calendarConfig.daysPerSeason", text)
+        self.assertIn("RESULT: FAIL (check 5)", text)
+
+    def test_check_mode_without_writing(self):
+        checks, path = audit_world.script_audit(self.game, self.data, {"segments": SEGMENTS}, write=False)
+        self.assertIsNone(path)
+        self.assertFalse((self.game / "audit").exists())
+
+
+class BuildCheckHook(unittest.TestCase):
+    """build_world.py --check runs the script audit on the draft and writes no report."""
+
+    def test_clean_draft_passes_and_a_planted_fault_fails_with_the_check_named(self):
+        import build_world
+        cfg = {"segments": SEGMENTS}
+        lines, ok = build_world.audit_lines(clean_world_json(), cfg)
+        self.assertTrue(ok, lines)
+        self.assertTrue(any(l.startswith("PASS 5") for l in lines))
+        w = clean_world_json()
+        w["calendarConfig"]["daysPerSeason"] = 28
+        lines, ok = build_world.audit_lines(w, cfg)
+        self.assertFalse(ok)
+        self.assertTrue(any(l.startswith("FAIL 5") for l in lines))
+
+    def test_a_long_names_report_is_shortened_not_hidden(self):
+        import build_world
+        w = clean_world_json()
+        w["settingSummary"] += " " + " ".join(f"near Zorblat{chr(97 + i)}x" for i in range(10))
+        lines, ok = build_world.audit_lines(w, {"segments": SEGMENTS})
+        self.assertTrue(ok)  # names never fail
+        self.assertTrue(any("more;" in l for l in lines))
+
+    def test_the_check_writes_no_report_into_the_game_folder(self):
+        import build_world
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / "g"
+            game.mkdir()
+            lines, ok = build_world.audit_lines(clean_world_json(), {"segments": SEGMENTS}, "g", game)
+            self.assertTrue(ok, lines)
+            self.assertEqual(list(game.iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

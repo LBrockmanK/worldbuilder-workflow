@@ -11,7 +11,7 @@ This skill is the only one in the worldbuilder workflow that knows ainime-games 
 
 Full JSON schema reference: `../../docs/target-system.md`.
 
-The export standards (calendar defaults, what may sit on a calendar, colours, emergent-character art, scene style and the two-part audit) are in `standards.md`, this skill's reference file. Every other file here points to it for those values and restates none.
+The export standards (calendar defaults, what may sit on a calendar, colours, emergent-character art, scene style and the two-part audit) are in `standards.md`, this skill's reference file. Every other file here points to it for those values and restates none. `build-from-cards.md` is the reference file for a world assembled from existing fan settings: it describes the world folder, the settings the builder and the audit read, and the commands that build, check, compare and export it with this plugin's tools.
 
 ---
 
@@ -74,11 +74,11 @@ Fields are marked **required** or **optional**. Required fields must be present 
 
 ## Updating an Existing Export
 
-Every Ainime project exports by one method. The project keeps `exports/ainime/world.json` and `exports/ainime/manifest.json` under version control, beside an `assets/` folder, also under version control. The `.sbworld` archive and the scratch folders of the extract and prune commands are git-ignored. The versioned `world.json` is the source of truth: every edit is made to it, and the archive is built from the three, never edited in place. The archive is what the ainime platform consumes.
+Every Ainime project exports by one method. The project keeps `exports/ainime/world.json` under version control, with a `config.json` beside it, a `release.json` at the project root and the picture files the world file names. Each picture field of the world file is a path to a picture file inside the project; the world file holds no `asset://` reference, and the project keeps no manifest and no asset ids. `export-procedure.md` ("What the export keeps") lists the files. The `.sbworld` archive and the scratch folders of the extract and prune commands are git-ignored. The versioned `world.json` is the source of truth: every edit is made to it, and the archive is built from it and the picture files, never edited in place. The archive is what the ainime platform consumes.
 
 An exported world accumulates manual tweaks: expanded opening arcs, rewritten lore entries, adjusted character cards. A re-export must never overwrite those changes silently.
 
-**Start from an existing archive.** To adopt an archive made elsewhere, unpack it once into `exports/ainime/`: `python "<worldbuilder>/scripts/sbworld_tool.py" extract <archive> --into exports/ainime/extract-<name>/`, then copy out `world.json` and `manifest.json`, move `assets/` to `exports/ainime/assets/`, and commit `assets/` with the two JSON files. Keep the `extract-` prefix on the folder, because the project's `.gitignore` ignores only `exports/ainime/extract-*/`.
+**An archive made elsewhere.** `sbworld_tool.py extract` unpacks an archive so that its world file and pictures can be read or taken (`export-procedure.md`, section 2). It leads to no build: a world is built from its own world file and picture files, never from an unpacked archive.
 
 **Use the diff workflow.** `export_diff.py` (in the plugin's `scripts/`; `export-procedure.md` says how to resolve `<worldbuilder>`) generates candidate field values from the source documents (foundation.md, direction.md) and diffs them against the versioned `world.json`. Only the fields you name are updated. It never reads or writes an archive.
 
@@ -95,9 +95,9 @@ python "<worldbuilder>/scripts/export_diff.py" "<project-root>" --apply-all
 
 Fields the script does not cover (characters, lore entries, calendar events) are edited in `world.json` directly, never by regenerating the whole file.
 
-**Build the archive last.** After the checks in `export-procedure.md` pass, build as `export-procedure.md` section 7 gives. The tool refuses to overwrite an existing archive, so a build always lands under a new name. An edit that stops at `world.json` has changed nothing the platform will see until the archive is rebuilt.
+**Build the archive last.** After the checks in `export-procedure.md` pass, build with the release command, `python "<worldbuilder>/scripts/world_release.py" build --world "<project-root>" --content main --pictures packed --tag <tag>`, as `export-procedure.md` section 7 gives. The release command's `build` runs the audit gate, refuses to overwrite an existing archive and writes the archive under `exports/releases/<tag>/`, so a build always lands under a new tag. An edit that stops at `world.json` has changed nothing the platform will see until the archive is rebuilt.
 
-**World repositories.** A world kept as a world repository builds its releases per content version and picture mode with `scripts/world_release.py`; `release-procedure.md` gives the steps.
+**World repositories.** A world kept as a world repository builds its releases per content version and picture mode with `scripts/world_release.py`, the same command the build above uses; `release-procedure.md` gives the steps. A world made from existing fan settings is built, checked and exported with the plugin's tools as `build-from-cards.md` describes.
 
 ---
 
@@ -322,10 +322,10 @@ Check all introduction notes to ensure each character's introduction scene can a
     "name": "default",
     "description": "Casual, at rest — the character's natural default state",
     "expressions": {
-      "neutral": "image generation prompt for this state and expression"
+      "neutral": "exports/ainime/assets/<name>_neutral.png"
     },
     "appearance": "Physical-features preamble, then this set's outfit.",
-    "baseImage": "asset://sandboxWorldAssets/<uuid>",
+    "baseImage": "exports/ainime/assets/<name>_neutral.png",
     "basePrompt": "image generation prompt for this set's base image"
   }
 ]
@@ -334,7 +334,7 @@ Check all introduction notes to ensure each character's introduction scene can a
 Each sprite set carries three fields beyond `name`, `description` and `expressions`:
 
 - **`appearance`** (optional, string) — What the character looks like in this set. Start with the character's physical-features preamble (hair, eyes, skin, build, species features), written identically in every set, then describe this set's outfit. Only the outfit part varies between sets. No personality, story or pose content. The character-level `appearance` equals the default set's `appearance`.
-- **`baseImage`** (optional, string) — The set's reference image: an `asset://sandboxWorldAssets/<uuid>` reference. Set it to the same asset as the set's `expressions.neutral` when that image exists, so the platform generates the other expressions from the same base.
+- **`baseImage`** (optional, string) — The set's reference image: the path of a picture file inside the project, as every picture field of the world file holds (never an `asset://` reference; the release command writes those when it builds). Set it to the same path as the set's `expressions.neutral` when that picture exists, so the platform generates the other expressions from the same base.
 - **`basePrompt`** (optional, string) — The image-generation prompt for the set's base image. Not yet seen in an inspected export: the purpose here is read from the field name and its pairing with `baseImage`, and is unverified. Until it is confirmed, write it from the set's `appearance` only when the platform is to generate the base image, and leave it out when `baseImage` points to a bundled asset.
 
 **Sprite type.** In a new world every look has a full-body cut-out set: `framing: "full"`, 9:16 pictures with transparent backgrounds (standard 13 in `standards.md`). It is the look's own set, or a version set beside square chest-up pictures. A set drawn in a second sprite type is a version set (`versionOf` and `framing`), described in `../../docs/target-system.md` under the Characters tab. An existing world keeps the sprites it has.
@@ -347,7 +347,7 @@ A character may ship with fewer, down to one `default` set. A single-set charact
 
 Add additional states only where they're meaningfully distinct from these (Formal for a character who attends ceremonial occasions; Combat for a fighter, etc.). Do not create states for transient emotional conditions.
 
-The `description` drives art generation context, and the story reads each set's `name` and `description` to pick a set for every line (the `default` set is used when it picks none), so it also says when the look fits. Keep it concrete and consistent with the character's Body preamble. The `expressions.neutral` prompt is the base image generation prompt for that state.
+The `description` drives art generation context, and the story reads each set's `name` and `description` to pick a set for every line (the `default` set is used when it picks none), so it also says when the look fits. Keep it concrete and consistent with the character's Body preamble. Each value of `expressions` is the path of the drawn picture for that state and expression: the release command packs the file the path names and refuses a path whose file is missing, so a generation prompt written there while the pictures are being drawn is replaced by the drawn picture's path before the archive is built. The `neutral` picture is the base picture of that state.
 
 ### Expression tier
 
@@ -381,7 +381,7 @@ Read the Art style section of `project/foundation.md`. Translate the plain-langu
 
 **`artStyle.sprite.same_character_consistency`** (optional, boolean) — When enabled, the platform appends "Same character, same background." to expression pictures and to Iterate Sprite, and not to New Sprite, to improve visual consistency across expressions.
 
-**Style Reference Images** (`artStyle.background.style_reference`, `artStyle.sprite.style_reference`, `artStyle.vnScene.style_reference`, each with a `style_reference_enabled` switch) — A picture in the wanted look, sent with every picture of that kind the world draws. Three portions take a picture: backgrounds, sprites and visual-novel scenes. The export writes them: a world names its pictures under `artStyle.<portion>.style_reference` (`background`, `sprite`, `vnScene`) in its authored settings, as a path inside the world's own folder, and the packer turns each into an `asset://sandboxWorldAssets/<id>` string whose picture sits in the archive as a WebP with manifest kind `style_reference`. The release command always packs them inside the archive, in a linked build as in a packed one (`release-procedure.md`); `style_reference_enabled` is written only when the switch is off, and absent means on. A re-export carries forward any of these assets that the world does not name (`export-procedure.md`, section 2). Not every image model uses them: NovelAI uses one only on V4.5, and not on a background it repaints.
+**Style Reference Images** (`artStyle.background.style_reference`, `artStyle.sprite.style_reference`, `artStyle.vnScene.style_reference`, each with a `style_reference_enabled` switch) — A picture in the wanted look, sent with every picture of that kind the world draws. Three portions take a picture: backgrounds, sprites and visual-novel scenes. The export writes them: a world names its pictures under `artStyle.<portion>.style_reference` (`background`, `sprite`, `vnScene`) in its authored settings, as a path inside the world's own folder, and the release command turns each into an `asset://sandboxWorldAssets/<id>` string whose picture sits in the archive as a WebP with manifest kind `style_reference`. The release command always packs them inside the archive, in a linked build as in a packed one (`release-procedure.md`); `style_reference_enabled` is written only when the switch is off, and absent means on. A re-export carries forward any of these assets that the world does not name (`export-procedure.md`, section 2). Not every image model uses them: NovelAI uses one only on V4.5, and not on a background it repaints.
 
 **`artStyle.sprite` and emergent characters.** Ainime draws characters it invents during play from the sprite guidance alone. Tune `artStyle.sprite` for them under standard 9 in `standards.md`.
 

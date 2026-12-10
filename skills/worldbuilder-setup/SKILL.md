@@ -75,12 +75,12 @@ If the domain folder does not exist, stop with this message: "The world's domain
 - Copy this skill's `worldvault/Home.md` to the project root, replacing `{{PROJECT_NAME}}` with the project name.
 - Copy this skill's `worldvault/_bases/` directory to `<project>/_bases/`.
 - Create empty directories: `notes/`, `project/`, `reference/`, `_attachments/`.
-- Write these four lines into `<project>/.gitignore`, appending to the file when it exists and creating it otherwise. Skip any line the file already holds, so a second run adds no duplicate. They keep the built archive and the tool's scratch folders out of git; `exports/ainime/assets/` stays tracked.
+- Write these four lines into `<project>/.gitignore`, appending to the file when it exists and creating it otherwise. Skip any line the file already holds, so a second run adds no duplicate. They keep the built archives, the trial packages and the extract and prune scratch folders out of git; the world file under `exports/ainime/`, its `config.json` and the picture files it names stay tracked, and the project keeps no manifest.
 
   ```
-  exports/ainime/*.sbworld
+  exports/releases/
+  exports/trial/
   exports/ainime/extract-*/
-  exports/ainime/manifest-pruned-*.json
   exports/ainime/assets-pruned-*/
   ```
 

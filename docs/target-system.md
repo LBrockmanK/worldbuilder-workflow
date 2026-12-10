@@ -250,7 +250,7 @@ Physical description for image generation and LLM reference. Cover: species/type
 ]
 ```
 
-Each sprite set is a named visual state (Casual, Working, Formal, etc.). The `description` guides art generation, and the story reads each set's `name` and `description` to pick a set and expression for every line (the `default` set is used when it picks none), so the description says when the look fits; the `expressions` object maps each expression name to an image — either a generation prompt (at skill output time) or an `asset://` URL (in the final `.sbworld`). Expression keys must be drawn from the world's `availableExpressions` list.
+Each sprite set is a named visual state (Casual, Working, Formal, etc.). The `description` guides art generation, and the story reads each set's `name` and `description` to pick a set and expression for every line (the `default` set is used when it picks none), so the description says when the look fits; the `expressions` object maps each expression name to an image — the path of the picture drawn for it when the archive is built (a generation prompt may stand in it while the pictures are being drawn, and is replaced by the picture's path first), or an `asset://` URL (in the final `.sbworld`). Expression keys must be drawn from the world's `availableExpressions` list.
 
 | Sprite set field | Type | Purpose |
 |---|---|---|
