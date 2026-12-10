@@ -11,6 +11,7 @@ import hashlib
 import http.server
 import inspect
 import json
+import os
 import random
 import re
 import shutil
@@ -3502,6 +3503,44 @@ def test_a_style_path_that_escapes_the_folder_is_refused(world, bad):
         wr.picture_slots(wld, world)
     with pytest.raises(wr.ReleaseError, match="artStyle.background.style_reference"):
         wr.build_release(world, "club", "packed", "v1")
+
+
+def _link_dir(link, target):
+    """A directory link (a junction on Windows, which needs no privilege; a symlink elsewhere), or a skip."""
+    try:
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(target), str(link))
+        else:
+            os.symlink(target, link, target_is_directory=True)
+    except OSError as e:
+        pytest.skip(f"cannot make a directory link here: {e}")
+
+
+def test_a_style_path_that_escapes_through_a_link_is_refused(world, tmp_path):
+    outside = tmp_path / "outside"
+    png(outside / "secret.png", (1, 2, 3, 255))
+    (world / "art").mkdir(exist_ok=True)
+    _link_dir(world / "art" / "linked", outside)
+
+    def edit(w):
+        w["artStyle"]["background"]["style_reference"] = "art/linked/secret.png"
+    add_style_references(world, edit=edit)
+    wld = wr.load_world(world, wr.load_settings(world), "club")
+    with pytest.raises(wr.ReleaseError, match="artStyle.background.style_reference"):
+        wr.picture_slots(wld, world)
+    with pytest.raises(wr.ReleaseError, match="artStyle.background.style_reference"):
+        wr.build_release(world, "club", "packed", "v1")
+
+
+@pytest.mark.parametrize("bad", [False, 0, [], {}, 5])
+def test_a_style_reference_that_is_not_text_is_refused(world, bad):
+    def edit(w):
+        w["artStyle"]["sprite"]["style_reference"] = bad
+    add_style_references(world, edit=edit)
+    wld = wr.load_world(world, wr.load_settings(world), "club")
+    with pytest.raises(wr.ReleaseError, match="artStyle.sprite.style_reference"):
+        wr.picture_slots(wld, world)
 
 
 def test_a_world_with_no_style_reference_is_unchanged(world):

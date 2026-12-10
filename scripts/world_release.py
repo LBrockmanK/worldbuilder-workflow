@@ -433,8 +433,11 @@ def picture_slots(world: dict, base: Path | None = None) -> list[Slot]:
     for portion in STYLE_PORTIONS:
         block = (world.get("artStyle") or {}).get(portion)
         ref = block.get("style_reference") if isinstance(block, dict) else None
-        if ref:
-            check_world_path(ref, f"artStyle.{portion}.style_reference")
+        if ref is not None and ref != "":  # absent or empty means no picture; any other value is checked
+            field = f"artStyle.{portion}.style_reference"
+            check_world_path(ref, field)
+            if base is not None and not (Path(base) / ref).resolve().is_relative_to(Path(base).resolve()):
+                raise ReleaseError(f"{field} {ref!r} leaves the world's folder through a link; a picture path stays inside it")
             # always packed: a style reference is never linked (KINDS leaves `style` out, so linked_kinds refuses it)
             add("style", f"style/{portion}.png", ref, ("artStyle", portion, "style_reference"), "style_reference")
 
