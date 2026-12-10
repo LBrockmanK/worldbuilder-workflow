@@ -115,6 +115,15 @@ Every difference is reported. The checker script (`scripts/check_coverage.py`, `
 
 The checker does not read meaning. The evidence readback and the judgement that a source supports a claim stay with the writer and the critic.
 
+Two more tools check source material before it reaches a card. A world that extracts from its sources in batches, or writes reference sheets from extraction files, runs them from the plugin's folder (`<worldbuilder>` below) and never keeps a copy in its own repository.
+
+- The quote tool, `python -X utf8 "<worldbuilder>/scripts/check_quotes.py" "<fact list>" --world-root <world root>`, checks one batch fact list: its four sections, and that every 「quote」 is found word for word in a line of each source it cites. It exits 0 when clean, 1 for an unmatched quote, 3 for a list not in the required shape. `--remove` moves the unmatched lines to the list's Removed file.
+- The sheet tool, `python -X utf8 "<worldbuilder>/scripts/check_sheets.py" [SHEET ...] --world-root <world root> [--complete]`, checks each sheet under `reference/sheets/` against its extraction file under `reference/extraction/`: the size, the cited sources, the quotes, an account of every extraction row by its id, the shape and the set of sheets. It exits 0 when no FAIL line is printed and 1 otherwise. The extraction file's layout and its row ids are stated in the tool's own header.
+
+Both tools read the world's settings file `reference/source-checks.json`, or the file `--settings` names. Every key is optional, and a world with no settings file gets neutral defaults: no size limit, no topic menu, no scope, one world sheet `world.md`, no rendering check. The keys are listed in `Settings` in `scripts/check_quotes.py`. A key the tools do not know, or a value of the wrong type, stops the run with exit code 2.
+
+A check that only one world has stays in that world, in its rules module: a Python file the settings key `rules_module` names. The sheet tool calls up to four functions in it, each optional: `scope(world_root)` gives the character sheets in scope, `lower_batches(world_root, batches)` the lower-confidence sweep batches, `rulings(world_root, sheet_name)` the Contradictions rows settled by a recorded ruling, and `sheet_checks(world_root, sheet_path, sheet_name, extraction)` further FAIL lines for one character sheet. A rules module that is missing, cannot be imported, raises, or returns a value of another shape stops the run with exit code 2.
+
 ## The Fields of Mistria failures
 
 Each failure from the Fields of Mistria world, and the component here that catches it:
