@@ -485,5 +485,38 @@ class Reports(unittest.TestCase):
         self.assertFalse((self.game / "audit").exists())
 
 
+class BuildCheckHook(unittest.TestCase):
+    """build_world.py --check runs the script audit on the draft and writes no report."""
+
+    def test_clean_draft_passes_and_a_planted_fault_fails_with_the_check_named(self):
+        import build_world
+        cfg = {"segments": SEGMENTS}
+        lines, ok = build_world.audit_lines(clean_world_json(), cfg)
+        self.assertTrue(ok, lines)
+        self.assertTrue(any(l.startswith("PASS 5") for l in lines))
+        w = clean_world_json()
+        w["calendarConfig"]["daysPerSeason"] = 28
+        lines, ok = build_world.audit_lines(w, cfg)
+        self.assertFalse(ok)
+        self.assertTrue(any(l.startswith("FAIL 5") for l in lines))
+
+    def test_a_long_names_report_is_shortened_not_hidden(self):
+        import build_world
+        w = clean_world_json()
+        w["settingSummary"] += " " + " ".join(f"near Zorblat{chr(97 + i)}x" for i in range(10))
+        lines, ok = build_world.audit_lines(w, {"segments": SEGMENTS})
+        self.assertTrue(ok)  # names never fail
+        self.assertTrue(any("more;" in l for l in lines))
+
+    def test_the_check_writes_no_report_into_the_game_folder(self):
+        import build_world
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp) / "g"
+            game.mkdir()
+            lines, ok = build_world.audit_lines(clean_world_json(), {"segments": SEGMENTS}, "g", game)
+            self.assertTrue(ok, lines)
+            self.assertEqual(list(game.iterdir()), [])
+
+
 if __name__ == "__main__":
     unittest.main()
