@@ -432,8 +432,10 @@ def picture_slots(world: dict, base: Path | None = None) -> list[Slot]:
 
     for portion in STYLE_PORTIONS:
         block = (world.get("artStyle") or {}).get(portion)
-        ref = block.get("style_reference") if isinstance(block, dict) else None
-        if ref is not None and ref != "":  # absent or empty means no picture; any other value is checked
+        if not isinstance(block, dict) or "style_reference" not in block:
+            continue
+        ref = block["style_reference"]
+        if ref != "":  # an absent key or an empty string means no picture; any other value, null included, is checked
             field = f"artStyle.{portion}.style_reference"
             check_world_path(ref, field)
             if base is not None and not (Path(base) / ref).resolve().is_relative_to(Path(base).resolve()):

@@ -3533,7 +3533,7 @@ def test_a_style_path_that_escapes_through_a_link_is_refused(world, tmp_path):
         wr.build_release(world, "club", "packed", "v1")
 
 
-@pytest.mark.parametrize("bad", [False, 0, [], {}, 5])
+@pytest.mark.parametrize("bad", [None, False, 0, [], {}, 5])
 def test_a_style_reference_that_is_not_text_is_refused(world, bad):
     def edit(w):
         w["artStyle"]["sprite"]["style_reference"] = bad
