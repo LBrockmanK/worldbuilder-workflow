@@ -356,14 +356,27 @@ class Build(unittest.TestCase):
         png(self.root / "worlds" / "elsewhere.png", size=(6, 6))
         art = self._square_manifest()
         flat = {k: v for k, v in self.art.items() if k != "sprite_type"}
+        originals = {f: (self.wdir / "art" / f / "aa" / "manifest.json").read_text(encoding="utf-8") for f in ("square", "expressions")}
         for bad in (str(self.root / "elsewhere.png"), "../../../../elsewhere.png"):
-            for folder, kind in (("square", art), ("expressions", flat)):
+            for folder, kind, message in (("square", art, "the square manifest's picture"), ("expressions", flat, "the manifest's picture")):
+                for f, text in originals.items():     # each case starts from both manifests as built: an earlier edit never stands in
+                    (self.wdir / "art" / f / "aa" / "manifest.json").write_text(text, encoding="utf-8")
                 self._edit_manifest(folder, happy=bad)
                 with mock.patch.object(build_world, "STANDARD_EXPRESSIONS", self.exprs), \
                         mock.patch("PIL.Image.open", side_effect=AssertionError("opened")):
                     with self.assertRaises(SystemExit, msg=f"{folder} {bad}") as cm:
                         build_world.sprite_sets(self.wdir, "aa", kind["characters"]["aa"], kind)
+                self.assertIn(message, str(cm.exception), f"{folder} {bad}")
                 self.assertNotIn("AssertionError", str(cm.exception))
+
+    def test_a_manifest_folder_that_resolves_outside_the_world_folder_is_a_named_refusal(self):
+        wdir, other = self.root / "w", self.root / "other"
+        wdir.mkdir(exist_ok=True)
+        other.mkdir()
+        with self.assertRaises(SystemExit) as cm:       # not a bare ValueError from relative_to
+            fullbody_build.manifest_file(wdir, other, "a.png", "aa happy: the manifest's picture")
+        self.assertIn("aa happy: the manifest's picture", str(cm.exception))
+        self.assertIn("outside the world folder", str(cm.exception))
 
     def test_an_expression_path_inside_the_folder_is_still_built(self):
         art = self._square_manifest()

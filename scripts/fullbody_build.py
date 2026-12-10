@@ -48,6 +48,15 @@ def _refuse_absolute(value: str, what: str) -> None:
         raise SystemExit(f"{what}: {value!r} is an absolute path; a stored path is relative to the world folder")
 
 
+def _has_world_prefix(parts: list) -> bool:
+    return len(parts) >= 3 and parts[0] == "worlds"
+
+
+def has_world_prefix(value) -> bool:
+    """True for a stored path that starts with `worlds/<name>/`: a path relative to the repository that holds the world."""
+    return isinstance(value, str) and _has_world_prefix([p for p in value.replace(chr(92), "/").split("/") if p not in ("", ".")])
+
+
 def stored_rel(value, what: str = "path") -> str:
     """The path a settings file stores, as a posix path inside the world folder. A path that starts with
     `worlds/<name>/` loses that prefix; any other relative path is already inside the folder. An absolute path, and a path
@@ -56,7 +65,7 @@ def stored_rel(value, what: str = "path") -> str:
         raise SystemExit(f"{what}: a path is expected, not {value!r}")
     _refuse_absolute(value, what)
     parts = [p for p in value.replace(chr(92), "/").split("/") if p not in ("", ".")]
-    if len(parts) >= 3 and parts[0] == "worlds":
+    if _has_world_prefix(parts):
         parts = parts[2:]
     rel = posixpath.normpath("/".join(parts)) if parts else "."
     if rel == ".." or rel.startswith("../"):
@@ -80,20 +89,37 @@ def manifest_file(wdir: Path, folder: Path, value, what: str = "path") -> tuple[
     if not isinstance(value, str) or not value.strip():
         raise SystemExit(f"{what}: a path is expected, not {value!r}")
     _refuse_absolute(value, what)
-    base = Path(folder).resolve().relative_to(Path(wdir).resolve()).as_posix()
+    try:
+        base = Path(folder).resolve().relative_to(Path(wdir).resolve()).as_posix()
+    except ValueError:
+        raise SystemExit(f"{what}: {value!r} is read from the folder {Path(folder)}, which resolves outside the world folder")
     rel = posixpath.normpath(f"{base}/{value.replace(chr(92), '/')}")
     return stored_path(wdir, rel, what), rel
 
 
-GAME_NAME = re.compile(r"[A-Za-z0-9._-]+")
+PLAIN_NAME = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def check_plain_name(value, what: str) -> str:
+    """A name that becomes a folder name or part of a file name must be plain: letters, digits, dots, hyphens and
+    underscores, and not `.` or `..`. Refused otherwise, naming `what` and the value."""
+    if not isinstance(value, str) or not PLAIN_NAME.fullmatch(value) or value in (".", ".."):
+        raise SystemExit(f"{what} {value!r} is not plain: use letters, digits, dots, hyphens and underscores only")
+    return value
 
 
 def check_game_name(game) -> str:
-    """A game name becomes a folder name and the start of file names, so it must be plain: letters, digits, dots, hyphens
-    and underscores, and not `.` or `..`. Refused otherwise, naming the game."""
-    if not isinstance(game, str) or not GAME_NAME.fullmatch(game) or game in (".", ".."):
-        raise SystemExit(f"game name {game!r} is not plain: use letters, digits, dots, hyphens and underscores only")
-    return game
+    """A game name becomes a folder name and the start of file names, so it must be plain (see check_plain_name)."""
+    return check_plain_name(game, "game name")
+
+
+def game_folder(wdir: Path, game) -> Path:
+    """The folder a game builds into, inside the world folder: the name must be plain, and a folder that is a link
+    resolving outside the world folder is refused. The folder need not exist yet."""
+    path = Path(wdir) / check_game_name(game)
+    if not path.resolve().is_relative_to(Path(wdir).resolve()):
+        raise SystemExit(f"game folder {path} resolves outside the world folder {Path(wdir)}")
+    return path
 
 
 # --- settings -----------------------------------------------------------------------------------------------------

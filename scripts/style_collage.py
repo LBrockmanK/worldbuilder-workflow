@@ -153,7 +153,7 @@ def main(argv=None):
     world_dir = Path(args.world).resolve()
     games = [args.game] if args.game else sorted(p.parent.name for p in world_dir.glob("*/world.json"))
     for game in games:
-        fullbody_build.check_game_name(game)
+        fullbody_build.game_folder(world_dir, game)
     if not games:
         raise SystemExit(f"{world_dir.name}: no built world.json under {world_dir}")
     for game in games:

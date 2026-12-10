@@ -144,10 +144,16 @@ def load_local_card(world_dir: Path, spec: dict) -> dict:
     return card["data"]
 
 
+def source_path(wdir: Path, src: Path, value, what: str) -> Path:
+    """The file a configured name stands for: a value that starts with `worlds/<name>/` is a path inside the world folder
+    (that prefix dropped); any other value is a file name in the source folder."""
+    return stored_path(wdir if fullbody_build.has_world_prefix(value) else src, value, what)
+
+
 def load_cards(world_dir: Path, cfg: dict, src: Path) -> dict:
     """Every configured card's data, keyed by its config key: from the source folder, or from the world folder for a
     local card. One loader for the builder and the tools that read the same cards."""
-    return {f: load_local_card(world_dir, s) if is_local(s) else decode_card(stored_path(src, f, f"card {f!r}")) for f, s in cfg["cards"].items()}
+    return {f: load_local_card(world_dir, s) if is_local(s) else decode_card(source_path(world_dir, src, f, f"card {f!r}")) for f, s in cfg["cards"].items()}
 
 
 def game_cards(cfg: dict, game_id: str) -> dict:
@@ -200,13 +206,14 @@ def load_lorebooks(value, src: Path, wdir: Path) -> tuple[list[dict], list[str]]
     The books load in order and their entries concatenate. A title or derived id present in two books fails the build
     naming both books. The report lines name each book and its entry count (none for the single-string form)."""
     if isinstance(value, str):
-        return load_lorebook(stored_path(src, value, f"lorebook {value}")), []
+        return load_lorebook(source_path(wdir, src, value, f"lorebook {value}")), []
     if not isinstance(value, list) or not value or not all(isinstance(n, str) and n for n in value):
         raise SystemExit(f"\"lorebook\" must be a file name or a non-empty list of file names, not {value!r}")
     entries, report, owner = [], [], {}
     for name in value:
-        in_src, in_world = stored_path(src, name, f"lorebook {name}"), stored_path(wdir, name, f"lorebook {name}")
-        if in_src.is_file() and in_world.is_file():
+        in_world = stored_path(wdir, name, f"lorebook {name}")
+        in_src = in_world if fullbody_build.has_world_prefix(name) else stored_path(src, name, f"lorebook {name}")
+        if in_src != in_world and in_src.is_file() and in_world.is_file():
             raise SystemExit(f"lorebook {name}: found in both the source folder and the world folder")
         path = in_src if in_src.is_file() else in_world
         if not path.is_file():
@@ -678,6 +685,8 @@ def build(wdir: Path, game_id: str, cfg: dict, cards: dict, lore: list[dict], re
             "enabled": True,
         })
 
+    for cid in art.get("characters") or {}:
+        fullbody_build.check_plain_name(cid, "art.json character id")   # a character id is a folder and file name in the art folders
     full_body = bool(art.get("sprite_type") == "full_body")
     if full_body:
         fullbody_build.check_settings(art)   # before any character's readiness is looked at
@@ -700,7 +709,7 @@ def build(wdir: Path, game_id: str, cfg: dict, cards: dict, lore: list[dict], re
                                      "enabled": True})
                 report.append(f"card {file}: folded into a lore entry keyed {spec['keywords']}")
             continue
-        cid, name = spec["id"], spec["name"]
+        cid, name = fullbody_build.check_plain_name(spec["id"], "card id"), spec["name"]
         a = dict(art["characters"].get(cid, {}))
         if card.get(APPEARANCE_KEY):  # this game's rewrite overrides the shared art.json line (sprite set included)
             a["identity"] = card[APPEARANCE_KEY]
@@ -832,6 +841,12 @@ def location_layout(block: dict) -> tuple[dict, str, str]:
     relative to the world folder, such as an author's key art); without it the menu background is the menu location's
     day image. fill_locations builds from this and the release command checks a built file against it."""
     variants = block["variants"]
+    for slug in block["entries"]:
+        fullbody_build.check_plain_name(slug, "location entry name")
+    for variant in variants:
+        fullbody_build.check_plain_name(variant, "location variant name")
+    if not block.get("menu_image"):
+        fullbody_build.check_plain_name(block["menu_location"], "menu_location")
     if "day" not in variants:
         raise SystemExit("the locations block needs a variant named 'day': the menu background is its day image")
     locations = {seg: [] for v in variants.values() for seg in v["segments"]}
@@ -1072,7 +1087,7 @@ def main():
         raise SystemExit(f"{wdir} holds no config.json: --world names a world folder")
     cfg = json.loads((wdir / "config.json").read_text(encoding="utf-8"))
     for game_id in ([a.game] if a.game else list(cfg["games"])):
-        fullbody_build.check_game_name(game_id)   # a game name is a folder and file name: refuse before any read or write
+        fullbody_build.game_folder(wdir, game_id)   # a game name is a folder and file name: refuse before any read or write
     src = resolve_source_dir(wdir, cfg["source_dir"])
     files = sorted(p.name for p in src.glob("*.png"))
     unconfigured = [f for f in files if f not in cfg["cards"]]

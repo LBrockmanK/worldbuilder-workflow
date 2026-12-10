@@ -26,6 +26,9 @@ The tool builds no archive: the release command is the only builder of the archi
 import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I drops the script folder; the sibling module is found through it
+import fullbody_build
+
 REF = re.compile(r"asset://sandboxWorldAssets/([0-9a-fA-F-]+)")
 IMAGE_SUFFIXES = {".png", ".webp", ".jpg", ".jpeg", ".sbworld"}
 BUILT_FILES = ("world.json", "source-extract.json", "build-report.txt")
@@ -270,6 +273,8 @@ def run_archives(a) -> int:
 def run_checkouts(a) -> int:
     world_old, world_new = a.old.resolve(), a.new.resolve()
     games = games_of(world_new)
+    for name in games + ([a.game] if a.game else []):
+        fullbody_build.check_game_name(name)   # a game name is a folder name in the scratch copy: refuse before anything is made or deleted
     if a.game and a.game not in games:
         raise SystemExit(f"game {a.game!r} is not a game of {world_new} (games: {games})")
     if a.scratch:

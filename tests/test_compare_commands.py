@@ -211,6 +211,22 @@ class Checkouts(unittest.TestCase):
             self.assertFalse(inside.exists(), inside)
             self.assertFalse(inside.parent.name == "deep" and inside.parent.exists())
 
+    def test_a_game_name_that_is_not_plain_is_refused_before_the_scratch_folder_is_made(self):
+        new = make_buildable_world(self.root / "new world")
+        cfg = json.loads((new / "config.json").read_text(encoding="utf-8"))
+        cfg["games"]["../../victim"] = {"worldName": "V", "main": []}
+        (new / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        p = self.run_checkouts(new)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("plain", p.stdout + p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertFalse(self.scratch.exists())
+        clean = make_buildable_world(self.root / "clean world")
+        p = self.run_checkouts(clean, "--game", "../../victim")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("plain", p.stdout + p.stderr)
+        self.assertFalse(self.scratch.exists())
+
     def test_a_game_that_is_not_in_the_world_is_refused(self):
         new = make_buildable_world(self.root / "new world")
         p = self.run_checkouts(new, "--game", "nope")

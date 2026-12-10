@@ -695,8 +695,7 @@ def resolve(a):
         if games and game not in games:
             sys.exit(f"--game must be one of {games}")
         import fullbody_build
-        fullbody_build.check_game_name(game)    # a game name is a folder name: refuse before it is read
-        path = wdir / game / "world.json"
+        path = fullbody_build.game_folder(wdir, game) / "world.json"    # a game name is a folder name: refuse before it is read
     if not path.is_file():
         raise SystemExit(f"{path} does not exist; build it first with the world builder")
     config = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.is_file() else {}
