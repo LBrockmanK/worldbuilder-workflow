@@ -62,7 +62,7 @@ When the export needs condensing, use the adjustment order in section 4, then re
 - [ ] Every non-recurring trigger has `triggerOnDay` of at most twice the calendar year length. A day past one year is a second-year scene: it is allowed and listed in section 3. The same ceiling applies to lore entries.
 - [ ] Two non-recurring triggers may share a day. The tone-conflict check in section 3 covers them. The live Fields of Mistria export has four such days, including two arrival-day scenes.
 - [ ] Every trigger declares `recurrence` (`once`, `yearly`, `seasonal`, `weekly` or `interval`), and every `interval` trigger has a positive `recurrenceIntervalDays`. A repeating trigger is one entry whose `triggerOnDay` is its first occurrence, inside the calendar year.
-- [ ] Every trigger has a non-empty `promptInjection` and a non-empty `playerBlurb`, and no `playerBlurb` gives away a surprise its `promptInjection` holds (standard 2 in `standards.md`).
+- [ ] Every trigger has a non-empty `promptInjection`, every trigger the player can see (not `hiddenFromPlayer: true`) has a non-empty `playerBlurb`, a hidden trigger needs none, and no `playerBlurb` gives away a surprise its `promptInjection` holds (standard 2 in `standards.md`).
 - [ ] All festival and observance events have `storyTriggers` entries with a repeating `recurrence`.
 - [ ] The calendar holds only what standard 2 in `standards.md` allows. Every returned character event and every other exception carries a written justification, and each justification names one of the reasons standard 2 lists.
 - [ ] `hiddenFromPlayer: true` is used only as standard 2 in `standards.md` allows.

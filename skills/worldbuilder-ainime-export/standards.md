@@ -81,7 +81,7 @@ Every story trigger in the world file declares a `kind`: one of `opening`, `worl
 
 ### Player text and recurrence
 
-Every event carries a `playerBlurb`: one or two sentences the player reads on the in-game calendar days ahead. The player sees the event's `name` and its `playerBlurb`; the `promptInjection` stays private to the story AI. The blurb says what the player would know in the world: when and where, and why they might go. It never gives away what the `promptInjection` keeps for a surprise. An event that must stay a surprise keeps a plain public blurb ("The harvest fair fills the square") and holds the surprise in its `promptInjection`.
+Every event the player can see carries a `playerBlurb`: one or two sentences the player reads on the in-game calendar days ahead. An event hidden from the player (`hiddenFromPlayer: true`) needs none, because the player never reads it. The player sees the event's `name` and its `playerBlurb`; the `promptInjection` stays private to the story AI. The blurb says what the player would know in the world: when and where, and why they might go. It never gives away what the `promptInjection` keeps for a surprise. An event that stays on the calendar and holds a surprise keeps a plain public blurb ("The harvest fair fills the square") and holds the surprise in its `promptInjection`. An event hidden from the player has no text at all: it carries no `playerBlurb`, and its `promptInjection` holds everything.
 
 Every event declares its `recurrence`: `once`, `yearly`, `seasonal`, `weekly`, or `interval` with `recurrenceIntervalDays`. Use a named mode wherever one fits, because a named mode stays correct if the calendar is resized. A repeating event is one entry, never one entry per occurrence.
 
@@ -236,6 +236,7 @@ A script reads the world file and reports each of these as pass or fail, naming 
 5. **Calendar settings** that differ from 14-day seasons or from the three declared segment names, fields that name segments with any other keys, and trigger days beyond twice the year length (standards 1 and 2).
    Also in this check: every story trigger declares a valid `kind`, and every `character` trigger carries a non-empty `justification` (standard 2).
 6. **Minor words about the player.** A minor word (child, children, kid, kids, boy, boys, girl, girls, little one, little brother, little sister, young, minor, underage) as a whole word in the same sentence as `{{user}}`, "the player" or a second-person form (you, your, yours, yourself) in any exported text (standard 11), minus the sentences the world's own exemption list names for hits that are not about the player. A standalone "little" stays out of the script list (its adverb use, as in "a little tired", would flood every world with false hits); the model read covers it.
+7. **Player text and recurrence** (standard 2). Every story trigger declares a `recurrence`, and every trigger the player can see (one without `hiddenFromPlayer: true`) carries a `playerBlurb` that is a string with visible text. The check asks for a `playerBlurb` only on events the player can see; a hidden event is not tested for one.
 
 Pass condition: the script report shows every check passed, with no failure. The name check (check 3) is report-only: it never fails, and its report is read before packaging.
 
