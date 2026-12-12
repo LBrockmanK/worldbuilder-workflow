@@ -40,7 +40,8 @@
     "spriteSets": "list",
     "image": "str",
     "color": "str",
-    "cardId": "str"
+    "cardId": "str",
+    "futureStorySeeds": "str"
   },
   "loreEntry": {
     "id": "str",
@@ -56,7 +57,8 @@
     ],
     "character": [
       "startingInfluence",
-      "cardId"
+      "cardId",
+      "futureStorySeeds"
     ],
     "spriteSet": [
       "framing",
