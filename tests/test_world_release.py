@@ -2179,7 +2179,7 @@ def old_render(world, listed):
 def test_a_full_card_holds_every_part_in_order(world):
     text = render(world)
     parts = ["---\nlicense: cc-by-nc-4.0\ntags:\n- not-for-all-audiences\n---", f"![Main menu picture]({THUMB})",
-             "# The World", "club text", "Genre: A test genre.", "A longer description of the test world.",
+             "# The World", "club text", "## Genre & Tone", "A test genre.", "A longer description of the test world.",
              "## Who made what", "Made by the test author.", "- Music by a test composer.", "## Art model",
              "Sprites and locations: a test model.", "## Content versions", "- `club`: The club version.",
              "- `gemini`: The gemini version.", "## Linked and packed files", "## Download and install",
@@ -2188,6 +2188,7 @@ def test_a_full_card_holds_every_part_in_order(world):
     assert positions == sorted(positions) and len(set(positions)) == len(positions)
     assert text.startswith("---\n") and text.endswith("\n") and not text.endswith("\n\n")
     assert text.count("license:") == 1 and "gemini text" not in text
+    assert "Genre: " not in text and "## Genre & Tone\n\nA test genre.\n\nA longer" in text
 
 
 def test_the_two_standard_texts_are_the_same_on_every_card(world):
@@ -2219,7 +2220,7 @@ def test_a_minimal_card_leaves_out_every_optional_part(world):
     assert text.startswith("---\ntags: []\n---\n") and "license" not in text
     assert "![" not in text and "A longer" not in text and "## Who made what" not in text
     assert "## Content versions" not in text
-    for present in ("# The World", "club text", "Genre: A test genre.", "## Art model", "A minimal model line.",
+    for present in ("# The World", "club text", "## Genre & Tone", "A test genre.", "## Art model", "A minimal model line.",
                     "## Linked and packed files", "## Download and install", "## Newest release"):
         assert present in text
 
@@ -2311,6 +2312,19 @@ REFUSALS = [
     ("settingSummary empty", _w(lambda w: w.update(settingSummary="")), "settingSummary"),
     ("genre missing", _w(lambda w: w.pop("genre")), "genre"),
     ("genre not text", _w(lambda w: w.update(genre=["a"])), "genre"),
+    ("genre over two lines", _w(lambda w: w.update(genre="Fantasy\n\n## Download and install")), "genre"),
+    ("genre with a carriage return", _w(lambda w: w.update(genre="Fantasy\rdrama")), "genre"),
+    ("genre starting with ***", _w(lambda w: w.update(genre='***')), "genre"),
+    ("genre starting with ___", _w(lambda w: w.update(genre='___')), "genre"),
+    ("genre bare dash", _w(lambda w: w.update(genre='-')), "genre"),
+    ("genre bare number", _w(lambda w: w.update(genre='1.')), "genre"),
+    ("genre starting with a tab", _w(lambda w: w.update(genre='\tFantasy')), "genre"),
+    ("genre starting with a space", _w(lambda w: w.update(genre=' Fantasy')), "genre"),
+    ("genre being a link definition", _w(lambda w: w.update(genre='[tone]: https://example.com')), "genre"),
+    ("genre being a numbered list item", _w(lambda w: w.update(genre='1. Fantasy')), "genre"),
+    ("genre starting a heading", _w(lambda w: w.update(genre='## Heading')), "genre"),
+    ("genre starting a list", _w(lambda w: w.update(genre='  - Fantasy')), "genre"),
+    ("genre starting a rule", _w(lambda w: w.update(genre='---')), "genre"),
     ("authorCredit not text", _w(lambda w: w.update(authorCredit=5)), "authorCredit"),
     ("menu linked and no thumbnail", _w(lambda w: w.pop("mainMenuBackgroundThumbnail")), "thumbnail"),
 ]
@@ -2329,6 +2343,17 @@ def test_load_card_refuses_each_wrong_card_source_naming_the_field(world, name, 
     apply_refusal_edits(world, case)
     with pytest.raises(wr.ReleaseError, match=match):
         card_of(world)
+
+
+def test_a_genre_with_inline_emphasis_still_loads(world):
+    edit_world(world, "club", lambda w: w.update(genre="Dark *fantasy* romance"))
+    assert "## Genre & Tone\n\nDark *fantasy* romance\n" in render(world)
+
+
+@pytest.mark.parametrize("genre", ["1920s noir romance", "Fantasy"])
+def test_a_genre_starting_with_a_letter_or_digit_loads(world, genre):
+    edit_world(world, "club", lambda w: w.update(genre=genre))
+    assert f"## Genre & Tone\n\n{genre}\n" in render(world)
 
 
 def test_optional_card_fields_may_be_absent_and_a_one_version_world_needs_no_versions(world):
@@ -2365,7 +2390,11 @@ def set_text(world, field, where, text):
         write_settings(world, lambda s: s["card"].update({field: text}))
 
 
-@pytest.mark.parametrize("field,where", FIELDS)
+# The genre is one line and starts no block (checked by its own refusals above), so these multi-line cases skip it.
+MULTI_LINE_FIELDS = [f for f in FIELDS if f[0] != "genre"]
+
+
+@pytest.mark.parametrize("field,where", MULTI_LINE_FIELDS)
 @pytest.mark.parametrize("bad", ["## v9", SHAPE])
 def test_a_card_text_with_a_line_the_version_list_reader_would_read_is_refused(world, field, where, bad):
     text = bad if field in ("attributions", "versions") else f"fine line\n{bad}\nmore"
@@ -2375,7 +2404,7 @@ def test_a_card_text_with_a_line_the_version_list_reader_would_read_is_refused(w
     assert bad.split(" (")[0] in str(e.value)
 
 
-@pytest.mark.parametrize("field,where", FIELDS)
+@pytest.mark.parametrize("field,where", MULTI_LINE_FIELDS)
 @pytest.mark.parametrize("fine", ["## Two words", "about ## inside a line", "- [a](b) is not a file line"])
 def test_a_heading_of_two_words_or_marks_inside_a_line_are_accepted(world, field, where, fine):
     set_text(world, field, where, fine if field in ("attributions", "versions") else f"fine\n{fine}")

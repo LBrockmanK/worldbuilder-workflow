@@ -40,9 +40,10 @@ A card folded into a lore entry (`as: fold` with keywords) may name "availableFr
 "lore_available_from_day" does the same for source lore entries, keyed by their comment (or by their name when the comment is empty).
 
 A character's future storylines are text files, one per character per game, <world folder>/storylines/<game>/<character id>.txt
-(the id of the config card entry). The build appends a "Future Storylines" section holding that text to the end of the
-character's profile, after the card text; a file naming no character of its game fails. --check requires the profile to be
-the card text (with the fixes) followed by exactly that section. Main or side characters alike may hold storylines.
+(the id of the config card entry). The build writes that text, surrounding whitespace trimmed and with no heading line, into
+the character's futureStorySeeds field and adds nothing to the profile; a character with no file gets no such field, and a
+file naming no character of its game fails. --check requires the profile to be the card text (with the fixes) alone and
+futureStorySeeds to equal the file's text (or to be absent where there is no file). Main or side characters alike may hold storylines.
 
 --check builds in memory, verifies the fixes, the word-for-word rule and the field shapes, runs the script audit
 (audit_world.py, printed, no report file) and confirms that the written world.json equals that fresh build; it
@@ -642,20 +643,17 @@ def world_events(wdir: Path, game_id: str, cfg: dict) -> list | None:
     return out
 
 
-STORYLINES_HEADING = "Future Storylines"
-
-
-def storyline_section(wdir: Path, game_id: str, cid: str) -> str:
-    """The character's future-storylines section for one game: a blank line, the heading, a blank line and the text of
-    <world folder>/storylines/<game>/<character id>.txt (surrounding whitespace trimmed); empty when there is no file.
-    Shared by the builder and the fidelity check so the two cannot drift."""
+def storyline_text(wdir: Path, game_id: str, cid: str) -> str | None:
+    """The text of <world folder>/storylines/<game>/<character id>.txt (surrounding whitespace trimmed), which becomes the
+    character's futureStorySeeds field; None when there is no file. Shared by the builder and the fidelity check so the
+    two cannot drift."""
     path = wdir / "storylines" / game_id / f"{cid}.txt"
     if not path.exists():
-        return ""
+        return None
     text = path.read_text(encoding="utf-8").strip()
     if not text:
         raise SystemExit(f"{path.relative_to(wdir).as_posix()}: the storylines file is empty; delete it or write the storylines")
-    return f"\n\n{STORYLINES_HEADING}\n\n{text}"
+    return text
 
 
 def storyline_orphans(wdir: Path, game_id: str, ids) -> list[str]:
@@ -718,6 +716,7 @@ def build(wdir: Path, game_id: str, cfg: dict, cards: dict, lore: list[dict], re
         sets = sprite_sets(wdir, cid, a, art)
         if len(sets) > 1:
             sized.append((name, a))
+        seeds = storyline_text(wdir, game_id, cid)
         characters.append({
             "name": name,
             "lastName": spec.get("lastName", ""),
@@ -725,7 +724,8 @@ def build(wdir: Path, game_id: str, cfg: dict, cards: dict, lore: list[dict], re
             "role": spec["role"],
             "availableFromDay": game.get("availableFromDay", {}).get(cid, 1),
             "appearance": a.get("identity", ""),
-            "baseProfile": card_profile(card, cfg, name) + storyline_section(wdir, game_id, cid),
+            "baseProfile": card_profile(card, cfg, name),
+            **({"futureStorySeeds": seeds} if seeds is not None else {}),
             "spriteSets": sets,
             "image": "",
             "color": spec["color"],
@@ -945,10 +945,12 @@ def verify(draft: dict, cfg: dict, raw_cards: dict, raw_lore: list[dict], game_i
         if is_local(spec):  # a local card: no source to compare with
             continue
         src = card_profile(replayed(f, raw_cards[f]), cfg, c["name"])
-        if wdir and game_id:  # the future-storylines layer: the card text, then exactly the file's text
-            src += storyline_section(wdir, game_id, spec["id"])
         if c["baseProfile"] != src:
             problems.append(f"character {c['name']}: profile differs from the card text")
+        if wdir and game_id:  # the future-storylines layer: exactly the file's text, or no field where there is no file
+            want_seeds = storyline_text(wdir, game_id, spec["id"])
+            if c.get("futureStorySeeds") != want_seeds:
+                problems.append(f"character {c['name']}: futureStorySeeds (storylines) differ from the storylines file")
         if wdir:  # the appearance line: the rewrite's line where the game's rewrite sets one, else art.json's
             art_path = wdir / "art.json"
             art = json.loads(art_path.read_text(encoding="utf-8")) if art_path.exists() else {"characters": {}}
