@@ -2314,9 +2314,17 @@ REFUSALS = [
     ("genre not text", _w(lambda w: w.update(genre=["a"])), "genre"),
     ("genre over two lines", _w(lambda w: w.update(genre="Fantasy\n\n## Download and install")), "genre"),
     ("genre with a carriage return", _w(lambda w: w.update(genre="Fantasy\rdrama")), "genre"),
-    ("genre starting a heading", _w(lambda w: w.update(genre="## Download and install")), "genre"),
-    ("genre starting a list", _w(lambda w: w.update(genre="  - Fantasy")), "genre"),
-    ("genre starting a rule", _w(lambda w: w.update(genre="---")), "genre"),
+    ("genre starting with ***", _w(lambda w: w.update(genre='***')), "genre"),
+    ("genre starting with ___", _w(lambda w: w.update(genre='___')), "genre"),
+    ("genre bare dash", _w(lambda w: w.update(genre='-')), "genre"),
+    ("genre bare number", _w(lambda w: w.update(genre='1.')), "genre"),
+    ("genre starting with a tab", _w(lambda w: w.update(genre='\tFantasy')), "genre"),
+    ("genre starting with a space", _w(lambda w: w.update(genre=' Fantasy')), "genre"),
+    ("genre being a link definition", _w(lambda w: w.update(genre='[tone]: https://example.com')), "genre"),
+    ("genre being a numbered list item", _w(lambda w: w.update(genre='1. Fantasy')), "genre"),
+    ("genre starting a heading", _w(lambda w: w.update(genre='## Heading')), "genre"),
+    ("genre starting a list", _w(lambda w: w.update(genre='  - Fantasy')), "genre"),
+    ("genre starting a rule", _w(lambda w: w.update(genre='---')), "genre"),
     ("authorCredit not text", _w(lambda w: w.update(authorCredit=5)), "authorCredit"),
     ("menu linked and no thumbnail", _w(lambda w: w.pop("mainMenuBackgroundThumbnail")), "thumbnail"),
 ]
@@ -2340,6 +2348,12 @@ def test_load_card_refuses_each_wrong_card_source_naming_the_field(world, name, 
 def test_a_genre_with_inline_emphasis_still_loads(world):
     edit_world(world, "club", lambda w: w.update(genre="Dark *fantasy* romance"))
     assert "## Genre & Tone\n\nDark *fantasy* romance\n" in render(world)
+
+
+@pytest.mark.parametrize("genre", ["1920s noir romance", "Fantasy"])
+def test_a_genre_starting_with_a_letter_or_digit_loads(world, genre):
+    edit_world(world, "club", lambda w: w.update(genre=genre))
+    assert f"## Genre & Tone\n\n{genre}\n" in render(world)
 
 
 def test_optional_card_fields_may_be_absent_and_a_one_version_world_needs_no_versions(world):
