@@ -2,12 +2,14 @@
 futureStorySeeds field, in that game only, with no heading and nothing added to baseProfile; the fidelity check
 requires the field to equal the file's trimmed text and the profile to be the card text alone. A character with no
 file gets no field. Temporary folders only."""
-import copy, json, tempfile, unittest
+import contextlib, copy, io, json, sys, tempfile, unittest
 from pathlib import Path
+from unittest import mock
 
 import fixture
 
 import build_world
+from test_compare_commands import make_buildable_world
 
 RAW = {"Aa.png": {"name": "Aa", "description": "Aa text.", "scenario": "Aa scene."},
        "Bb.png": {"name": "Bb", "description": "Bb text."}}
@@ -94,6 +96,47 @@ class Storylines(unittest.TestCase):
         self.assertEqual(self.chars("one")["Aa"]["baseProfile"], "Aa text.\n\nAa scene.")
         d = self.build("one")
         self.assertEqual(build_world.verify(d, CFG, RAW, [], "one", wdir=self.wdir), [])
+
+
+class CheckCommand(unittest.TestCase):
+    """`build_world.py --check` through main(), on a written world.json: the storylines file is part of what it compares."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.wdir = make_buildable_world(Path(tmp.name) / "a world")
+        self.file = self.wdir / "storylines" / "adv" / "si.txt"
+        self.file.parent.mkdir(parents=True)
+        self.file.write_text(STORY, encoding="utf-8")
+        self.assertEqual(self.run_main()[0], 0)       # write the world
+
+    def run_main(self, *flags):
+        out = io.StringIO()
+        code = 0
+        with mock.patch.object(sys, "argv", ["build_world.py", "--world", str(self.wdir), *flags]), \
+                contextlib.redirect_stdout(out):
+            try:
+                build_world.main()
+            except SystemExit as e:
+                code = e.code or 0
+        return code, out.getvalue()
+
+    def test_the_written_world_holds_the_field_and_the_check_passes(self):
+        w = json.loads((self.wdir / "adv" / "world.json").read_text(encoding="utf-8"))
+        self.assertEqual(w["characters"][0]["futureStorySeeds"], STORY.strip())
+        self.assertNotIn("Future Storylines", w["characters"][0]["baseProfile"])
+        code, out = self.run_main("--check")
+        self.assertEqual(code, 0, out)
+
+    def test_the_check_fails_after_a_storyline_is_edited(self):
+        self.file.write_text(STORY + "- A new line.\n", encoding="utf-8")
+        code, out = self.run_main("--check")
+        self.assertEqual(code, 1)
+        self.assertIn("differs from a fresh build", out)
+
+    def test_the_check_fails_after_a_storyline_file_is_removed(self):
+        self.file.unlink()
+        code, out = self.run_main("--check")
+        self.assertEqual(code, 1)
 
 
 if __name__ == "__main__":
