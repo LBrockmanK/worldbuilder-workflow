@@ -2179,7 +2179,7 @@ def old_render(world, listed):
 def test_a_full_card_holds_every_part_in_order(world):
     text = render(world)
     parts = ["---\nlicense: cc-by-nc-4.0\ntags:\n- not-for-all-audiences\n---", f"![Main menu picture]({THUMB})",
-             "# The World", "club text", "Genre: A test genre.", "A longer description of the test world.",
+             "# The World", "club text", "## Genre & Tone", "A test genre.", "A longer description of the test world.",
              "## Who made what", "Made by the test author.", "- Music by a test composer.", "## Art model",
              "Sprites and locations: a test model.", "## Content versions", "- `club`: The club version.",
              "- `gemini`: The gemini version.", "## Linked and packed files", "## Download and install",
@@ -2188,6 +2188,7 @@ def test_a_full_card_holds_every_part_in_order(world):
     assert positions == sorted(positions) and len(set(positions)) == len(positions)
     assert text.startswith("---\n") and text.endswith("\n") and not text.endswith("\n\n")
     assert text.count("license:") == 1 and "gemini text" not in text
+    assert "Genre: " not in text and "## Genre & Tone\n\nA test genre.\n\nA longer" in text
 
 
 def test_the_two_standard_texts_are_the_same_on_every_card(world):
@@ -2219,7 +2220,7 @@ def test_a_minimal_card_leaves_out_every_optional_part(world):
     assert text.startswith("---\ntags: []\n---\n") and "license" not in text
     assert "![" not in text and "A longer" not in text and "## Who made what" not in text
     assert "## Content versions" not in text
-    for present in ("# The World", "club text", "Genre: A test genre.", "## Art model", "A minimal model line.",
+    for present in ("# The World", "club text", "## Genre & Tone", "A test genre.", "## Art model", "A minimal model line.",
                     "## Linked and packed files", "## Download and install", "## Newest release"):
         assert present in text
 

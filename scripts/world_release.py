@@ -47,7 +47,7 @@ file's name:
 `readme` writes the repository's card, its README.md, whole from the `card` block of release.json, the world file of
 the first content version in `contents` and the record file of published versions: on a new repository it commits the
 first card, so the mature-tag check of `pictures --apply` can pass, and on a repository that has a card it rewrites
-it. The card shows only the newest release: its publish date (UTC), and its files as links with their sizes in
+it. The card shows the world's genre under its own "Genre & Tone" heading, after the setting summary. The card shows only the newest release: its publish date (UTC), and its files as links with their sizes in
 decimal megabytes (1 MB = 1,000,000 bytes). It shows no version number outside the file names and no list of
 earlier versions. The record of every published version is not on the card: it is the file <releases
 prefix>/index.json in the repository, which `publish` writes. The file holds, for each version, its tag, its publish
@@ -1952,7 +1952,7 @@ def render_readme(settings: dict, card: dict, versions) -> str:
     out = [_metadata_block(settings, card), ""]
     if "menu" in settings["pictures"]["linked_kinds"]:
         out += [f"![Main menu picture]({base_address(settings)}menu/thumbnail.png)", ""]
-    out += [f"# {world['worldName']}", "", world["settingSummary"], "", f"Genre: {world['genre']}", ""]
+    out += [f"# {world['worldName']}", "", world["settingSummary"], "", "## Genre & Tone", "", world["genre"], ""]
     if card["description"]:
         out += [card["description"], ""]
     if world.get("authorCredit") or card["attributions"]:
