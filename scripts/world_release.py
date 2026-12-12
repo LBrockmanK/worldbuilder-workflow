@@ -309,6 +309,9 @@ def _card_text(value, what: str, one_line=False) -> str:
     return value
 
 
+GENRE_BLOCK_START = re.compile(r"^(#{1,6}(\s|$)|>|[-*+]\s|\d+[.)]\s|```|~~~|<|={3,}|-{3,})")
+
+
 def _check_reader_lines(text: str, what: str) -> None:
     """Refuse a card text that holds a line the reader of an old card's version list would read: a version heading or a
     file entry. Without this a new repository's first card could be taken for an old list and moved."""
@@ -390,7 +393,11 @@ def load_card(world_dir: Path, settings: dict):
     if not isinstance(world, dict):
         raise ReleaseError(f"{world_file} is not a JSON object")
     for key in ("worldName", "settingSummary", "genre"):
-        _card_text(world.get(key), f"{key} in {world_file}")
+        _card_text(world.get(key), f"{key} in {world_file}", one_line=(key == "genre"))
+    if GENRE_BLOCK_START.match(world["genre"].lstrip(" ")):
+        raise ReleaseError(f"genre in {world_file} starts with text that Markdown reads as a block of its own "
+                           f"({world['genre'].strip()[:20]!r}), which would break the card's Genre & Tone section; "
+                           "start the genre with plain words")
     if "authorCredit" in world and world["authorCredit"] is not None:
         _card_text(world["authorCredit"], f"authorCredit in {world_file}")
     card["world"] = {key: world.get(key) for key in WORLD_CARD_FIELDS}
