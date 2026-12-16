@@ -100,7 +100,7 @@ class AuditAndRelease(unittest.TestCase):
                                           "g/world.json", self.art)
 
     def test_a_world_file_built_from_the_layout_is_not_stale_and_one_with_other_pictures_is(self):
-        draft = {"calendarConfig": {"daySegments": fixture.SEGMENTS}}
+        draft = {"calendarConfig": {"daySegments": fixture.SEGMENTS}, "characters": []}   # a built world file always has `characters`
         build_world.fill_locations(self.wdir, self.art, draft, [])
         wr.check_stale(self.wdir, self.art, draft, "g/world.json")
         draft["locations"]["Morning"][0]["url"] = "art/locations/castle_day.png"

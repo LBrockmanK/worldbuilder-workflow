@@ -58,6 +58,17 @@ def _file(world_dir: Path, rel, plain: bool = False) -> Path:
     return fullbody_build.stored_path(world_dir, rel, f"picture {rel!r}")
 
 
+def _load(world_dir: Path, rel, plain: bool, mode: str) -> Image.Image:
+    """The picture a stored path names, decoded in full and converted: a picture that cannot be decoded (a truncated body behind an
+    intact header, which the reader's header-only check passes) is a refusal naming it, never a traceback."""
+    path = _file(world_dir, rel, plain)
+    try:
+        with Image.open(path) as im:
+            return im.convert(mode)
+    except Exception as e:
+        raise SystemExit(f"picture {rel!r} cannot be decoded for the collage ({type(e).__name__}: {e}); restore the picture")
+
+
 def _exists(world_dir: Path, rel, plain: bool = False) -> bool:
     return isinstance(rel, str) and rel != "" and _file(world_dir, rel, plain).is_file()
 
@@ -114,8 +125,7 @@ def background_collage(sources: list[str], world_dir: Path, plain: bool = False)
     rows = 2 if len(sources) == 4 else 1
     sheet = Image.new("RGB", (cols * CELL[0], rows * CELL[1]), (255, 255, 255))
     for i, rel in enumerate(sources):
-        with Image.open(_file(world_dir, rel, plain)) as im:
-            cell = _cover(im.convert("RGB"), CELL)
+        cell = _cover(_load(world_dir, rel, plain, "RGB"), CELL)
         sheet.paste(cell, ((i % cols) * CELL[0], (i // cols) * CELL[1]))
     return sheet
 
@@ -123,8 +133,7 @@ def background_collage(sources: list[str], world_dir: Path, plain: bool = False)
 def sprite_collage(sources: list[str], world_dir: Path, plain: bool = False) -> Image.Image | None:
     figures = []
     for rel in sources:
-        with Image.open(_file(world_dir, rel, plain)) as im:
-            im = im.convert("RGBA")
+        im = _load(world_dir, rel, plain, "RGBA")
         box = im.getchannel("A").getbbox()
         if box is None:     # nothing opaque: nothing to show
             continue
@@ -146,7 +155,8 @@ def write_collages(world: dict, world_dir: Path, game: str) -> dict:
     source pictures in the order picked. A kind with nothing to show is absent, and a file an earlier run wrote for it is
     removed, so no stale collage outlives its sources."""
     out = {}
-    view = sprite_layout.checked_view(world_dir, world)      # a layout world: the pictures are the reader's checked ones
+    sprite_layout.refuse_game_local(world_dir, Path(world_dir) / game)      # a layout beside the game file is refused
+    view = sprite_layout.checked_view(world_dir, world, game=game)      # a layout world: the pictures are the reader's checked ones
     plain = view is not None                                  # opened as given: the checked paths are not stored paths
     if plain:
         world = view

@@ -301,9 +301,13 @@ def _check_world_shape(world) -> None:
             for key in ("name", "expressions"):
                 if key not in st:
                     raise SystemExit(f"character {c.get('name')!r}: a sprite set has no `{key}`")
+            if not (isinstance(st["name"], str) and st["name"]):
+                raise SystemExit(f"character {c.get('name')!r}: a sprite set has the name {st['name']!r}, not a name")
             if not isinstance(st["expressions"], dict):
                 raise SystemExit(f"character {c.get('name')!r}, set {st.get('name')!r}: `expressions` must be an object")
             for e, path in st["expressions"].items():
+                if not (isinstance(e, str) and e):
+                    raise SystemExit(f"character {c.get('name')!r}, set {st.get('name')!r}: an expression has the name {e!r}, not a name")
                 if not isinstance(path, str) or not path:
                     raise SystemExit(f"character {c.get('name')!r}, set {st.get('name')!r}: the picture of {e!r} is {path!r}, not a path")
     locations = world["locations"]
@@ -311,7 +315,7 @@ def _check_world_shape(world) -> None:
         raise SystemExit("the world file's `locations` must map each day segment to a list of objects")
 
 
-def picture_list(world: dict, world_dir: Path, unconverted: bool = False) -> list[tuple[str, str]]:
+def picture_list(world: dict, world_dir: Path, unconverted: bool = False, game: str | None = None) -> list[tuple[str, str]]:
     """[(address in the package, sha256 of the picture's bytes as the package holds them)] for every picture field of a world file,
     in address order. A packed build converts each picture that is not a WebP to a lossy WebP, so by default the hash is of those
     converted bytes (the same conversion the release command makes); `unconverted` lists the source files' bytes, as a build with
@@ -319,7 +323,7 @@ def picture_list(world: dict, world_dir: Path, unconverted: bool = False) -> lis
     are refused (by world_release.picture_slots)."""
     _check_world_shape(world)
     import sprite_layout
-    view = sprite_layout.checked_view(world_dir, world)      # a layout world: every picture path comes from the reader's checked records
+    view = sprite_layout.checked_view(world_dir, world, game=game)      # a layout world: every picture path comes from the reader's checked records
     if view is not None:
         world = view
     import world_release
@@ -357,6 +361,7 @@ def run_pictures(a) -> int:
     layout = sprite_layout.open_world(world_dir)
     if layout is not None and path.parent.resolve() == layout.folder:
         raise SystemExit(f"{path.parent} is the world's sprite folder, not a game: its world.json holds the sprite tool's settings")
+    sprite_layout.refuse_game_local(world_dir, path.parent)      # a layout beside the game file is refused
     if not path.is_file():
         raise SystemExit(f"{path} is missing: build the game first (build_world.py --world <world folder> --game {a.game})")
     try:
@@ -365,7 +370,7 @@ def run_pictures(a) -> int:
         raise SystemExit(f"{path} is not valid UTF-8 text ({e})")
     except ValueError as e:
         raise SystemExit(f"{path} is not valid JSON ({e})")
-    for address, digest in picture_list(world, world_dir, a.unconverted):
+    for address, digest in picture_list(world, world_dir, a.unconverted, game=a.game):
         print(f"{address}  {digest}", flush=True)
     return 0
 

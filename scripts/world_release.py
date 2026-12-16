@@ -1325,15 +1325,15 @@ def read_config(world_dir: Path, game_dir: Path) -> dict:
     return {}
 
 
-def check_stale(world_dir: Path, art: dict, world: dict, label: str) -> None:
+def check_stale(world_dir: Path, art: dict, world: dict, label: str, game: str | None = None) -> None:
     """Refuse a stale world file: when the art settings hold a locations block, the built world file must list every
     configured location under every day segment and carry the menu background and thumbnail, as the builder's own
     mapping gives them. For a world of the shared sprite layout the world file's sprite sets must also be the ones the
-    reader gives from the sprite folder's records, every picture checked again."""
+    reader gives from the sprite folder's records, every picture checked again (`game` is the game the world file belongs to)."""
     if (art or {}).get("shared_layout"):
         import sprite_layout
         try:
-            view = sprite_layout.checked_view(art["shared_layout"], world)     # the folder that supplied the art view
+            view = sprite_layout.checked_view(art["shared_layout"], world, game=game)     # the world folder that supplied the art view
         except SystemExit as e:        # a sprite folder record or picture that fails the reader's checks
             raise ReleaseError(f"{label}: the sprite folder fails the reader's checks, so no sprite of the world file can be shipped: {e}")
         stale = [c.get("cardId") for c, v in zip(world.get("characters", []), view.get("characters", []))
@@ -1526,11 +1526,15 @@ def build_release(world_dir, content, pictures, tag=None, now=None, characters=N
     game_dir = world_path.parent
     game = game_dir.name
     config = read_config(world_dir, game_dir)
-    import audit_world
+    import audit_world, sprite_layout
+    try:
+        sprite_layout.refuse_game_local(world_dir, game_dir)   # a layout beside the game file is refused: one origin for every reader
+    except SystemExit as e:
+        raise ReleaseError(str(e)) from None
     art = audit_world.read_art(world_dir, game_dir)
     label = f"{settings['contents'][content]['world_file']}" + (" (subset)" if subset else "")
     _refused(audit_world.require_export_fields, world, settings["contents"][content]["world_file"], art)
-    check_stale(world_dir, art, world, settings["contents"][content]["world_file"])  # the full block, before any subset is cut
+    check_stale(world_dir, art, world, settings["contents"][content]["world_file"], game=game)  # the full block, before any subset is cut
     src_bytes = world_path.read_bytes()  # the tracked file as it is on disk, so the digests of its reports match
     if subset:
         world = select(world_dir, world, art, characters, locations, strip=False)  # audited as cut, with the audit keys

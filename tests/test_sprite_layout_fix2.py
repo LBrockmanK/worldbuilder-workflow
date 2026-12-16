@@ -1,5 +1,7 @@
 """Quick Worlds move, Part 5, fix wave 2: one test (or more) per finding of the second review round (R19.F1 to F18), plus the faults
-found on reading the release, collage and picture-list paths again. Each fails on c84e646b for the reason the finding names."""
+found on reading the release, collage and picture-list paths again. Every test but two fails on c84e646b for the reason its finding
+names. The two exceptions only strengthen weak tests and pass on c84e646b, because the behaviour was already right there: the
+tightened archive test (R19.F17) and the changed-source release test (R19.F18, `ReleaseSource`)."""
 import copy, json, shutil, tempfile, unittest
 from pathlib import Path
 
@@ -125,9 +127,9 @@ class View(unittest.TestCase):
         draft.update(more)
         return draft
 
-    def refused(self, world, *needles):
+    def refused(self, world, *needles, game=None):
         with self.assertRaises(SystemExit) as cm:
-            sprite_layout.checked_view(self.wdir, world)
+            sprite_layout.checked_view(self.wdir, world, game=game)
         for n in needles:
             self.assertIn(n, str(cm.exception))
 
@@ -148,7 +150,7 @@ class View(unittest.TestCase):
         w = copy.deepcopy(doc)
         del w["characters"][0]["cardId"]
         w["characters"][0]["spriteSets"] = []
-        self.refused(w, "Aa", "cardId")                                 # named like a cast member: the card association is lost
+        self.refused(w, "Aa", "cardId", game="g")                       # the game's configured card `aa` lost its id: the association is lost
 
     def test_f1_the_release_check_and_the_collage_refuse_it_too(self):
         doc = self.doc()
@@ -191,7 +193,7 @@ class View(unittest.TestCase):
         decoy.parent.mkdir(parents=True)
         Image.new("RGB", (6, 6), (255, 0, 0)).save(decoy)
         out = style_collage.write_collages(doc, wdir, "g")
-        with Image.open(wdir / out["sprite"]["path"].replace("world-art", "art")) as im:
+        with Image.open(wdir / out["sprite"]["path"]) as im:
             self.assertNotEqual(im.convert("RGB").getpixel((im.width // 2, im.height // 2)), (255, 0, 0))
 
     def test_f8_the_full_body_fact_comes_from_the_layout_not_the_draft_stage(self):
@@ -214,7 +216,7 @@ class View(unittest.TestCase):
         pic.unlink()
         self.refused(doc, "castle_day.png", "missing")
 
-    def test_f10_the_stale_check_opens_the_layout_where_the_art_view_came_from(self):
+    def test_f10_a_layout_beside_the_game_file_is_refused_by_name(self):
         gdir = self.wdir / "g"
         gdir.mkdir()
         shutil.move(str(self.s.root), str(gdir / "art"))
@@ -222,13 +224,10 @@ class View(unittest.TestCase):
         block = cfg.pop("sprite_layout")
         (self.wdir / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
         (gdir / "config.json").write_text(json.dumps({"sprite_layout": block}), encoding="utf-8")
-        art = sprite_layout.read_art(self.wdir, gdir)
-        self.assertTrue(art.get("shared_layout"))
-        world = {"characters": [], "locations": {}}
-        try:
-            wr.check_stale(self.wdir, art, world, "g/world.json")
-        except wr.ReleaseError:
-            pass                                           # a named refusal is fine; a crash is not
+        with self.assertRaises(SystemExit) as cm:          # the layout settings sit in the world folder: beside a game file they are refused
+            sprite_layout.refuse_game_local(self.wdir, gdir)
+        self.assertIn("beside the game", str(cm.exception))
+        self.assertIn(str(gdir / "config.json"), str(cm.exception))
 
     def test_f11_a_malformed_characters_value_is_a_named_refusal(self):
         for bad in (None, {}, "x", [None], [3]):

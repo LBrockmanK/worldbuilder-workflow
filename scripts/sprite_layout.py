@@ -260,18 +260,73 @@ def read_art(*world_dirs) -> dict:
     return {}
 
 
-def checked_view(origin, world):
+def refuse_game_local(world_dir, game_dir) -> None:
+    """Refuse a `sprite_layout` block in a config.json beside a game file: for a layout world the block sits in the world folder's
+    config.json, so the release, the collage and the picture list read one origin. A game folder with no config.json, or one that
+    holds no block, passes, and so does the world folder itself."""
+    world_dir, game_dir = Path(world_dir).resolve(), Path(game_dir).resolve()
+    if game_dir == world_dir:
+        return
+    path = game_dir / "config.json"
+    if not path.is_file():
+        return
+    try:
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return                                  # the settings reader reports a config.json it cannot read
+    if isinstance(cfg, dict) and BLOCK in cfg:
+        _refuse(f"{path} holds the {BLOCK!r} block beside the game file: for a world of the shared sprite layout the block (and the "
+                f"sprite folder it names) sits in the world folder's config.json {world_dir / 'config.json'}, so every tool reads "
+                f"one origin. Move the block and the sprite folder to the world folder")
+
+
+def _configured_cards(layout: "Layout", game) -> dict | None:
+    """{card id: display name} of the character cards the world's config.json configures for one game; None when the game is not
+    given or the config.json names no cards or no such game (the association by configured cards is then not available)."""
+    if game is None:
+        return None
+    cfg = _read(layout.wdir / "config.json", "config.json")
+    games = cfg.get("games") if isinstance(cfg, dict) else None
+    if not (isinstance(cfg, dict) and isinstance(cfg.get("cards"), dict) and isinstance(games, dict) and game in games):
+        return None
+    import build_world
+    return {spec["id"]: spec.get("name") for spec in build_world.game_cards(cfg, game).values()
+            if isinstance(spec, dict) and spec.get("as") == "character" and isinstance(spec.get("id"), str)}
+
+
+def _check_view_shape(world: dict) -> None:
+    """The structures the checked view walks, validated by name before any traversal: a damaged field is a refusal naming it."""
+    if "characters" not in world:
+        _refuse("the world file has no `characters`: it is damaged, or it is not a built game's world.json")
+    characters = world["characters"]
+    if not isinstance(characters, list) or not all(isinstance(c, dict) for c in characters):
+        _refuse("the world file's `characters` must be a list of objects")
+    for c in characters:
+        if not isinstance(c.get("name"), str):
+            _refuse(f"a character of the world file has the `name` {c.get('name')!r}, which is not text")
+        if "spriteSets" in c and not isinstance(c["spriteSets"], list):
+            _refuse(f"the character {c['name']!r} of the world file has `spriteSets` {c['spriteSets']!r}, which is not a list")
+    if "locations" in world:
+        held = world["locations"]
+        if not isinstance(held, dict) or not all(isinstance(v, list) and all(isinstance(x, dict) for x in v) for v in held.values()):
+            _refuse("the world file's `locations` must map each day segment to a list of objects")
+
+
+def checked_view(origin, world, game=None):
     """The one view of a built world file that the release check, the style collage and the picture list read: a copy of the world
     file in which every sprite set, location and menu picture, and the full-body fact, is what the layout's records give, each
-    picture checked as the build checks it. `origin` is the folder whose config.json holds the block (the folder `read_art` opened).
-    None for a world without the block. The view refuses, naming the fact, wherever the layout should supply something and the
-    built document is all there is: it never keeps what the document holds in its place. The paths in it are relative to the world
-    folder and are opened as given.
-      - `characters` must be a list of objects; a character with a string `cardId` gets the sets of that card's character (none when
-        not in the cast); a character with no string `cardId` must hold no sprite sets and must not be named like a cast member (an
-        authored extra character is legal, a card-derived one that lost its id is not);
-      - locations, the menu background and its thumbnail come from locations.json; a missing locations.json is a refusal where the
-        document holds locations; every location picture must be there and a PNG (or the menu_image override there);
+    picture checked as the build checks it. `origin` is the world folder whose config.json holds the block (a block beside a game
+    file is refused: see `refuse_game_local`). `game` is the game the world file was built for, which gives the card identities of its
+    characters; without it the association by configured cards is not checked. None for a world without the block. The view refuses,
+    naming the fact, wherever the layout should supply something and the built document is all there is: it never keeps what the
+    document holds in its place. The paths in it are relative to the world folder and are opened as given.
+      - `characters` must be present, a list of objects with a text `name`, and a `spriteSets` that is a list when present; a character
+        with a string `cardId` gets the sets of that card's character (none when not in the cast); a character with no `cardId` must
+        hold no sprite sets, and must not be a game's configured card that lost its id (the cards are those config.json configures for
+        the game, matched by their configured name; an authored extra is never matched against the sprite records' names);
+      - `locations` must map each day segment to a list of objects; locations, the menu background and its thumbnail come from
+        locations.json; a missing locations.json is a refusal where the document holds locations, a menu background or its thumbnail;
+        every location picture must be there and a PNG (or the menu_image override there);
       - `stage` is a full-body world's, whatever the draft holds, and absent in a square world."""
     layout = open_world(origin)
     if layout is None:
@@ -279,12 +334,11 @@ def checked_view(origin, world):
     import build_world                      # the builder's list and its location mapping, imported late: it imports this module
     if not isinstance(world, dict):
         _refuse("the world file is not a JSON object")
-    characters = world.get("characters", [])
-    if not isinstance(characters, list) or not all(isinstance(c, dict) for c in characters):
-        _refuse("the world file's `characters` must be a list of objects")
+    _check_view_shape(world)
+    configured = _configured_cards(layout, game)
     view = json.loads(json.dumps(world))
-    names = {layout.character(cid)["name"]: cid for cid in layout.cast}
-    for c in view.get("characters", []):
+    with_id = {c["cardId"] for c in view["characters"] if isinstance(c.get("cardId"), str) and c["cardId"]}
+    for c in view["characters"]:
         card = c.get("cardId")
         if isinstance(card, str) and card:
             if c.get("image"):
@@ -292,18 +346,24 @@ def checked_view(origin, world):
                         f"writes an empty `image` for a card-derived character, so that picture is not one of the sprite folder's")
             c["spriteSets"] = layout.sprite_sets(card, build_world.STANDARD_EXPRESSIONS, c.get("appearance"))
             continue
-        who = c.get("name")
-        if "cardId" in c or who in names:
-            _refuse(f"the character {who!r} of the world file has no card id (`cardId` is {card!r}) although it is a card-derived "
-                    f"character, so its sprites cannot be checked against the sprite folder")
+        who = c["name"]
+        if "cardId" in c:
+            _refuse(f"the character {who!r} of the world file has the `cardId` {card!r}, which is not a card id, so its sprites cannot "
+                    f"be checked against the sprite folder")
+        lost = [cid for cid, name in (configured or {}).items() if name == who and cid not in with_id]
+        if lost:
+            _refuse(f"the character {who!r} of the world file has no card id (`cardId` is missing) although it is the character of the "
+                    f"configured card {lost[0]!r}, so its sprites cannot be checked against the sprite folder")
         if c.get("spriteSets"):
             _refuse(f"the character {who!r} of the world file has no `cardId` and carries sprite sets, which no sprite folder record gives")
     block = layout.locations()
-    held = world.get("locations")
-    holds = (isinstance(held, dict) and any(v for v in held.values())) or bool(world.get("mainMenuBackground"))
+    held = world.get("locations") or {}
+    holds = (any(v for v in held.values()) or bool(world.get("mainMenuBackground"))
+             or bool(world.get("mainMenuBackgroundThumbnail")))
     if block is None:
         if holds:
-            _refuse("the world file holds locations or a menu background, and the sprite folder has no locations.json to check them against")
+            _refuse("the world file holds locations, a menu background or its thumbnail, and the sprite folder has no locations.json "
+                    "to check them against")
     else:
         try:
             locations, menu, thumbnail = build_world.location_layout(block)
@@ -384,8 +444,10 @@ class _Set:
                         f"{expect}); restore the manifest")
 
     def nothing_locked(self) -> bool:
+        for t, block in self.drawn.items():                  # a per-type container is an object (an empty one is allowed)
+            _obj(block, f"{self.cid}: provenance.json drawn.{t}")
         return not (self.keys or self.production
-                    or any(isinstance(v, dict) and v for v in self.drawn.values())
+                    or any(self.drawn.values())
                     or any(self.crops.get(t) or self.manifest_drawn.get(t) for t in CUT_TYPES))
 
     def entry(self, key: str) -> dict:
@@ -816,9 +878,15 @@ class Layout:
         images, hashes = entry.get("input_images"), entry.get("input_sha256")
         if not (isinstance(images, list) and isinstance(hashes, list)):
             _refuse(f"{what}: the drawn {t} entry records no input pictures, so the neutral it was drawn from cannot be named")
-        if not any(_same(i, sprite) and h == digest for i, h in zip(images, hashes)):
+        named = [(sprite, digest)]                    # the neutral's sprite, or the roll its locked edit chain starts from
+        chain = want.get("edit_chain")
+        if isinstance(chain, list) and chain:
+            start = _obj(chain[0], f"{what}: the drawn {t} neutral's edit chain link")
+            named.append((_rel(start.get("file"), f"{what}: the drawn {t} neutral's edit chain roll"),
+                          _hash(start.get("sha256"), f"{what}: the drawn {t} neutral's edit chain roll sha256")))
+        if not any(_same(i, sp) and h == dg for i, h in zip(images, hashes) for sp, dg in named):
             _refuse(f"{what}: the inputs of the drawn {t} picture do not name {'the earlier' if kept else 'the locked'} drawn neutral "
-                    f"{sprite} with its hash {digest[:12]}...; draw it again from that neutral")
+                    f"{sprite} with its hash {digest[:12]}... (or the roll its edit chain starts from); draw it again from that neutral")
 
     # -- the look and the acting text ------------------------------------------------------------------------------------------
     def _look_and_prompts(self, s: _Set, keyed: dict) -> tuple[str, dict]:
@@ -832,9 +900,14 @@ class Layout:
         kept = set(_obj(neutral.get(KEPT, {}), f"{s.cid}: the neutral's {KEPT} map")) if isinstance(neutral, dict) else set()
         shown = {e: look for e, look in looks.items() if e != "neutral" and keyed[e] not in kept}
         if not shown:
-            if "neutral" not in looks:
+            if "neutral" in looks:
+                return looks["neutral"], prompts
+            # a mixed square set whose cropped expressions are all kept from an earlier neutral: the look is the locked full-body
+            # neutral's (its sprite is checked as a shipped full-body picture is)
+            if "neutral" not in s.production or "neutral" not in s.keys:
                 _refuse(f"{s.cid}: no full-body prompt of the shipped expressions is available to take the look from")
-            return looks["neutral"], prompts
+            self._check_full(s, "neutral")
+            return _parse_prompt(s.entry("neutral").get("prompt"), f"{s.cid} neutral")[0], prompts
         first = next(iter(shown))
         odd = {e for e, look in shown.items() if look != shown[first]}
         if odd:
