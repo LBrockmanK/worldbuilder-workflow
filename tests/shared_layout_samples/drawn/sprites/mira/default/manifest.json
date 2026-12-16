@@ -1,0 +1,58 @@
+{
+  "schema_version": 2,
+  "character": "mira",
+  "set": "default",
+  "keys": {
+    "neutral": "mira_default_neutral.png",
+    "happy": "mira_default_happy.png"
+  },
+  "crops": {
+    "thigh": {
+      "neutral": "thigh/mira_default_neutral_thigh.png",
+      "happy": "thigh/mira_default_happy_thigh.png"
+    },
+    "ankle": {
+      "neutral": "ankle/mira_default_neutral_ankle.png",
+      "happy": "ankle/mira_default_happy_ankle.png"
+    }
+  },
+  "no_crop": {},
+  "drawn": {
+    "chest": {
+      "neutral": "chest/drawn/mira_default_neutral_chest.png",
+      "happy": "chest/drawn/mira_default_happy_chest.png"
+    }
+  },
+  "entries": {
+    "neutral": {
+      "full": "mira_default_neutral.png",
+      "chest": {
+        "cropped": null,
+        "drawn": "chest/drawn/mira_default_neutral_chest.png"
+      },
+      "thigh": {
+        "cropped": "thigh/mira_default_neutral_thigh.png",
+        "drawn": null
+      },
+      "ankle": {
+        "cropped": "ankle/mira_default_neutral_ankle.png",
+        "drawn": null
+      }
+    },
+    "happy": {
+      "full": "mira_default_happy.png",
+      "chest": {
+        "cropped": null,
+        "drawn": "chest/drawn/mira_default_happy_chest.png"
+      },
+      "thigh": {
+        "cropped": "thigh/mira_default_happy_thigh.png",
+        "drawn": null
+      },
+      "ankle": {
+        "cropped": "ankle/mira_default_happy_ankle.png",
+        "drawn": null
+      }
+    }
+  }
+}

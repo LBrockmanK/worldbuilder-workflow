@@ -1,0 +1,283 @@
+{
+ "schema_version": 2,
+ "character": "mira",
+ "set": "default",
+ "status": "locked",
+ "updated_on": "2026-12-08",
+ "production": {
+  "neutral": {
+   "sprite": "sprites/mira/default/mira_default_neutral.png",
+   "sha256": "bc94a390affe2e7cd2e64472b99c92fbbddfe04a09a7acede167d47e6f0645e7",
+   "pose": "standing",
+   "approved_by": "Kevin",
+   "approved_on": "2026-12-08",
+   "source_roll": "diagnostics/mira/default/mira_default_neutral_candidate_b-r1.png",
+   "source_roll_sha256": "3111a116d47b8a2247f348f2e4ab9d48ffcc94be1d63f9866b32ac0df5f3c129",
+   "generator": "codex exec $imagegen via sprite.py draw, one generation, 1 attempt",
+   "mode": "fullbody",
+   "route": "codex",
+   "image_model": "not reported by Codex",
+   "attempts": 1,
+   "input_images": [
+    "references/mira/portrait.png"
+   ],
+   "input_sha256": [
+    "f9e66a77532ed0f744ac4eac3eea4dfc9f15f84aa8dd46bd34f731028b946749"
+   ],
+   "prompt": "Use case: test\nStyle: a test style\nSubject: neutral\n",
+   "post_processing": {
+    "processed_file": "diagnostics/mira/default/mira_default_neutral_candidate_b-r1_norm.png",
+    "processed_sha256": "bc94a390affe2e7cd2e64472b99c92fbbddfe04a09a7acede167d47e6f0645e7"
+   },
+   "normalisation": {
+    "record_version": 1,
+    "roll": "diagnostics/mira/default/mira_default_neutral_candidate_b-r1.png",
+    "sizing": "neutral-factor",
+    "centring": "visible-box",
+    "canvas": [
+     1152,
+     2048
+    ],
+    "figure_height": 1700,
+    "floor_row": 1990,
+    "working_width": 1152,
+    "head_width_threshold": 140,
+    "mode": "neutral",
+    "cleanup": {
+     "method": "transparent cleanup",
+     "clear_at_or_below": 24,
+     "solid_at_or_above": 232,
+     "speck_under_pixels": 64,
+     "connectivity": 8,
+     "haze_pixels_cleared": 4534,
+     "raised_to_solid_pixels": 3990,
+     "specks_dropped_pixels": 0,
+     "components_dropped": 0,
+     "components_kept": 1
+    },
+    "input": {
+     "head_top_row": 105,
+     "neck_row": 335,
+     "head_size": 230,
+     "feet_row": 1528,
+     "centre_column": 576,
+     "extent": 1424
+    },
+    "scale": 1.1938202247191012,
+    "resample_scale": 1.1938202247191012,
+    "offset": [
+     -111,
+     165
+    ],
+    "x_shift_px": 0,
+    "final": {
+     "head_top_row": 290,
+     "neck_row": 565,
+     "head_size": 275,
+     "feet_row": 1990,
+     "centre_column": 576,
+     "extent": 1701
+    },
+    "neutral_scale": null,
+    "overrides": {
+     "head_top_row": null,
+     "scale": null
+    },
+    "wide_roll": "height",
+    "face": {
+     "face": null,
+     "detector": "relaxed"
+    }
+   },
+   "superseded": [
+    {
+     "sprite": "sprites/mira/default/mira_default_neutral.png",
+     "sha256": "9a29b425834d58d3faa4bfd552735869481ca5c8fb41fe211a91e7ca1b41a4f2",
+     "pose": "standing",
+     "approved_by": "Kevin",
+     "approved_on": "2026-12-08",
+     "source_roll": "diagnostics/mira/default/mira_default_neutral_candidate_fb-r1.png",
+     "source_roll_sha256": "099410ae8480e3a01bc8e3843713a9ea63e1005a1041f86321cb045400484111",
+     "generator": "codex exec $imagegen via sprite.py draw, one generation, 1 attempt",
+     "mode": "fullbody",
+     "route": "codex",
+     "image_model": "not reported by Codex",
+     "attempts": 1,
+     "input_images": [
+      "references/mira/portrait.png"
+     ],
+     "input_sha256": [
+      "f9e66a77532ed0f744ac4eac3eea4dfc9f15f84aa8dd46bd34f731028b946749"
+     ],
+     "prompt": "Use case: test\nStyle: a test style\nSubject: neutral\n",
+     "post_processing": {
+      "processed_file": "diagnostics/mira/default/mira_default_neutral_candidate_fb-r1_norm.png",
+      "processed_sha256": "9a29b425834d58d3faa4bfd552735869481ca5c8fb41fe211a91e7ca1b41a4f2"
+     },
+     "normalisation": {
+      "record_version": 1,
+      "roll": "diagnostics/mira/default/mira_default_neutral_candidate_fb-r1.png",
+      "sizing": "neutral-factor",
+      "centring": "visible-box",
+      "canvas": [
+       1152,
+       2048
+      ],
+      "figure_height": 1700,
+      "floor_row": 1990,
+      "working_width": 1152,
+      "head_width_threshold": 140,
+      "mode": "neutral",
+      "cleanup": {
+       "method": "transparent cleanup",
+       "clear_at_or_below": 24,
+       "solid_at_or_above": 232,
+       "speck_under_pixels": 64,
+       "connectivity": 8,
+       "haze_pixels_cleared": 0,
+       "raised_to_solid_pixels": 0,
+       "specks_dropped_pixels": 0,
+       "components_dropped": 0,
+       "components_kept": 1
+      },
+      "input": {
+       "head_top_row": 100,
+       "neck_row": 320,
+       "head_size": 220,
+       "feet_row": 1459,
+       "centre_column": 576,
+       "extent": 1360
+      },
+      "scale": 1.25,
+      "resample_scale": 1.25,
+      "offset": [
+       -143,
+       166
+      ],
+      "x_shift_px": 0,
+      "final": {
+       "head_top_row": 291,
+       "neck_row": 566,
+       "head_size": 275,
+       "feet_row": 1990,
+       "centre_column": 576,
+       "extent": 1700
+      },
+      "neutral_scale": null,
+      "overrides": {
+       "head_top_row": null,
+       "scale": null
+      },
+      "wide_roll": "height",
+      "face": {
+       "face": null,
+       "detector": "relaxed"
+      }
+     }
+    }
+   ],
+   "decision": "Kevin round 4",
+   "kept_from_earlier_neutral": {
+    "happy": {
+     "source_roll": "diagnostics/mira/default/mira_default_neutral_candidate_fb-r1.png",
+     "sha256": "9a29b425834d58d3faa4bfd552735869481ca5c8fb41fe211a91e7ca1b41a4f2",
+     "position": 0
+    }
+   }
+  },
+  "happy": {
+   "sprite": "sprites/mira/default/mira_default_happy.png",
+   "sha256": "3a3e82eb5788fb744b808813e16809188cf8e5c3c5634fec58a0fb31e30fff7e",
+   "pose": "standing",
+   "approved_by": "Kevin",
+   "approved_on": "2026-12-08",
+   "source_roll": "diagnostics/mira/default/mira_default_happy_candidate_fb-r1.png",
+   "source_roll_sha256": "1e5aa1d2bbc779c1c740b796c55e36d58bcb46165a71e5ab1d00445d13d3e045",
+   "generator": "codex exec $imagegen via sprite.py draw, one generation, 1 attempt",
+   "mode": "fullbody",
+   "route": "codex",
+   "image_model": "not reported by Codex",
+   "attempts": 1,
+   "input_images": [
+    "references/mira/portrait.png",
+    "sprites/mira/default/mira_default_neutral.png"
+   ],
+   "input_sha256": [
+    "f9e66a77532ed0f744ac4eac3eea4dfc9f15f84aa8dd46bd34f731028b946749",
+    "9a29b425834d58d3faa4bfd552735869481ca5c8fb41fe211a91e7ca1b41a4f2"
+   ],
+   "prompt": "Use case: test\nStyle: a test style\nSubject: happy\n",
+   "post_processing": {
+    "processed_file": "diagnostics/mira/default/mira_default_happy_candidate_fb-r1_norm.png",
+    "processed_sha256": "3a3e82eb5788fb744b808813e16809188cf8e5c3c5634fec58a0fb31e30fff7e"
+   },
+   "normalisation": {
+    "record_version": 1,
+    "roll": "diagnostics/mira/default/mira_default_happy_candidate_fb-r1.png",
+    "sizing": "neutral-factor",
+    "centring": "visible-box",
+    "canvas": [
+     1152,
+     2048
+    ],
+    "figure_height": 1700,
+    "floor_row": 1990,
+    "working_width": 1152,
+    "head_width_threshold": 140,
+    "mode": "expression",
+    "cleanup": {
+     "method": "transparent cleanup",
+     "clear_at_or_below": 24,
+     "solid_at_or_above": 232,
+     "speck_under_pixels": 64,
+     "connectivity": 8,
+     "haze_pixels_cleared": 3828,
+     "raised_to_solid_pixels": 3854,
+     "specks_dropped_pixels": 0,
+     "components_dropped": 0,
+     "components_kept": 1
+    },
+    "input": {
+     "head_top_row": 100,
+     "neck_row": 320,
+     "head_size": 220,
+     "feet_row": 1458,
+     "centre_column": 576,
+     "extent": 1359
+    },
+    "scale": 1.25,
+    "resample_scale": 1.25,
+    "offset": [
+     -143,
+     167
+    ],
+    "x_shift_px": 0,
+    "final": {
+     "head_top_row": 292,
+     "neck_row": 567,
+     "head_size": 275,
+     "feet_row": 1990,
+     "centre_column": 576,
+     "extent": 1699
+    },
+    "neutral_scale": 1.25,
+    "overrides": {
+     "head_top_row": null,
+     "scale": null
+    },
+    "wide_roll": "height",
+    "neutral": {
+     "record": "diagnostics/mira/default/mira_default_neutral_candidate_fb-r1_norm.norm.json",
+     "digest": "ac5511b717c35d82d1aa6349ccb3dbdda4910122443e74944dee4a078af814a1"
+    },
+    "face": {
+     "neutral_face": null,
+     "face": null,
+     "detector": "relaxed",
+     "status": "unmeasured",
+     "ratio": null
+    }
+   }
+  }
+ }
+}

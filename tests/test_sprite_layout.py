@@ -1,0 +1,567 @@
+"""Quick Worlds move, Part 5: the plugin reads the shared sprite tool's layout with a reader of its own (`sprite_layout.py`).
+
+Every sprite folder here is written by tests/shared_layout_fixture.py in the shapes the shared tool's README documents: the
+set's manifest and provenance records, the character record and world.json. The reader imports nothing of the shared tool.
+The tests cover: the config.json block and the refusal beside an art.json; the sets, look text, expression prompts, stage and
+locations the build gets (the same as the old reader gives for the same data); the shipped source of each type and the
+per-character override; each pre-ship check, which stops the build; and malformed records, which fail with a clear message and
+never a traceback."""
+import copy, json, subprocess, sys, tempfile, unittest
+from pathlib import Path
+
+import fixture
+import shared_layout_fixture as sf
+
+import build_world, fullbody_build, sprite_layout
+
+EXPRS = list(sf.EXPRESSIONS)
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.root = Path(t.name)
+
+    def world(self, block_settings=None, **kw):
+        """A fresh world folder (a test may build several); `self.wdir` and `self.s` are the latest."""
+        self.count = getattr(self, "count", 0) + 1
+        self.wdir, self.s = sf.make_world(self.root, name=f"w{self.count}", block_settings=block_settings, **kw)
+        return self.wdir
+
+    def layout(self):
+        layout = sprite_layout.open_world(self.wdir)
+        self.assertIsNotNone(layout)
+        return layout
+
+    def sets(self, identity=None, cid="aa"):
+        return self.layout().sprite_sets(cid, EXPRS, identity)
+
+    def refused(self, *needles, identity=None):
+        with self.assertRaises(SystemExit) as cm:
+            self.sets(identity)
+        text = str(cm.exception)
+        for n in needles:
+            self.assertIn(n, text)
+        return text
+
+
+class Selection(Case):
+    def test_a_world_without_the_block_is_read_by_the_old_reader(self):
+        self.world()
+        cfg = json.loads((self.wdir / "config.json").read_text(encoding="utf-8"))
+        del cfg["sprite_layout"]
+        self.assertIsNone(sprite_layout.open_world(self.wdir, cfg))
+        self.assertIsNone(sprite_layout.open_world(self.root))            # no config.json at all
+
+    def test_a_world_with_the_block_and_an_art_json_is_refused(self):
+        self.world(with_art_json=True)
+        with self.assertRaises(SystemExit) as cm:
+            sprite_layout.open_world(self.wdir)
+        self.assertIn("art.json", str(cm.exception))
+        self.assertIn("sprite_layout", str(cm.exception))
+
+    def test_the_block_is_checked(self):
+        self.world()
+        base = json.loads((self.wdir / "config.json").read_text(encoding="utf-8"))
+        for bad, needle in (({"sprite_type": "full_body"}, "folder"),
+                            ({"folder": "art", "bust_source": "crops"}, "bust_source"),
+                            ({"folder": "/abs"}, "absolute"),
+                            ({"folder": "../out"}, "outside"),
+                            ({"folder": "art", "shipped": {"full": "cropped"}}, "full"),
+                            ({"folder": "art", "shipped": {"chest": "sideways"}}, "sideways"),
+                            ({"folder": "art", "shipped": {"thigh": "backdrop"}}, "backdrop"),
+                            ({"folder": "art", "characters": {"aa": {"shipped": {"x": "drawn"}}}}, "x"),
+                            ({"folder": "art", "fullbody": {"bust_source": "crops"}}, "bust_source"),
+                            ({"folder": "art", "sprite_type": "tall"}, "sprite_type"),
+                            ("text", "object")):
+            cfg = {**base, "sprite_layout": bad}
+            with self.assertRaises(SystemExit, msg=str(bad)) as cm:
+                sprite_layout.open_world(self.wdir, cfg)
+            self.assertIn(needle, str(cm.exception), str(bad))
+
+    def test_a_sprite_folder_without_world_json_or_with_a_bad_one_is_a_named_refusal(self):
+        self.world()
+        w = self.s.root / "world.json"
+        for text, needle in (("{ not json", "world.json"), ("[]", "object"), (json.dumps({"schema_version": 1}), "schema_version"),
+                             (json.dumps({"schema_version": 2, "data_root": "/abs"}), "data_root"),
+                             (json.dumps({"schema_version": 2, "cast": "aa"}), "cast"),
+                             (json.dumps({"schema_version": 2, "cast": ["../x"]}), "cast")):
+            w.write_text(text, encoding="utf-8")
+            with self.assertRaises(SystemExit, msg=text) as cm:
+                sprite_layout.open_world(self.wdir)
+            self.assertIn(needle, str(cm.exception), text)
+        w.unlink()
+        with self.assertRaises(SystemExit) as cm:
+            sprite_layout.open_world(self.wdir)
+        self.assertIn("world.json", str(cm.exception))
+
+    def test_the_reader_imports_nothing_of_the_shared_tool_and_needs_only_json_and_hashlib(self):
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import sprite_layout; "
+                "bad = [m for m in sys.modules if m.split('.')[0] in ('sprite_tool', 'numpy', 'scipy', 'cv2', 'PIL')]; "
+                "print(bad); sys.exit(1 if bad else 0)")
+        p = subprocess.run([sys.executable, "-I", "-c", code, str(SCRIPTS)], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr[-300:])
+        source = (SCRIPTS / "sprite_layout.py").read_text(encoding="utf-8")
+        self.assertNotIn("sprite_tool", source.replace("shared sprite tool", ""))
+
+    def test_the_expression_list_is_the_builders(self):
+        self.assertEqual([k.replace("-", "_") for k in sprite_layout.STANDARD_19], build_world.STANDARD_EXPRESSIONS)
+
+
+class ArtView(Case):
+    def test_the_art_view_gives_the_settings_the_old_art_json_gave(self):
+        self.world(scale={"source": "tall", "proposed": 1.05, "corrected": 0.97},
+                   block_settings={"fullbody": {"stage": {"spriteShape": "tall"}, "framing_names": {"thigh": "knee"},
+                                                "appearance_replacements": {"a": "b"}}})
+        art = self.layout().art()
+        self.assertEqual(art["sprite_type"], "full_body")
+        self.assertTrue(fullbody_build.is_full_body(art))
+        self.assertEqual(art["characters"]["aa"]["identity"], fixture.IDENTITY)
+        self.assertEqual(fullbody_build.character_scale(art["characters"]["aa"]), 0.97)
+        self.assertEqual(art["fullbody"]["framing_names"], {"thigh": "knee"})
+        self.assertEqual(fullbody_build.stage_for(art, [("Aa", art["characters"]["aa"])])["spriteShape"], "tall")
+        fullbody_build.check_settings(art)            # no bust_source in a layout world: the shipped sources are the setting
+        self.assertNotIn("locations", art)
+
+    def test_a_stage_override_outside_the_five_keys_is_refused(self):
+        self.world(block_settings={"fullbody": {"stage": {"characters": {}}}})
+        art = self.layout().art()
+        with self.assertRaises(SystemExit):
+            fullbody_build.check_settings(art)
+
+    def test_locations_come_from_locations_json_and_the_pictures_from_the_sprite_folder(self):
+        self.world(locations=True)
+        art = self.layout().art()
+        block = art["locations"]
+        self.assertEqual(sorted(block["entries"]), ["castle", "garden"])
+        layout, menu, thumb = build_world.location_layout(block)
+        self.assertEqual(layout["Morning"][0], {"name": "castle_morning", "url": "art/backgrounds/castle_day.png", "prompt": "A stone castle on a hill."})
+        self.assertEqual((menu, thumb), ("art/backgrounds/castle_day.png", "art/backgrounds/menu_thumbnail.png"))
+        draft, report = {}, []
+        build_world.fill_locations(self.wdir, art, draft, report)
+        self.assertEqual(draft["mainMenuBackground"], "art/backgrounds/castle_day.png")
+        self.assertEqual(draft["locations"]["Evening"][1]["url"], "art/backgrounds/garden_night.png")
+
+    def test_a_missing_location_picture_is_named(self):
+        self.world(locations=True)
+        (self.s.root / "backgrounds" / "garden_night.png").unlink()
+        with self.assertRaises(SystemExit) as cm:
+            build_world.fill_locations(self.wdir, self.layout().art(), {}, [])
+        self.assertIn("art/backgrounds/garden_night.png", str(cm.exception))
+
+    def test_a_locations_file_with_a_variant_that_serves_no_segments_is_refused(self):
+        self.world(locations=True)
+        data = json.loads((self.s.root / "locations.json").read_text(encoding="utf-8"))
+        del data["variants"]["night"]["segments"]
+        (self.s.root / "locations.json").write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaises(SystemExit) as cm:
+            self.layout().art()
+        self.assertIn("segments", str(cm.exception))
+        (self.s.root / "locations.json").write_text("[1]", encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            self.layout().art()
+
+    def test_read_art_reads_the_block_world_and_the_old_world(self):
+        self.world(locations=True)
+        art = sprite_layout.read_art(self.wdir, self.wdir / "g")
+        self.assertEqual(art["sprite_type"], "full_body")
+        self.assertIn("locations", art)
+        old = fixture.make_world(self.root, name="old")
+        self.assertIn("locations", sprite_layout.read_art(old))
+        self.assertEqual(sprite_layout.read_art(self.root / "nowhere"), {})
+
+    def test_the_style_folder_is_inside_the_sprite_folder(self):
+        self.world()
+        self.assertEqual(self.layout().style_folder, "art/style")
+        self.world(folder="world-art/sprites")
+        self.assertEqual(self.layout().style_folder, "world-art/sprites/style")
+
+
+class Sets(Case):
+    def test_the_default_set_is_the_chest_set_and_a_version_set_follows_for_each_other_type(self):
+        self.world()
+        sets = self.sets()
+        self.assertEqual([s["name"] for s in sets], ["default", "default--thigh", "default--ankle", "default--full"])
+        bust = sets[0]
+        self.assertEqual((bust["framing"], "versionOf" in bust), ("bust", False))
+        self.assertEqual(list(bust["expressions"]), EXPRS)
+        self.assertEqual(bust["expressions"]["happy"], "art/sprites/aa/fullbody/chest/aa_fullbody_happy_chest.png")
+        self.assertEqual(bust["baseImage"], bust["expressions"]["neutral"])
+        self.assertEqual(bust["appearance"], fixture.LOOK)
+        self.assertEqual(bust["expressionPrompts"]["neutral"], fixture.NEUTRAL_ACTING)
+        self.assertEqual(bust["expressionPrompts"]["sad"], fixture.acting_for("sad"))      # the stay sentence is not part of it
+        for s in sets[1:]:
+            self.assertEqual((s["versionOf"], s["appearance"]), ("default", fixture.LOOK))
+            self.assertEqual(s["expressionPrompts"], bust["expressionPrompts"])
+        self.assertEqual(sets[1]["expressions"]["sad"], "art/sprites/aa/fullbody/thigh/aa_fullbody_sad_thigh.png")
+        self.assertEqual(sets[2]["expressions"]["sad"], "art/sprites/aa/fullbody/ankle/aa_fullbody_sad_ankle.png")
+        self.assertEqual(sets[3]["expressions"]["sad"], "art/sprites/aa/fullbody/aa_fullbody_sad.png")
+        self.assertEqual([s["framing"] for s in sets], ["bust", "thigh", "ankle", "full"])
+
+    def test_the_framing_names_setting_is_used(self):
+        self.world(block_settings={"fullbody": {"framing_names": {"thigh": "knee"}}})
+        self.assertEqual([s["framing"] for s in self.sets()], ["bust", "knee", "ankle", "full"])
+
+    def test_the_same_data_in_both_layouts_gives_the_same_sets_and_stage(self):
+        """One fixture character built both ways: the old reader (art.json, prompt records, normalisation records, crops) and
+        the new one (the shared layout's records). Pictures differ by path; everything else must be equal."""
+        old_root = self.root / "old"
+        old_root.mkdir()
+        old = fixture.make_world(old_root, with_locations=False)
+        made = fixture.make_full_body_character(old, "aa", EXPRS)
+        art_char = {"name": "Aa", "identity": fixture.IDENTITY, "neutral": made["neutral"],
+                    "scale": {"source": "tall", "proposed": 1.05, "corrected": 0.97}}
+        art = {"sprite_type": "full_body", "characters": {"aa": art_char}, "fullbody": {"bust_source": "crops"}}
+        from unittest import mock
+        with mock.patch.object(build_world, "STANDARD_EXPRESSIONS", EXPRS):
+            old_sets = build_world.sprite_sets(old, "aa", art_char, art)
+        self.world(scale={"source": "tall", "proposed": 1.05, "corrected": 0.97})
+        new_sets = self.sets()
+        shape = lambda sets: [{k: (sorted(v) if k == "expressions" else v) for k, v in s.items() if k != "baseImage"} for s in sets]
+        self.assertEqual(shape(new_sets), shape(old_sets))
+        self.assertEqual(fullbody_build.stage_for(self.layout().art(), [("Aa", self.layout().art()["characters"]["aa"])]),
+                         fullbody_build.stage_for(art, [("Aa", art_char)]))
+        for n in new_sets:                                         # each key has its own picture
+            for e in EXPRS:
+                self.assertIn(f"_{e}", Path(n["expressions"][e]).name)
+
+    def test_the_game_s_identity_line_is_the_appearance_of_a_drawn_chest_set(self):
+        self.world(chest="drawn")
+        sets = self.sets(identity="a rewritten line")
+        self.assertEqual(sets[0]["appearance"], "a rewritten line")
+        self.assertNotIn("expressionPrompts", sets[0])
+        self.assertEqual(sets[1]["appearance"], fixture.LOOK)           # the version sets carry the look as drawn
+
+    def test_a_character_that_is_not_in_the_cast_or_has_no_locked_set_has_no_sprite_sets(self):
+        self.world()
+        self.assertEqual(self.sets(cid="zz"), [])
+        (self.s.set_dir / "manifest.json").unlink()
+        self.assertEqual(self.sets(), [])
+
+    def test_a_set_with_an_expression_not_locked_ships_no_sprite_set_yet(self):
+        self.world()
+        self.s.edit_manifest(lambda m: m["keys"].pop("sad"))
+        self.assertEqual(self.sets(), [])
+
+    def test_a_set_with_variants_or_several_sets_is_refused_unless_the_block_names_the_set(self):
+        self.world()
+        self.s.character["sets"]["second"] = {"outfit": "x", "variants": []}
+        self.s.write()
+        self.refused("sets", "set")
+        self.world(block_settings={"characters": {"aa": {"set": "fullbody"}}})
+        self.s.character["sets"]["second"] = {"outfit": "x", "variants": []}
+        self.s.write()
+        self.assertEqual(len(self.sets()), 4)
+        self.world()
+        self.s.character["sets"]["fullbody"]["variants"] = ["night"]
+        self.s.write()
+        self.refused("variants")
+
+
+class Sources(Case):
+    def test_a_type_with_one_locked_source_ships_it_and_a_drawn_chest_is_read_from_the_drawn_folder(self):
+        self.world(chest="drawn")
+        bust = self.sets()[0]
+        self.assertEqual(bust["expressions"]["sad"], "art/sprites/aa/fullbody/chest/drawn/aa_fullbody_sad_chest.png")
+        self.assertEqual(bust["appearance"], fixture.IDENTITY)
+
+    def test_with_both_sources_locked_the_setting_picks_one_and_no_setting_is_refused(self):
+        self.world(chest="both")
+        self.refused("chest", "cropped", "drawn")
+        for source, folder in (("cropped", "chest"), ("drawn", "chest/drawn")):
+            self.world(chest="both", block_settings={"shipped": {"chest": source}})
+            self.assertIn(f"/{folder}/aa_fullbody_sad_chest.png", self.sets()[0]["expressions"]["sad"])
+
+    def test_the_worlds_shipped_sources_setting_is_used_when_the_block_names_none(self):
+        self.world(chest="both")
+        self.s.world["shipped_sources"] = {"chest": "drawn"}
+        self.s.write()
+        self.assertIn("/chest/drawn/", self.sets()[0]["expressions"]["sad"])
+
+    def test_a_per_character_override_wins_over_the_world_setting(self):
+        self.world(chest="both", block_settings={"shipped": {"chest": "cropped"}, "characters": {"aa": {"shipped": {"chest": "drawn"}}}})
+        self.assertIn("/chest/drawn/", self.sets()[0]["expressions"]["sad"])
+
+    def test_the_backdrop_picture_ships_where_the_setting_names_it_and_is_read_from_its_provenance_entry(self):
+        self.world(chest="backdrop", block_settings={"characters": {"aa": {"shipped": {"chest": "backdrop"}}}})
+        bust = self.sets()[0]
+        self.assertEqual(bust["expressions"]["sad"], "art/sprites/aa/fullbody/chest/backdrop/aa_fullbody_sad_chest.png")
+        self.assertEqual(bust["appearance"], fixture.LOOK)                 # the backdrop is a cut of the full-body picture
+        self.world(chest="backdrop", block_settings={"shipped": {"chest": "cropped"}})        # no backdrop setting: the crop ships
+        self.assertEqual(self.sets()[0]["expressions"]["sad"], "art/sprites/aa/fullbody/chest/aa_fullbody_sad_chest.png")
+
+    def test_a_backdrop_that_the_records_do_not_hold_is_refused(self):
+        self.world(chest="cropped", block_settings={"shipped": {"chest": "backdrop"}})
+        self.refused("backdrop", "neutral")
+
+    def test_a_type_the_world_does_not_ship_is_not_a_set_and_the_chest_type_is_needed(self):
+        self.world(types=("full", "chest", "ankle"))
+        self.assertEqual([s["name"] for s in self.sets()], ["default", "default--ankle", "default--full"])
+        self.world(types=("full", "thigh"))
+        self.refused("chest")
+
+    def test_a_square_world_ships_the_default_set_only(self):
+        self.world(chest="drawn", types=("full", "chest"))
+        cfg = json.loads((self.wdir / "config.json").read_text(encoding="utf-8"))
+        del cfg["sprite_layout"]["sprite_type"]
+        (self.wdir / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        sets = self.sets()
+        self.assertEqual([s["name"] for s in sets], ["default"])
+        self.assertNotIn("sprite_type", self.layout().art())
+
+    def test_a_square_world_with_drawn_sprites_only_needs_no_full_body_sprite(self):
+        self.world(chest="drawn", types=("full", "chest"))
+        self.s.prov["production"].clear()
+        self.s.manifest["keys"].clear()
+        self.s.write()
+        cfg = json.loads((self.wdir / "config.json").read_text(encoding="utf-8"))
+        del cfg["sprite_layout"]["sprite_type"]
+        (self.wdir / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        sets = self.sets()
+        self.assertEqual([s["name"] for s in sets], ["default"])
+        self.assertEqual(list(sets[0]["expressions"]), EXPRS)
+
+
+class Checks(Case):
+    """Each pre-ship check stops the build and names the picture."""
+
+    def test_the_clean_fixture_passes_every_check(self):
+        self.world(sizes={"happy": 0.96})
+        self.assertEqual(len(self.sets()), 4)
+
+    def test_a_picture_whose_hash_differs_from_its_provenance_record_stops_the_build(self):
+        for rel, needle in (("sprites/aa/fullbody/aa_fullbody_sad.png", "sad"),
+                            ("sprites/aa/fullbody/thigh/aa_fullbody_sad_thigh.png", "thigh"),
+                            ("sprites/aa/fullbody/chest/aa_fullbody_neutral_chest.png", "chest")):
+            self.world()
+            self.s.picture(rel)
+            self.refused("hash", needle)
+
+    def test_a_drawn_and_a_backdrop_picture_are_checked_too(self):
+        self.world(chest="drawn")
+        self.s.picture("sprites/aa/fullbody/chest/drawn/aa_fullbody_happy_chest.png")
+        self.refused("hash", "happy")
+        self.world(chest="backdrop", block_settings={"shipped": {"chest": "backdrop"}})
+        self.s.picture("sprites/aa/fullbody/chest/backdrop/aa_fullbody_happy_chest.png")
+        self.refused("hash", "happy")
+
+    def test_a_backdrop_made_from_another_chest_crop_stops_the_build(self):
+        self.world(chest="backdrop", block_settings={"shipped": {"chest": "backdrop"}})
+        self.s.edit_prov(lambda p: p["production"]["happy"]["backdrop"].update(source_sha256="f" * 64))
+        self.refused("backdrop", "chest crop")
+
+    def test_a_missing_picture_file_is_named(self):
+        self.world()
+        (self.s.set_dir / "aa_fullbody_sad.png").unlink()
+        self.refused("missing", "sad")
+
+    def test_a_manifest_and_a_provenance_record_that_name_different_files_stop_the_build(self):
+        self.world()
+        self.s.edit_manifest(lambda m: m["keys"].update(sad="aa_fullbody_happy.png"))
+        self.refused("manifest", "provenance", "sad")
+        self.world()
+        self.s.edit_manifest(lambda m: m["crops"]["thigh"].update(sad="thigh/aa_fullbody_happy_thigh.png"))
+        self.refused("manifest", "provenance", "sad")
+        self.world(chest="drawn")
+        self.s.edit_manifest(lambda m: m["drawn"]["chest"].update(sad="chest/drawn/aa_fullbody_happy_chest.png"))
+        self.refused("manifest", "provenance", "sad")
+
+    def test_a_normalisation_record_that_names_another_roll_stops_the_build(self):
+        self.world()
+        self.s.edit_prov(lambda p: p["production"]["sad"]["normalisation"].update(roll=self.s.roll("sad", "other")))
+        self.refused("roll", "sad")
+
+    def test_an_edited_sprite_is_normalised_from_the_last_file_of_its_edit_chain(self):
+        self.world()
+        edited = self.s.roll("sad", "edit")[:-len(".png")] + "_edited.png"
+        self.s.edit_prov(lambda p: p["production"]["sad"].update(edit_chain=[{"file": self.s.roll("sad")}, {"file": edited}]))
+        self.refused("roll", "sad")                                  # the record still names the unedited roll
+        self.s.edit_prov(lambda p: p["production"]["sad"]["normalisation"].update(roll=edited))
+        self.assertEqual(len(self.sets()), 4)
+
+    def test_an_expression_sized_from_a_neutral_that_is_not_the_locked_one_stops_the_build(self):
+        self.world()
+        self.s.edit_prov(lambda p: p["production"]["sad"]["normalisation"]["neutral"].update(record=self.s.record("neutral", "b")))
+        self.refused("neutral", "sad")
+        self.world()
+        self.s.edit_prov(lambda p: p["production"]["sad"]["normalisation"]["neutral"].update(digest="d" * 64))
+        self.refused("neutral", "sad")
+        self.world()
+        self.s.edit_prov(lambda p: p["production"]["sad"]["normalisation"].pop("neutral"))
+        self.refused("neutral", "sad")
+
+    def test_a_set_size_changed_after_the_picture_was_locked_stops_the_build(self):
+        self.world(sizes={"happy": 0.96})
+        self.s.character["sets"]["fullbody"]["picture_sizes"]["happy"] = 0.9                  # the set's size now
+        self.s.write()
+        self.refused("size", "happy")
+        self.world(sizes={"happy": 0.96})
+        del self.s.character["sets"]["fullbody"]["picture_sizes"]                              # the set names none now
+        self.s.write()
+        self.refused("size", "happy")
+        self.world()
+        self.s.character["sets"]["fullbody"]["picture_sizes"] = {"sad": 1.0}                    # the record carries none
+        self.s.write()
+        self.refused("size", "sad")
+        self.world(sizes={"happy": 0.96})
+        self.s.edit_prov(lambda p: p["production"]["happy"]["normalisation"].pop("picture_size"))
+        self.refused("size", "happy")
+
+    def test_a_neutral_that_carries_a_size_stops_the_build(self):
+        self.world()
+        self.s.edit_prov(lambda p: p["production"]["neutral"]["normalisation"].update(picture_size=0.9))
+        self.refused("size", "neutral")
+
+
+class KeptNeutral(Case):
+    """An expression kept from an earlier neutral: the three tests Plan amendment 1 lists for the neutral check."""
+
+    def kept_world(self, drawn=False, **kw):
+        self.world(chest="drawn" if drawn else "cropped", **kw)
+        self.earlier = self.s.replace_neutral(drawn=drawn, keep=("happy",))
+        self.s.write()
+
+    def test_a_key_in_the_map_built_from_its_mapped_earlier_neutral_passes(self):
+        self.kept_world()
+        self.assertEqual(len(self.sets()), 4)
+
+    def test_the_same_key_built_from_an_unrelated_neutral_stops_the_build(self):
+        self.kept_world()
+        self.s.edit_prov(lambda p: p["production"]["happy"]["normalisation"]["neutral"].update(record=self.s.record("neutral", "zz")))
+        self.refused("neutral", "happy")
+        self.kept_world()
+        self.s.edit_prov(lambda p: p["production"]["happy"]["normalisation"]["neutral"].update(digest=sf.digest(sf.OTHER_FINAL)))
+        self.refused("neutral", "happy")            # the current neutral's measure is not the earlier neutral's
+
+    def test_a_key_outside_the_map_built_from_an_earlier_neutral_stops_the_build(self):
+        self.kept_world()
+        earlier = {"record": self.s.record("neutral"), "digest": sf.digest(sf.FINAL)}
+        self.s.edit_prov(lambda p: p["production"]["sad"]["normalisation"].update(neutral=earlier))
+        self.refused("neutral", "sad")
+
+    def test_a_map_value_that_names_no_replaced_entry_stops_the_build(self):
+        self.kept_world()
+        self.s.edit_prov(lambda p: p["production"]["neutral"]["kept_from_earlier_neutral"]["happy"].update(position=3))
+        self.refused("happy", "earlier")
+        self.kept_world()
+        self.s.edit_prov(lambda p: p["production"]["neutral"]["kept_from_earlier_neutral"]["happy"].update(sha256="e" * 64))
+        self.refused("happy", "earlier")
+
+    def test_a_kept_roll_is_left_out_of_the_look_comparison(self):
+        self.kept_world()
+        acting = fixture.acting_for("happy")
+        self.s.edit_prov(lambda p: p["production"]["happy"].update(prompt=fixture.prompt_record("an earlier style. a tall woman.", acting, "happy")))
+        sets = self.sets()
+        self.assertEqual(sets[1]["appearance"], fixture.LOOK)               # sad's look, the neutral's: happy is left out
+        self.assertEqual(sets[1]["expressionPrompts"]["happy"], acting)     # its own acting text still ships
+
+    def test_a_drawn_expression_must_name_the_drawn_neutral_among_its_inputs(self):
+        self.world(chest="drawn")
+        self.assertEqual(len(self.sets()), 4)
+        self.s.edit_prov(lambda p: p["drawn"]["chest"]["sad"].update(input_sha256=["9" * 64]))
+        self.refused("neutral", "sad")
+        self.world(chest="drawn")
+        self.s.edit_prov(lambda p: p["drawn"]["chest"]["sad"].update(input_images=[], input_sha256=[]))
+        self.refused("neutral", "sad")
+        self.world(chest="drawn")
+        self.s.edit_prov(lambda p: p["drawn"]["chest"]["sad"].update(input_images=[p["drawn"]["chest"]["happy"]["sprite"]]))
+        self.refused("neutral", "sad")
+
+    def test_a_kept_drawn_expression_names_its_earlier_drawn_neutral_and_no_other(self):
+        self.kept_world(drawn=True)
+        self.assertEqual(len(self.sets()), 4)                                 # happy names the earlier drawn neutral's hash
+        self.s.edit_prov(lambda p: p["drawn"]["chest"]["happy"].update(input_sha256=[p["drawn"]["chest"]["neutral"]["sha256"]]))
+        self.refused("neutral", "happy")                                      # the current drawn neutral is not its neutral
+        self.kept_world(drawn=True)
+        self.s.edit_prov(lambda p: p["drawn"]["chest"]["sad"].update(input_sha256=[self.earlier["sha256"]]))
+        self.refused("neutral", "sad")                                        # a key outside the map built from the earlier one
+
+
+class Looks(Case):
+    def test_expressions_drawn_with_different_looks_are_refused(self):
+        self.world()
+        self.s.edit_prov(lambda p: p["production"]["sad"].update(prompt=fixture.prompt_record("another style. a tall woman.", fixture.acting_for("sad"), "sad")))
+        self.refused("different look preamble")
+
+    def test_a_neutral_in_another_style_ships_the_expressions_look(self):
+        self.world()
+        self.s.edit_prov(lambda p: p["production"]["neutral"].update(prompt=fixture.prompt_record("card style: glossy. a tall woman", fixture.NEUTRAL_ACTING, "neutral")))
+        for s in self.sets()[1:]:
+            self.assertEqual(s["appearance"], fixture.LOOK)
+
+    def test_a_prompt_with_no_subject_line_or_no_prompt_is_refused(self):
+        self.world()
+        self.s.edit_prov(lambda p: p["production"]["sad"].update(prompt="Subject: only the one line\n"))
+        self.refused("Pose and expression", "sad")
+        self.world()
+        self.s.edit_prov(lambda p: p["production"]["sad"].pop("prompt"))
+        self.refused("prompt", "sad")
+
+    def test_appearance_replacements_reword_the_look(self):
+        self.world(block_settings={"fullbody": {"appearance_replacements": {"inked.": "ink:"}}})
+        self.assertEqual(self.sets()[1]["appearance"], "ink: a tall woman.")
+        self.world(block_settings={"fullbody": {"appearance_replacements": {"": "x"}}})
+        self.refused("appearance_replacements")
+
+
+class Malformed(Case):
+    """A missing or malformed field fails with a clear message, never a traceback."""
+
+    def test_each_malformed_record_is_a_named_refusal(self):
+        cases = (
+            ("provenance is not JSON", lambda s: (s.set_dir / "provenance.json").write_text("{", encoding="utf-8"), "provenance.json"),
+            ("manifest is a list", lambda s: (s.set_dir / "manifest.json").write_text("[]", encoding="utf-8"), "manifest.json"),
+            ("provenance has no production", lambda s: s.edit_prov(lambda p: p.pop("production")), "production"),
+            ("an entry is not an object", lambda s: s.edit_prov(lambda p: p["production"].update(sad="x")), "sad"),
+            ("an entry has no sprite", lambda s: s.edit_prov(lambda p: p["production"]["sad"].pop("sprite")), "sprite"),
+            ("an entry has no hash", lambda s: s.edit_prov(lambda p: p["production"]["sad"].pop("sha256")), "sha256"),
+            ("a hash is not a hash", lambda s: s.edit_prov(lambda p: p["production"]["sad"].update(sha256="xyz")), "sha256"),
+            ("no normalisation record", lambda s: s.edit_prov(lambda p: p["production"]["sad"].pop("normalisation")), "normalisation"),
+            ("normalisation is text", lambda s: s.edit_prov(lambda p: p["production"]["sad"].update(normalisation="x")), "normalisation"),
+            ("no crops block", lambda s: s.edit_prov(lambda p: p["production"]["sad"].pop("crops")), "crops"),
+            ("no crop of a shipped type", lambda s: s.edit_prov(lambda p: p["production"]["sad"]["crops"].pop("thigh")), "thigh"),
+            ("the manifest lacks the keys block", lambda s: s.edit_manifest(lambda m: m.pop("keys")), "keys"),
+            ("the manifest names no crop file", lambda s: s.edit_manifest(lambda m: m["crops"]["thigh"].pop("sad")), "thigh"),
+            ("the manifest is for another character", lambda s: s.edit_manifest(lambda m: m.update(character="bb")), "character"),
+            ("the provenance is not locked", lambda s: s.edit_prov(lambda p: p.update(status="draft")), "status"),
+            ("an absolute sprite path", lambda s: s.edit_prov(lambda p: p["production"]["sad"].update(sprite="/etc/x.png")), "absolute"),
+            ("a sprite path that leaves the folder", lambda s: s.edit_prov(lambda p: p["production"]["sad"].update(sprite="../x.png")), "outside"),
+            ("a manifest path that leaves the folder", lambda s: s.edit_manifest(lambda m: m["keys"].update(sad="../../x.png")), "outside"),
+            ("the character record is missing", lambda s: (s.root / "characters" / "aa.json").unlink(), "characters"),
+            ("the character record has no identity", lambda s: (s.character.pop("identity"), s.write()), "identity"),
+            ("the character's scale is not an object", lambda s: (s.character.update(scale=3), s.write()), "scale"),
+        )
+        for label, change, needle in cases:
+            self.world()
+            change(self.s)
+            try:
+                if label.startswith("the character's scale"):
+                    self.layout().art()
+                    self.fail("no refusal: " + label)
+                self.sets()
+                self.fail("no refusal: " + label)
+            except SystemExit as e:
+                self.assertIn(needle, str(e), label)
+
+    def test_a_malformed_record_never_escapes_as_a_traceback(self):
+        """Break each field of one entry to a wrong type, one at a time: every result is SystemExit or a clean build."""
+        for field in ("sprite", "sha256", "normalisation", "crops", "prompt", "source_roll", "input_images", "post_processing"):
+            for wrong in (None, 5, [], {}, "text"):
+                self.world()
+                self.s.edit_prov(lambda p: p["production"]["happy"].update({field: wrong}))
+                try:
+                    self.sets()
+                except SystemExit:
+                    pass
+        for field in ("record", "digest"):
+            for wrong in (None, 5, [], {}):
+                self.world()
+                self.s.edit_prov(lambda p: p["production"]["happy"]["normalisation"]["neutral"].update({field: wrong}))
+                with self.assertRaises(SystemExit):
+                    self.sets()
+
+
+if __name__ == "__main__":
+    unittest.main()

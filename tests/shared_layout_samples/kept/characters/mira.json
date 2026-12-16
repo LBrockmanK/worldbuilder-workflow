@@ -1,0 +1,26 @@
+{
+  "schema_version": 2,
+  "id": "mira",
+  "name": "Mira",
+  "identity": "a tall woman with green hair",
+  "references": [
+    {
+      "picture": "references/mira/portrait.png",
+      "shows": "identity",
+      "for": "every key"
+    }
+  ],
+  "sets": {
+    "default": {
+      "outfit": "a green coat",
+      "variants": [],
+      "references": [
+        {
+          "locked": "neutral",
+          "shows": "identity and colours",
+          "for": "every key but the neutral"
+        }
+      ]
+    }
+  }
+}
