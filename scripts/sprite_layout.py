@@ -56,6 +56,7 @@ FULLBODY_KEYS = ("stage", "framing_names", "appearance_replacements")
 ALL_TYPES = ("full", "chest", "thigh", "ankle")
 CUT_TYPES = ("chest", "thigh", "ankle")                  # the sprite types cut from, or drawn beside, the full-body sprite
 SOURCES = ("cropped", "drawn", "backdrop")
+EVIDENCE_ONLY = "evidence only"                 # a character picture reference's `for` value: an input never sent to a new drawing
 KEPT = "kept_from_earlier_neutral"
 SCHEMA_VERSION = 2
 SIZINGS = ("neutral-factor", "own-height", "fit")
@@ -898,7 +899,15 @@ class Layout:
             looks[e], prompts[e] = _parse_prompt(s.entry(key).get("prompt"), f"{s.cid} {key}")
         neutral = s.production.get("neutral")
         kept = set(_obj(neutral.get(KEPT, {}), f"{s.cid}: the neutral's {KEPT} map")) if isinstance(neutral, dict) else set()
-        shown = {e: look for e, look in looks.items() if e != "neutral" and keyed[e] not in kept}
+        evidence = [r["picture"] for r in (s.character.get("references") or [])
+                    if isinstance(r, dict) and r.get("for") == EVIDENCE_ONLY and isinstance(r.get("picture"), str)]
+
+        def drawn_from_evidence(key: str) -> bool:
+            """True when the key's recorded inputs name an evidence-only picture of the character: it was drawn from an earlier
+            drawing's picture, so its look is left out of the comparison like a kept expression's."""
+            images = s.entry(key).get("input_images")
+            return isinstance(images, list) and any(_same(i, ev) for i in images for ev in evidence)
+        shown = {e: look for e, look in looks.items() if e != "neutral" and keyed[e] not in kept and not drawn_from_evidence(keyed[e])}
         if not shown:
             if "neutral" in looks:
                 return looks["neutral"], prompts

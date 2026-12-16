@@ -486,6 +486,36 @@ class Looks(Case):
         self.s.edit_prov(lambda p: p["production"]["sad"].update(prompt=fixture.prompt_record("another style. a tall woman.", fixture.acting_for("sad"), "sad")))
         self.refused("different look preamble")
 
+    def evidence_world(self, names_it=True):
+        """A Corva-shaped set: `sad` was drawn with another look preamble from an earlier neutral the character record keeps as an
+        evidence-only reference, and `sad`'s recorded inputs name that picture (or, with `names_it` false, do not)."""
+        self.world()
+        picture = "references/earlier_neutral.png"
+        self.s.character["references"] = [{"picture": picture, "shows": "the earlier neutral", "for": "evidence only"}]
+        self.s.write()
+        def change(p):
+            e = p["production"]["sad"]
+            e["prompt"] = fixture.prompt_record("another style. a tall woman.", fixture.acting_for("sad"), "sad")
+            if names_it:
+                e["input_images"] = [*e["input_images"], picture]
+                e["input_sha256"] = [*e["input_sha256"], "f" * 64]
+        self.s.edit_prov(change)
+
+    def test_a_key_whose_inputs_name_an_evidence_only_reference_is_left_out_of_the_look_comparison(self):
+        self.evidence_world()
+        sets = self.sets()
+        self.assertEqual(sets[1]["appearance"], fixture.LOOK)               # the look of the keys drawn without it
+        self.assertEqual(sets[1]["expressionPrompts"]["sad"], fixture.acting_for("sad"))
+
+    def test_a_different_look_with_no_evidence_only_input_is_still_refused(self):
+        self.evidence_world(names_it=False)
+        self.refused("different look preamble")
+        self.evidence_world()
+        self.s.character["references"][0]["for"] = "all"                  # an ordinary reference is no evidence-only input
+        self.s.write()
+        self.s.edit_prov(lambda p: p["production"]["sad"].update(prompt=fixture.prompt_record("another style. a tall woman.", fixture.acting_for("sad"), "sad")))
+        self.refused("different look preamble")
+
     def test_a_neutral_in_another_style_ships_the_expressions_look(self):
         self.world()
         self.s.edit_prov(lambda p: p["production"]["neutral"].update(prompt=fixture.prompt_record("card style: glossy. a tall woman", fixture.NEUTRAL_ACTING, "neutral")))
