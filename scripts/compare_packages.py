@@ -5,6 +5,7 @@ Usage:
                                                  [--old-plugin <plugin folder>] [--new-plugin <plugin folder>]
                                                  [--game G] [--scratch DIR] [--keep]
   python -I <plugin>/scripts/compare_packages.py archives <old archive> <new archive>
+  python -I <plugin>/scripts/compare_packages.py pictures --world <world folder> --game <game>
 
 checkouts: each side is a world folder (art in place; images are not in git) and the plugin checkout whose tools build it
   (default: the plugin this tool runs from). Neither the world folder nor the plugin is written to: for each side the tool
@@ -21,6 +22,11 @@ checkouts: each side is a world folder (art in place; images are not in git) and
 archives: compares two archive files by content: the world file with every asset reference replaced by the sha256 of the
   asset's bytes (an archive gives each asset a fresh random id), the manifest without the export time and the asset ids, and
   every asset's bytes. Same line and listing, same exit status. Neither file is written.
+pictures: prints, for one game of a built world (<world folder>/<game>/world.json), one line per picture of the package: the
+  picture's address in the package (the address the release command gives it, such as sprites/aa/default--full/happy.png) and the
+  sha256 of the bytes of the file the world file names for it, in address order, two spaces between. Two worlds that package the
+  same picture names to the same bytes print the same lines, so the diff of two lists shows each picture that was added, dropped,
+  reassigned or changed. Nothing is written. A picture the world file names and the folder lacks is a refusal naming it.
 The tool builds no archive: the release command is the only builder of the archive format.
 """
 import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile, zipfile
@@ -270,6 +276,33 @@ def run_archives(a) -> int:
     return 1 if differ else 0
 
 
+def picture_list(world: dict, world_dir: Path) -> list[tuple[str, str]]:
+    """[(address in the package, sha256 of the picture's bytes)] for every picture field of a world file, in address order. Two
+    fields that give one address the same picture count once; two different pictures at one address are refused (by
+    world_release.picture_slots)."""
+    import world_release
+    try:
+        slots = world_release.picture_slots(world, world_dir)
+    except world_release.ReleaseError as e:
+        raise SystemExit(f"the world file's pictures cannot be listed: {e}")
+    out = {}
+    for slot in slots:
+        if not (slot.path and slot.path.is_file()):
+            raise SystemExit(f"picture {slot.source} (address {slot.address}) is missing from {world_dir}")
+        out[slot.address] = world_release.sha256_file(slot.path)
+    return sorted(out.items())
+
+
+def run_pictures(a) -> int:
+    world_dir = a.world.resolve()
+    path = fullbody_build.game_folder(world_dir, a.game) / "world.json"
+    if not path.is_file():
+        raise SystemExit(f"{path} is missing: build the game first (build_world.py --world <world folder> --game {a.game})")
+    for address, digest in picture_list(json.loads(path.read_text(encoding="utf-8")), world_dir):
+        print(f"{address}  {digest}", flush=True)
+    return 0
+
+
 def run_checkouts(a) -> int:
     world_old, world_new = a.old.resolve(), a.new.resolve()
     games = games_of(world_new)
@@ -331,6 +364,10 @@ def main(argv=None) -> int:
     r.add_argument("old", type=Path)
     r.add_argument("new", type=Path)
     r.set_defaults(run=run_archives)
+    pl = sub.add_parser("pictures", help="print each picture's address in the package with the hash of its bytes, for one game")
+    pl.add_argument("--world", required=True, type=Path, metavar="WORLD_FOLDER")
+    pl.add_argument("--game", required=True)
+    pl.set_defaults(run=run_pictures)
     a = ap.parse_args(argv)
     return a.run(a)
 
