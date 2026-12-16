@@ -1328,7 +1328,19 @@ def read_config(world_dir: Path, game_dir: Path) -> dict:
 def check_stale(world_dir: Path, art: dict, world: dict, label: str) -> None:
     """Refuse a stale world file: when the art settings hold a locations block, the built world file must list every
     configured location under every day segment and carry the menu background and thumbnail, as the builder's own
-    mapping gives them."""
+    mapping gives them. For a world of the shared sprite layout the world file's sprite sets must also be the ones the
+    reader gives from the sprite folder's records, every picture checked again."""
+    if (art or {}).get("shared_layout"):
+        import sprite_layout
+        try:
+            view = sprite_layout.checked_view(world_dir, world)
+        except SystemExit as e:        # a sprite folder record or picture that fails the reader's checks
+            raise ReleaseError(f"{label}: the sprite folder fails the reader's checks, so no sprite of the world file can be shipped: {e}")
+        stale = [c.get("cardId") for c, v in zip(world.get("characters", []), view.get("characters", []))
+                 if isinstance(c, dict) and isinstance(c.get("cardId"), str) and c.get("spriteSets") != v.get("spriteSets")]
+        if stale:
+            raise ReleaseError(f"{label} is stale: the sprite sets of {stale} are not the ones the sprite folder's records give. Rebuild it "
+                               "with the world builder (build_world.py --world <world folder>) before building a release.")
     block = (art or {}).get("locations")
     if not block:
         return

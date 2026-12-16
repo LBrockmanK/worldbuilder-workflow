@@ -963,6 +963,7 @@ def verify(draft: dict, cfg: dict, raw_cards: dict, raw_lore: list[dict], game_i
             problems.append(f"character {s['name']} (card {f}): configured as a character but missing from the world file")
     if draft["availableExpressions"] != STANDARD_EXPRESSIONS:
         problems.append("availableExpressions is not the 19-expression Standard tier")
+    art = load_art(wdir, cfg) if wdir else None  # read once: the art settings do not change within the loop
     for i, c in enumerate(draft["characters"]):
         if i not in paired:  # an authored extra character, with no card to compare
             continue
@@ -977,7 +978,6 @@ def verify(draft: dict, cfg: dict, raw_cards: dict, raw_lore: list[dict], game_i
             if c.get("futureStorySeeds") != want_seeds:
                 problems.append(f"character {c['name']}: futureStorySeeds (storylines) differ from the storylines file")
         if wdir:  # the appearance line: the rewrite's line where the game's rewrite sets one, else art.json's
-            art = load_art(wdir, cfg)
             want = raw_cards[f].get(APPEARANCE_KEY) or art["characters"].get(spec["id"], {}).get("identity", "")
             if c["appearance"] != want:
                 problems.append(f"character {c['name']}: appearance differs from the rewrite or art.json line")

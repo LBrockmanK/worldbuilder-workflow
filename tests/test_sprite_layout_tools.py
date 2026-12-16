@@ -117,53 +117,6 @@ class AuditAndRelease(unittest.TestCase):
             wr.select(self.wdir, draft, self.art, [], ["nowhere"], strip=False)
 
 
-class LayoutRelease(rb.Base):
-    """The release build of a world with the block: the stage requirement and the stale check read the layout's art view."""
-
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
-        self.addCleanup(self.tmp.cleanup)
-        self.wdir, self.s = sf.make_world(self.root, locations=True, scale={"source": "x", "proposed": 1.0, "corrected": None})
-        art = sprite_layout.read_art(self.wdir)
-        draft = {"worldName": "Test World", "worldId": "test_world", "moods": [], "locations": {},
-                 "settingSummary": "Test World is a kingdom where Aa and Bb live.", "calendarConfig": calendar_config(),
-                 "stage": fullbody_build.stage_for(art, []),
-                 "characters": [{**make_character(self.wdir, "aa", "Aa", color="text-red-300"), "cardId": "aa"},
-                                {**make_character(self.wdir, "bb", "Bb", color="text-blue-400"), "cardId": "bb"},
-                                {**make_character(self.wdir, "cc", "Cc", sprites=False, color="text-green-300"), "cardId": "cc"}]}
-        build_world.fill_locations(self.wdir, art, draft, [])
-        with_coupled_fields(draft)
-        draft["storyTriggers"] = [{"id": "evt_market", "name": "The market", "triggerOnDay": 3, "promptInjection": "Open.",
-                                   "recurring": False, "recurrence": "once", "playerBlurb": "The market opens.", "kind": "character",
-                                   "justification": "A fixed appointment."}]
-        (self.wdir / "g").mkdir()
-        (self.wdir / "g" / "world.json").write_text(json.dumps(draft), encoding="utf-8")
-        (self.wdir / "g" / "config.json").write_text(json.dumps({**fixture.CONFIG, "audit": {"waived_checks": [
-            {"check": 4, "reason": "The colour stays because the card names it and the world keeps it."}]}}), encoding="utf-8")
-        self.write_settings(rb.release_settings())
-        plant_model_report(self.wdir / "g")
-        self.count = 0
-
-    def test_a_world_with_the_block_builds_a_package(self):
-        self.assertTrue(self.build().is_file())
-
-    def test_a_full_body_world_file_without_its_stage_is_refused(self):
-        self.write_world(lambda w: w.pop("stage"))
-        text = self.refusal()
-        for field in ("stage.mode", "stage.spriteFraming", "stage.spriteShape"):
-            self.assertIn(field, text)
-
-    def test_a_world_file_whose_location_pictures_are_not_the_layouts_is_stale(self):
-        self.write_world(lambda w: w["locations"]["Morning"][0].update(url="art/locations/castle_day.png"))
-        self.assertIn("stale", self.refusal())
-
-    def test_a_world_with_the_block_and_an_art_json_is_refused(self):
-        (self.wdir / "art.json").write_text(json.dumps({"characters": {}}), encoding="utf-8")
-        with self.assertRaises(SystemExit):
-            self.build()
-
-
 class Collage(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()

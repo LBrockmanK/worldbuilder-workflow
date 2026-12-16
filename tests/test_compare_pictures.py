@@ -50,7 +50,7 @@ class PictureList(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout[-800:] + p.stderr[-800:])
 
     def listing(self, wdir=None):
-        p = run("compare_packages.py", "pictures", "--world", str(wdir or self.wdir), "--game", "adv")
+        p = run("compare_packages.py", "pictures", "--world", str(wdir or self.wdir), "--game", "adv", "--unconverted")
         self.assertEqual(p.returncode, 0, p.stdout[-800:] + p.stderr[-800:])
         return dict(line.split("  ") for line in p.stdout.splitlines())
 
@@ -71,7 +71,7 @@ class PictureList(unittest.TestCase):
         self.assertEqual(lines[full_happy[0]], digest_of(self.s.set_dir / "si_fullbody_happy.png"))
         thigh = [a for a in lines if a.endswith("default--thigh/sad.png")]
         self.assertEqual(lines[thigh[0]], digest_of(self.s.set_dir / "thigh" / "si_fullbody_sad_thigh.png"))
-        p = run("compare_packages.py", "pictures", "--world", str(self.wdir), "--game", "adv")
+        p = run("compare_packages.py", "pictures", "--world", str(self.wdir), "--game", "adv", "--unconverted")
         addresses = [l.split("  ")[0] for l in p.stdout.splitlines()]
         self.assertEqual(addresses, sorted(addresses))                         # address order
 
@@ -129,7 +129,7 @@ class PictureList(unittest.TestCase):
     def test_a_world_with_two_fields_for_one_address_and_one_picture_counts_it_once(self):
         world = {"characters": [], "locations": {"Day": [{"name": "A castle", "url": "a.png"}, {"name": "A castle", "url": "a.png"}]}}
         (self.root / "a.png").write_bytes(b"x")
-        self.assertEqual(len(cp.picture_list(world, self.root)), 1)
+        self.assertEqual(len(cp.picture_list(world, self.root, unconverted=True)), 1)
 
 
 if __name__ == "__main__":

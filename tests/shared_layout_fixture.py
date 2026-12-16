@@ -86,12 +86,14 @@ class Sprites:
         return self.processed(key, label)[:-len(".png")] + ".norm.json"
 
     # -- pictures ----------------------------------------------------------------------------------------------------
-    def picture(self, rel_in_root: str) -> str:
-        """Write a distinct tiny picture at a path of the sprite folder; return its hash."""
+    def picture(self, rel_in_root: str, square: bool = False) -> str:
+        """Write a distinct tiny picture at a path of the sprite folder (square for a drawn one); return its hash."""
         self._counter += 1
         path = self.root / rel_in_root
         path.parent.mkdir(parents=True, exist_ok=True)
-        Image.new("RGB", (4 + self._counter % 7, 4 + self._counter // 7), (self._counter * 7 % 256, self._counter * 13 % 256, 90)).save(path)
+        width = 4 + self._counter % 7
+        Image.new("RGB", (width, width if square else 4 + self._counter // 7),
+                  (self._counter * 7 % 256, self._counter * 13 % 256, 90)).save(path)
         self.pictures[rel_in_root] = path
         return sha(path)
 
@@ -133,7 +135,7 @@ class Sprites:
         self.prov["production"][key] = entry
         if self.chest in ("drawn", "both") and "chest" in self.types:
             name = f"chest/drawn/{self.file_name(key, 'chest')}"
-            drawn = {"sprite": self.rel(name), "sha256": self.picture(self.rel(name)), "pose": "", "approved_by": "Kevin",
+            drawn = {"sprite": self.rel(name), "sha256": self.picture(self.rel(name), square=True), "pose": "", "approved_by": "Kevin",
                      "approved_on": "2026-12-08", "source_roll": self.roll(key, "sq"), "source_roll_sha256": "c" * 64,
                      "mode": "drawn", "route": "codex", "image_model": "not reported by Codex", "attempts": 1,
                      "input_images": [], "input_sha256": [], "prompt": f"$imagegen\nSubject: {key}\n"}
@@ -161,7 +163,7 @@ class Sprites:
         block = self.prov["drawn"]["chest"] if drawn else self.prov["production"]
         earlier = json.loads(json.dumps(block["neutral"]))
         new = json.loads(json.dumps(block["neutral"]))
-        new["sha256"] = self.picture(new["sprite"])
+        new["sha256"] = self.picture(new["sprite"], square=drawn)
         new["source_roll"] = new["source_roll"].replace("fb-r1", "b-r1").replace("sq-r1", "b-r1")
         new["decision"] = "Kevin, round 4 question 19"
         if not drawn:
@@ -182,12 +184,14 @@ class Sprites:
         return earlier
 
     # -- writing -----------------------------------------------------------------------------------------------------
-    def entries(self) -> dict:
+    def entries(self, manifest=None) -> dict:
+        """The manifest's `entries` block as the shared tool derives it from the keys, crops and drawn blocks."""
+        m = manifest or self.manifest
         out = {}
         for key in self.exprs:
-            e = {"full": self.manifest["keys"].get(key)}
+            e = {"full": m["keys"].get(key)}
             for t in ("chest", "thigh", "ankle"):
-                e[t] = {"cropped": self.manifest["crops"].get(t, {}).get(key), "drawn": self.manifest["drawn"].get(t, {}).get(key)}
+                e[t] = {"cropped": m["crops"].get(t, {}).get(key), "drawn": m["drawn"].get(t, {}).get(key)}
             out[key] = e
         return out
 
@@ -208,10 +212,14 @@ class Sprites:
         change(data)
         path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
-    def edit_manifest(self, change) -> None:
+    def edit_manifest(self, change, rederive: bool = True) -> None:
+        """Change the manifest on disk. By default `entries` is derived again from the changed indexes, as the tool writes it, so the
+        change is one fact; `rederive=False` leaves `entries` as it is (damage to the block itself, or a contradiction with it)."""
         path = self.set_dir / "manifest.json"
         data = json.loads(path.read_text(encoding="utf-8"))
         change(data)
+        if rederive:
+            data["entries"] = self.entries(data)
         path.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
 

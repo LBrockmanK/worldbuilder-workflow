@@ -13,7 +13,8 @@ The block, in config.json (a world with the block and an art.json is refused; a 
         "sprite_type": "full_body",          as art.json's: absent is a square world, which ships the default set only
         "shipped": {"chest": "drawn"},       per type (chest, thigh, ankle): which locked picture ships: "cropped", "drawn", or for
                                              chest also "backdrop". A type left out ships the source the world.json `shipped_sources`
-                                             names, else its only locked source; two locked sources and no setting is refused.
+                                             names, else each key's one locked picture of the type; a key with two locked pictures and no setting is refused.
+                                             The folder is never a game's folder (the build writes <game>/world.json).
         "set": "fullbody",                   the set the build reads, when a character holds more than one
         "characters": {"<id>": {"shipped": {...}, "set": "..."}},    per-character override of the two settings above
         "fullbody": {"stage": {...}, "framing_names": {...}, "appearance_replacements": {...}}   as art.json's `fullbody` block
@@ -41,7 +42,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
+import struct
 from pathlib import Path
 
 import fullbody_build
@@ -50,10 +53,14 @@ BLOCK = "sprite_layout"
 BLOCK_KEYS = ("folder", "sprite_type", "shipped", "set", "characters", "fullbody")
 CHARACTER_KEYS = ("shipped", "set")
 FULLBODY_KEYS = ("stage", "framing_names", "appearance_replacements")
+ALL_TYPES = ("full", "chest", "thigh", "ankle")
 CUT_TYPES = ("chest", "thigh", "ankle")                  # the sprite types cut from, or drawn beside, the full-body sprite
 SOURCES = ("cropped", "drawn", "backdrop")
 KEPT = "kept_from_earlier_neutral"
 SCHEMA_VERSION = 2
+SIZINGS = ("neutral-factor", "own-height", "fit")
+SCALE_RANGE = (0.0, 10.0)                  # a stage scale is above 0 and at most 10 (a figure scale is near 1)
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 # the world.json `expressions: {"preset": "standard-19"}` list, in the shared tool's hyphenated keys
 STANDARD_19 = ("neutral", "happy", "sad", "angry", "annoyed", "surprised", "laughing", "crying", "embarrassed", "nervous", "confident",
                "flirty", "sleepy-tired", "beaming", "blushing", "emotional", "upset", "wary", "worried-concerned")
@@ -69,13 +76,15 @@ def _refuse(message: str):
 
 def _read(path: Path, what: str):
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        data = Path(path).read_bytes()
     except FileNotFoundError:
         _refuse(f"{what}: {path} is missing")
     except OSError as e:
         _refuse(f"{what}: {path} cannot be read ({e})")
     try:
-        return json.loads(text)
+        return json.loads(data.decode("utf-8"))
+    except UnicodeDecodeError as e:
+        _refuse(f"{what}: {path} is not valid UTF-8 text ({e})")
     except ValueError as e:
         _refuse(f"{what}: {path} is not valid JSON ({e})")
 
@@ -107,6 +116,31 @@ def _rel(value, what: str) -> str:
     if ".." in parts:
         _refuse(f"{what}: {value!r} leaves its folder (outside it)")
     return "/".join(parts) or "."
+
+
+def _rgb(v) -> bool:
+    return isinstance(v, list) and len(v) == 3 and all(isinstance(c, int) and not isinstance(c, bool) and 0 <= c <= 255 for c in v)
+
+
+def _scale_number(v, what: str):
+    """A scale value: a finite number above 0 and at most 10; an overflowing or non-finite value is a named refusal."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        _refuse(f"{what} must be a number or null, not {v!r}")
+    try:
+        f = float(v)
+    except OverflowError:
+        _refuse(f"{what} is too large to be a scale")
+    if not (math.isfinite(f) and SCALE_RANGE[0] < f <= SCALE_RANGE[1]):
+        _refuse(f"{what} is {v!r}; a scale is a finite number above {SCALE_RANGE[0]:g} and at most {SCALE_RANGE[1]:g}")
+
+
+def _png_size(path: Path, what: str) -> tuple[int, int]:
+    """(width, height) from the PNG header; a file with no PNG header is a refusal."""
+    with open(path, "rb") as fh:
+        head = fh.read(24)
+    if len(head) < 24 or head[:8] != PNG_SIGNATURE or head[12:16] != b"IHDR":
+        _refuse(f"{what}: {path.name} has no PNG header, so its size cannot be read")
+    return struct.unpack(">II", head[16:24])
 
 
 def _same(a, b) -> bool:
@@ -162,6 +196,11 @@ def check_block(block) -> dict:
     if extra:
         _refuse(f"config.json {BLOCK}.fullbody has unknown key(s) {extra}; it holds {list(FULLBODY_KEYS)} (the shipped source of the "
                 f"chest set is `{BLOCK}.shipped`, not bust_source)")
+    stage = _obj(fb.get("stage", {}), f"config.json {BLOCK}.fullbody.stage")
+    bad = sorted(set(stage) - set(fullbody_build.STAGE_OVERRIDE_KEYS))
+    if bad:
+        _refuse(f"config.json {BLOCK}.fullbody.stage sets {bad}; it may set only {list(fullbody_build.STAGE_OVERRIDE_KEYS)} "
+                f"(the character scales are computed from each character's scale record)")
     names = _obj(fb.get("framing_names", {}), f"config.json {BLOCK}.fullbody.framing_names")
     unknown = sorted(set(names) - set(fullbody_build.SHIPPED_FRAMINGS))
     if unknown:
@@ -196,7 +235,8 @@ def open_world(wdir, cfg: dict | None = None):
     if (wdir / "art.json").exists():
         _refuse(f"{wdir.name}: config.json holds the {BLOCK!r} block and the folder holds an art.json; a world's art settings have "
                 f"one home. Remove art.json (its settings moved into the sprite folder and the block) or remove the block")
-    return Layout(wdir, block)
+    games = cfg.get("games")
+    return Layout(wdir, block, list(games) if isinstance(games, dict) else [])
 
 
 def read_art(*world_dirs) -> dict:
@@ -212,13 +252,32 @@ def read_art(*world_dirs) -> dict:
     return {}
 
 
+def checked_view(wdir, world: dict):
+    """A copy of a built world file with its sprite sets and location pictures as the reader's checked records give them (every
+    picture checked as the build checks it), or None for a world without the block. Each character with a `cardId` gets the sets of
+    that card's character (none when it is not in the cast). The release command compares this with the world file (a world file the
+    records no longer give is stale), and the style collage takes its pictures from it, never from the world file's own paths."""
+    layout = open_world(wdir)
+    if layout is None:
+        return None
+    import build_world                      # the builder's list and its location mapping, imported late: it imports this module
+    view = json.loads(json.dumps(world))
+    for c in view.get("characters", []):
+        if isinstance(c, dict) and isinstance(c.get("cardId"), str):
+            c["spriteSets"] = layout.sprite_sets(c["cardId"], build_world.STANDARD_EXPRESSIONS, c.get("appearance"))
+    block = layout.locations()
+    if block is not None:
+        view["locations"], view["mainMenuBackground"], view["mainMenuBackgroundThumbnail"] = build_world.location_layout(block)
+    return view
+
+
 # --- one set -----------------------------------------------------------------------------------------------------------------
 
 class _Set:
     """The records of one character's set: manifest, provenance, and the set's picture sizes."""
 
     def __init__(self, layout: "Layout", cid: str, name: str, record: dict, folder: Path):
-        self.layout, self.cid, self.name, self.folder = layout, cid, name, folder
+        self.layout, self.cid, self.name, self.folder, self.character = layout, cid, name, folder, record
         self.manifest = _obj(_read(folder / "manifest.json", f"{cid}: the set's manifest.json"), f"{cid}: manifest.json")
         self.prov = _obj(_read(folder / "provenance.json", f"{cid}: the set's provenance.json"), f"{cid}: provenance.json")
         for what, rec in (("manifest.json", self.manifest), ("provenance.json", self.prov)):
@@ -235,6 +294,34 @@ class _Set:
         self.drawn = _obj(self.prov.get("drawn", {}), f"{cid}: provenance.json `drawn`")
         sizes = _obj(record["sets"][name].get("picture_sizes", {}), f"{cid}: the set's picture_sizes")
         self.sizes = sizes
+        self._check_entries()
+
+    def _check_entries(self) -> None:
+        """The manifest's `entries` block, which the tool writes and checks on every read, agrees with the `keys`, `crops` and `drawn`
+        indexes: the file each says is locked for every key and type. A contradiction is damage to the manifest."""
+        cid = self.cid
+        entries = self.manifest.get("entries")
+        if not isinstance(entries, dict):
+            _refuse(f"{cid}: manifest.json has no `entries` block (the layout writes one entry for every key); restore the file")
+        for t in CUT_TYPES:
+            _obj(self.crops.get(t, {}), f"{cid}: manifest.json crops.{t}")
+            _obj(self.manifest_drawn.get(t, {}), f"{cid}: manifest.json drawn.{t}")
+        locked = set(self.keys) | {k for t in CUT_TYPES for k in self.crops.get(t, {})} | {k for t in CUT_TYPES for k in self.manifest_drawn.get(t, {})}
+        for key in sorted(locked | set(entries)):
+            entry = entries.get(key)
+            if not isinstance(entry, dict):
+                _refuse(f"{cid} {key}: manifest.json entries holds no entry for it, although keys, crops or drawn lock a picture for it")
+            expect = {"full": self.keys.get(key)}
+            for t in CUT_TYPES:
+                expect[t] = {"cropped": self.crops.get(t, {}).get(key), "drawn": self.manifest_drawn.get(t, {}).get(key)}
+            got = {"full": entry.get("full"), **{t: entry.get(t) for t in CUT_TYPES}}
+            if got != expect:
+                _refuse(f"{cid} {key}: manifest.json entries disagrees with its keys, crops and drawn indexes (entries {got}, indexes "
+                        f"{expect}); restore the manifest")
+
+    def nothing_locked(self) -> bool:
+        return not (self.keys or self.production or self.drawn
+                    or any(self.crops.get(t) or self.manifest_drawn.get(t) for t in CUT_TYPES))
 
     def entry(self, key: str) -> dict:
         if key not in self.production:
@@ -264,7 +351,7 @@ class _Set:
 class Layout:
     """A world's sprite folder in the shared layout, read for the build."""
 
-    def __init__(self, wdir, block: dict):
+    def __init__(self, wdir, block: dict, games=()):
         self.wdir = Path(wdir).resolve()
         self.block = block
         rel = _rel(block["folder"], f"config.json {BLOCK}.folder")
@@ -272,19 +359,30 @@ class Layout:
         if not self.folder.is_relative_to(self.wdir):
             _refuse(f"config.json {BLOCK}.folder {block['folder']!r} resolves outside the world folder")
         self.folder_rel = self.folder.relative_to(self.wdir).as_posix()
+        for game in games:                       # the build writes <game>/world.json: the sprite folder is never a game folder
+            if isinstance(game, str):
+                gdir = (self.wdir / game).resolve()
+                if self.folder == gdir or gdir in self.folder.parents:
+                    _refuse(f"config.json {BLOCK}.folder {block['folder']!r} is, or lies inside, the folder of the game {game!r}; the "
+                            f"build writes {game}/world.json and would overwrite the sprite tool's world.json. Name another sprite folder")
         self.world = _obj(_read(self.folder / "world.json", "the sprite folder's world.json"), "world.json")
         if self.world.get("schema_version") != SCHEMA_VERSION:
             _refuse(f"world.json has schema_version {self.world.get('schema_version')!r}, not {SCHEMA_VERSION}")
         data = _rel(self.world.get("data_root", "."), "world.json data_root")
         self.data_root = (self.folder / data).resolve()
-        cast = self.world.get("cast", [])
+        if "cast" not in self.world:
+            _refuse("world.json has no `cast`: it lists the characters the world draws (an empty list when there are none)")
+        cast = self.world["cast"]
         if not isinstance(cast, list):
             _refuse("world.json cast must be a list of character ids")
         self.cast = [fullbody_build.check_plain_name(c, "world.json cast entry") for c in cast]
         types = self.world.get("sprite_types") or ["full"]
-        if not isinstance(types, list) or not all(isinstance(t, str) for t in types):
-            _refuse("world.json sprite_types must be a list of sprite types")
+        if not isinstance(types, list) or not all(t in ALL_TYPES for t in types):
+            _refuse(f"world.json sprite_types must be a list drawn from {list(ALL_TYPES)}, not {types!r}")
         self.types = list(types)
+        for cid in (block.get("characters") or {}):
+            if cid not in self.cast:
+                _refuse(f"config.json {BLOCK}.characters names {cid!r}, who is not in the sprite folder's cast {self.cast}")
         self.shipped_sources = _obj(self.world.get("shipped_sources", {}), "world.json shipped_sources")
         self._hashes: dict[Path, str] = {}
 
@@ -321,6 +419,8 @@ class Layout:
     def character(self, cid: str) -> dict:
         path = self.folder / "characters" / f"{fullbody_build.check_plain_name(cid, 'character id')}.json"
         rec = _obj(_read(path, f"{cid}: the character record"), f"{cid}: characters/{cid}.json")
+        if rec.get("schema_version") != SCHEMA_VERSION:
+            _refuse(f"{cid}: characters/{cid}.json has schema_version {rec.get('schema_version')!r}, not {SCHEMA_VERSION}")
         if rec.get("id") != cid:
             _refuse(f"{cid}: {path} holds the character id {rec.get('id')!r}")
         _text(rec.get("identity"), f"{cid}: characters/{cid}.json identity")
@@ -332,8 +432,8 @@ class Layout:
             scale = _obj(rec["scale"], f"{cid}: characters/{cid}.json scale")
             for k in ("proposed", "corrected"):
                 v = scale.get(k)
-                if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float))):
-                    _refuse(f"{cid}: characters/{cid}.json scale.{k} must be a number or null, not {v!r}")
+                if v is not None:
+                    _scale_number(v, f"{cid}: characters/{cid}.json scale.{k}")
         return rec
 
     def _setting(self, cid: str, name: str, default=None):
@@ -379,6 +479,16 @@ class Layout:
         block = _obj(_read(path, "locations.json"), "locations.json")
         for key in ("variants", "entries"):
             _obj(block.get(key), f"locations.json {key}")
+        for slug, entry in block["entries"].items():
+            entry = _obj(entry, f"locations.json entries.{slug}")
+            _text(entry.get("name"), f"locations.json entries.{slug}.name")
+            _text(entry.get("description"), f"locations.json entries.{slug}.description")
+        if "day" not in block["variants"]:
+            _refuse("locations.json variants needs a variant named 'day': the menu background is its day picture")
+        if not block.get("menu_image"):
+            menu = _text(block.get("menu_location"), "locations.json menu_location")
+            if menu not in block["entries"]:
+                _refuse(f"locations.json menu_location {menu!r} is no entry of `entries` ({list(block['entries'])})")
         for name, variant in block["variants"].items():
             segments = _obj(variant, f"locations.json variants.{name}").get("segments")
             if not (isinstance(segments, list) and segments and all(isinstance(s, str) for s in segments)):
@@ -407,34 +517,37 @@ class Layout:
         rec = self.character(cid)
         name = self.set_name(cid, rec)
         folder = self.folder / "sprites" / cid / name
-        if not (folder / "manifest.json").is_file():
-            return []
+        if not (folder / "manifest.json").is_file() and not (folder / "provenance.json").is_file():
+            return []                                           # nothing locked yet: the character is not drawn
         names = list(expressions) if expressions is not None else [k.replace("-", "_") for k in STANDARD_19]
         keyed = {e: e.replace("_", "-") for e in names}
         wanted = set(keyed.values())
         if rec["sets"][name].get("variants"):
             _refuse(f"{cid}: the set {name} names variants {rec['sets'][name]['variants']}; the build reads sets without variants")
-        s = _Set(self, cid, name, rec, folder)
-        if self.full_body and set(s.keys) != wanted:
-            return []                                           # a sprite set ships only with every expression locked
-        chest = self._source(s, rec, "chest", wanted, required=self.full_body)
-        if chest is None or (not self.full_body and not wanted <= s.locked("chest", chest)):
-            return []
-        if not self.full_body and chest != "drawn":
-            _refuse(f"{cid}: a world without sprite_type full_body ships drawn chest pictures; the block names the chest as {chest!r}")
+        s = _Set(self, cid, name, rec, folder)              # a manifest or provenance record missing beside the other is a refusal
+        if s.nothing_locked():
+            return []                                           # the records exist and hold no locked picture: not drawn yet
+        # from here the set holds locked pictures: an incomplete one is damage, never an unfinished set
+        chest = self._sources(s, "chest", keyed)
+        look_needed = self.full_body or any(src != "drawn" for src in chest.values())
         look = prompts = None
-        if self.full_body:
-            for e, key in keyed.items():
+        if look_needed:
+            missing = sorted(wanted - set(s.keys))
+            if missing:
+                _refuse(f"{cid}: the set holds locked pictures but no locked full-body sprite for {missing}; restore the records "
+                        f"and pictures (a locked set is complete)")
+            for key in keyed.values():
                 self._check_full(s, key)
             look, prompts = self._look_and_prompts(s, keyed)
             look = fullbody_build.apply_replacements({"fullbody": self.block.get("fullbody", {})}, look)
         bust = self._files(s, "chest", chest, keyed)
+        drawn_only = all(src == "drawn" for src in chest.values())
         default = {"name": "default", "description": "", "expressions": bust,
-                   "appearance": (identity if identity is not None else rec["identity"]) if chest == "drawn" else look,
+                   "appearance": (identity if identity is not None else rec["identity"]) if drawn_only else look,
                    "baseImage": bust["neutral"]}
         if self.full_body:
             default["framing"] = "bust"
-        if chest != "drawn":
+        if not drawn_only:
             default["expressionPrompts"] = dict(prompts)
         sets = [default]
         if not self.full_body:
@@ -443,44 +556,45 @@ class Layout:
         for framing in fullbody_build.SHIPPED_FRAMINGS:
             if framing not in self.types:
                 continue
-            if framing == "full":
-                rels = self._files(s, "full", "full", keyed)
-            else:
-                rels = self._files(s, framing, self._source(s, rec, framing, wanted, required=True), keyed)
+            sources = {k: "full" for k in keyed.values()} if framing == "full" else self._sources(s, framing, keyed)
+            rels = self._files(s, framing, sources, keyed)
             sets.append({"name": f"default--{framing}", "description": "", "expressions": rels, "appearance": look,
                          "baseImage": rels["neutral"], "versionOf": "default", "framing": framing_names[framing],
                          "expressionPrompts": dict(prompts)})
         return sets
 
     # -- which picture of a type ships ---------------------------------------------------------------------------------------
-    def _source(self, s: _Set, rec: dict, t: str, wanted: set, required: bool):
-        """The source of type `t` that ships: the block's setting (a character's first), else the world.json `shipped_sources`, else
-        the only source locked for every expression. None when nothing is locked for every expression and `required` is false."""
+    def _sources(self, s: _Set, t: str, keyed: dict) -> dict:
+        """{key: the source whose picture of type `t` ships for it}: the block's setting (a character's first), else the world.json
+        `shipped_sources`, else the key's one locked picture of the type. Two locked pictures for a key with no setting, or none, is a
+        refusal naming the key."""
         override = ((self.block.get("characters") or {}).get(s.cid) or {}).get("shipped") or {}
         named = {**(self.block.get("shipped") or {}), **override}.get(t)       # a character's setting wins type by type
         if named is None:
             named = self.shipped_sources.get(t)
             if named not in (None, "cropped", "drawn"):
                 _refuse(f"world.json shipped_sources.{t} is {named!r}; it must be 'cropped' or 'drawn'")
-        if named is not None:
-            return named
-        complete = [src for src in ("cropped", "drawn") if wanted <= s.locked(t, src)]
-        if len(complete) == 1:
-            return complete[0]
-        if complete:
-            _refuse(f"{s.cid}: the {t} type has a cropped and a drawn picture locked for every expression and the config.json block "
-                    f"names none of them: set {BLOCK}.shipped.{t} to \"cropped\" or \"drawn\"")
-        if required:
-            have = {src: sorted(wanted - s.locked(t, src)) for src in ("cropped", "drawn")}
-            _refuse(f"{s.cid}: no {t} source is locked for every expression (still missing, cropped: {have['cropped']}, drawn: "
-                    f"{have['drawn']}); lock the {t} pictures or leave the type out of world.json sprite_types")
-        return None
-
-    def _files(self, s: _Set, t: str, source: str, keyed: dict) -> dict:
-        """{expression: the picture's path in the world folder} of a type's shipped source, each picture checked."""
         out = {}
         for e in ["neutral"] + [e for e in keyed if e != "neutral"]:
-            out[e] = self._out(self._picture(s, keyed[e], t, source))
+            key = keyed[e]
+            if named is not None:
+                out[key] = named
+                continue
+            have = [src for src in ("cropped", "drawn") if key in s.locked(t, src)]
+            if len(have) == 2:
+                _refuse(f"{s.cid} {key}: a cropped and a drawn {t} picture are both locked and the config.json block names none of "
+                        f"them: set {BLOCK}.shipped.{t} to \"cropped\" or \"drawn\"")
+            if not have:
+                _refuse(f"{s.cid} {key}: no {t} picture is locked for it, although the set holds locked pictures; lock it or leave the "
+                        f"{t} type out of world.json sprite_types")
+            out[key] = have[0]
+        return out
+
+    def _files(self, s: _Set, t: str, sources: dict, keyed: dict) -> dict:
+        """{expression: the picture's path in the world folder} of a type's shipped sources, each picture checked."""
+        out = {}
+        for e in ["neutral"] + [e for e in keyed if e != "neutral"]:
+            out[e] = self._out(self._picture(s, keyed[e], t, sources[keyed[e]]))
         return out
 
     # -- the pre-ship checks -------------------------------------------------------------------------------------------------
@@ -507,6 +621,7 @@ class Layout:
             record, listed, label = entry.get("backdrop"), None, "backdrop picture"
             if not isinstance(record, dict):
                 _refuse(f"{what}: the config.json block ships the backdrop chest-up picture, and the provenance entry records none")
+            self._check_backdrop_colours(s, what, record)
             crop = _obj(entry.get("crops", {}), f"{what}: the entry's crops").get("chest")
             if not isinstance(crop, dict) or record.get("source_file") != crop.get("sprite") or record.get("source_sha256") != crop.get("sha256"):
                 _refuse(f"{what}: the backdrop picture names another chest crop than the key's locked one (its source_file and "
@@ -526,7 +641,26 @@ class Layout:
         if self._sha(path) != digest:
             _refuse(f"{what}: the {label} {sprite} has the hash {self._sha(path)[:12]}..., not the {digest[:12]}... its provenance "
                     f"record holds; the picture changed after it was locked")
+        if source == "drawn" and t != "full":
+            width, height = _png_size(path, f"{what}: the {label}")
+            if width != height:
+                _refuse(f"{what}: the {label} {sprite} is {width}x{height}, not square; a drawn picture is square")
         return path
+
+    def _check_backdrop_colours(self, s: _Set, what: str, record: dict) -> None:
+        """The backdrop's two colours are RGB triples in its provenance entry and in the character record, and agree."""
+        wanted = s.character.get("backdrop")
+        if not isinstance(wanted, dict):
+            _refuse(f"{what}: the config.json block ships the backdrop picture, and {s.cid}'s character record names no `backdrop` colours")
+        colours = []
+        for name in ("top_rgb", "bottom_rgb"):
+            for where, source in (("backdrop record", record), ("character record", wanted)):
+                if not _rgb(source.get(name)):
+                    _refuse(f"{what}: the {where}'s {name} must be three whole numbers 0-255, not {source.get(name)!r}")
+            colours.append((record[name], wanted[name]))
+        if any(a != b for a, b in colours):
+            _refuse(f"{what}: the backdrop's colours {[a for a, _ in colours]} are not the character's current ones {[b for _, b in colours]}; "
+                    f"cut the chest crop again")
 
     def _check_full(self, s: _Set, key: str) -> None:
         """The record checks of a full-body sprite beyond its picture: the normalisation record names the provenance entry's roll,
@@ -550,8 +684,11 @@ class Layout:
         if not ((want is None and have is None) or (num(want) and num(have) and abs(want - have) <= 1e-9)):
             _refuse(f"{what}: it was normalised at picture size {have!r}, but the set names size {want!r} now; a record carries the "
                     f"size exactly when the set names one; post-process it again")
-        if key != "neutral" and norm.get("sizing") == "neutral-factor":
-            self._check_neutral_link(s, key, norm)
+        sizing = norm.get("sizing")
+        if sizing not in SIZINGS:
+            _refuse(f"{what}: its normalisation record names sizing {sizing!r}, not one of {list(SIZINGS)}")
+        if key != "neutral":
+            self._check_neutral_link(s, key, norm, linked=sizing == "neutral-factor")
 
     def _earlier(self, s: _Set, block: dict, key: str, what: str) -> tuple[dict, bool]:
         """(the neutral entry `key` was drawn from, whether that is an earlier one): the locked neutral, unless the neutral's
@@ -574,8 +711,12 @@ class Layout:
                     f"{position!r}, which the neutral's superseded list does not hold")
         return superseded[position], True
 
-    def _check_neutral_link(self, s: _Set, key: str, norm: dict) -> None:
+    def _check_neutral_link(self, s: _Set, key: str, norm: dict, linked: bool = True) -> None:
+        """Every non-neutral expression is checked. A record of the sizing `neutral-factor` must name its neutral; a record of another
+        sizing has no link to compare in the layout and passes unless it names one, which must then be the right one."""
         what = f"{s.cid} {key}"
+        if not linked and "neutral" not in norm:
+            return
         want, kept = self._earlier(s, s.production, key, what)
         which = "the earlier neutral its kept-neutral map names" if kept else "the locked neutral"
         post = want.get("post_processing")

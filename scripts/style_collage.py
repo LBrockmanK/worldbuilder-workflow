@@ -140,6 +140,9 @@ def write_collages(world: dict, world_dir: Path, game: str) -> dict:
     source pictures in the order picked. A kind with nothing to show is absent, and a file an earlier run wrote for it is
     removed, so no stale collage outlives its sources."""
     out = {}
+    view = sprite_layout.checked_view(world_dir, world)      # a layout world: the pictures are the reader's checked ones
+    if view is not None:
+        world = view
     folder = style_folder(world_dir)
     style = world_dir / folder
     for kind, sources, make in (("background", background_sources(world, world_dir), background_collage),
@@ -161,7 +164,9 @@ def main(argv=None):
     ap.add_argument("--game", help="one game (default: every game of the world that has a built world.json)")
     args = ap.parse_args(argv)
     world_dir = Path(args.world).resolve()
-    games = [args.game] if args.game else sorted(p.parent.name for p in world_dir.glob("*/world.json"))
+    layout = sprite_layout.open_world(world_dir)
+    games = [args.game] if args.game else sorted(p.parent.name for p in world_dir.glob("*/world.json")
+                                                 if layout is None or p.parent.resolve() != layout.folder)   # not the sprite folder's world.json
     for game in games:
         fullbody_build.game_folder(world_dir, game)
     if not games:

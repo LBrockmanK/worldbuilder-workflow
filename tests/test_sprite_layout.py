@@ -127,9 +127,9 @@ class ArtView(Case):
 
     def test_a_stage_override_outside_the_five_keys_is_refused(self):
         self.world(block_settings={"fullbody": {"stage": {"characters": {}}}})
-        art = self.layout().art()
-        with self.assertRaises(SystemExit):
-            fullbody_build.check_settings(art)
+        with self.assertRaises(SystemExit) as cm:
+            sprite_layout.open_world(self.wdir)
+        self.assertIn("stage", str(cm.exception))
 
     def test_locations_come_from_locations_json_and_the_pictures_from_the_sprite_folder(self):
         self.world(locations=True)
@@ -238,12 +238,13 @@ class Sets(Case):
         self.world()
         self.assertEqual(self.sets(cid="zz"), [])
         (self.s.set_dir / "manifest.json").unlink()
+        (self.s.set_dir / "provenance.json").unlink()          # nothing locked: not drawn yet
         self.assertEqual(self.sets(), [])
 
-    def test_a_set_with_an_expression_not_locked_ships_no_sprite_set_yet(self):
+    def test_a_set_with_locked_pictures_and_an_expression_missing_is_damage_not_unfinished(self):
         self.world()
         self.s.edit_manifest(lambda m: m["keys"].pop("sad"))
-        self.assertEqual(self.sets(), [])
+        self.refused("sad")
 
     def test_a_set_with_variants_or_several_sets_is_refused_unless_the_block_names_the_set(self):
         self.world()
@@ -522,7 +523,7 @@ class Malformed(Case):
             ("normalisation is text", lambda s: s.edit_prov(lambda p: p["production"]["sad"].update(normalisation="x")), "normalisation"),
             ("no crops block", lambda s: s.edit_prov(lambda p: p["production"]["sad"].pop("crops")), "crops"),
             ("no crop of a shipped type", lambda s: s.edit_prov(lambda p: p["production"]["sad"]["crops"].pop("thigh")), "thigh"),
-            ("the manifest lacks the keys block", lambda s: s.edit_manifest(lambda m: m.pop("keys")), "keys"),
+            ("the manifest lacks the keys block", lambda s: s.edit_manifest(lambda m: m.pop("keys"), rederive=False), "keys"),
             ("the manifest names no crop file", lambda s: s.edit_manifest(lambda m: m["crops"]["thigh"].pop("sad")), "thigh"),
             ("the manifest is for another character", lambda s: s.edit_manifest(lambda m: m.update(character="bb")), "character"),
             ("the provenance is not locked", lambda s: s.edit_prov(lambda p: p.update(status="draft")), "status"),
