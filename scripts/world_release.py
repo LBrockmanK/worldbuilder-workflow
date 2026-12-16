@@ -19,7 +19,8 @@ Only `name` and `contents` are required: a packed `build` needs nothing more. `h
 needed by `readme`, `pictures`, `publish` and a linked `build`, which refuse a release.json without one of them and
 name the missing block. A world file's own folder is its game folder: the game's name is that folder's name, and its
 audit reports lie in <game folder>/audit. The audit settings are config.json in the world folder, else beside the
-world file, else none; the art settings are art.json in the world folder, else beside the world file.
+world file, else none; the art settings are the shared sprite layout's (sprite_layout.py) when config.json holds the
+`sprite_layout` block, else art.json in the world folder, else beside the world file.
 
 The command names no world, account or repository: all of that is in release.json. The settings hold no token. The
 token is read only from the environment variable HF_TOKEN, and its value is never written to a file, a record, a log

@@ -462,7 +462,7 @@ STAGE_REQUIRED = ("mode", "spriteFraming", "spriteShape")
 
 def require_export_fields(world: dict, label: str, art: dict = None) -> None:
     """Refuse a world file that lacks what the export standard requires: a non-empty `settingSummary` (every world), and,
-    for a full-body world (art.json `sprite_type` "full_body", read from `art`), a `stage` block that sets `mode`,
+    for a full-body world (the art settings' `sprite_type` "full_body", read from `art`), a `stage` block that sets `mode`,
     `spriteFraming` and `spriteShape`. The refusal names the world file (`label`) and every missing field. The older square
     worlds are not asked for a stage block. Both the release command and the `script` command of this tool call it."""
     import fullbody_build
@@ -482,12 +482,10 @@ def require_export_fields(world: dict, label: str, art: dict = None) -> None:
 
 
 def read_art(*world_dirs) -> dict:
-    """The art.json of the first folder that holds one ({} when none does)."""
-    for folder in world_dirs:
-        path = Path(folder) / "art.json"
-        if path.is_file():
-            return json.loads(path.read_text(encoding="utf-8"))
-    return {}
+    """The art settings of the first folder that holds any ({} when none does): the art view of the shared sprite layout for a
+    folder whose config.json holds the `sprite_layout` block, else its art.json (see sprite_layout.read_art)."""
+    import sprite_layout
+    return sprite_layout.read_art(*world_dirs)
 
 
 def failures(checks) -> list:

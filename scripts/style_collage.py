@@ -19,7 +19,8 @@ choose, rank or judge it. The same inputs give the same bytes.
                          side by side on white with a 32 px gap (no outer margin). None makes no file.
 
 The art folder is ignored by git, so the pictures are made again by this tool in every checkout that needs them. The world
-folder may sit under any name and in any folder.
+folder may sit under any name and in any folder. A world whose config.json holds the `sprite_layout` block keeps the collages in
+the style/ folder of its sprite folder (read through sprite_layout.py); any other world keeps them in art/style/.
 """
 import argparse, json, sys
 from pathlib import Path
@@ -28,6 +29,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I drops the script folder; the sibling module is found through it
 import fullbody_build
+import sprite_layout
 
 CELL = (768, 512)
 BACKGROUNDS = 4
@@ -35,6 +37,13 @@ SPRITES = 6
 SPRITE_HEIGHT = 1024
 GAP = 32
 FULL_SUFFIX = "--full"
+
+
+def style_folder(world_dir: Path) -> str:
+    """The folder the collages go to, relative to the world folder: style/ in the sprite folder of a world with the
+    `sprite_layout` block, art/style otherwise."""
+    layout = sprite_layout.open_world(world_dir)
+    return layout.style_folder if layout is not None else "art/style"
 
 
 def _file(world_dir: Path, rel) -> Path:
@@ -131,7 +140,8 @@ def write_collages(world: dict, world_dir: Path, game: str) -> dict:
     source pictures in the order picked. A kind with nothing to show is absent, and a file an earlier run wrote for it is
     removed, so no stale collage outlives its sources."""
     out = {}
-    style = world_dir / "art" / "style"
+    folder = style_folder(world_dir)
+    style = world_dir / folder
     for kind, sources, make in (("background", background_sources(world, world_dir), background_collage),
                                 ("sprite", sprite_sources(world, world_dir), sprite_collage)):
         sheet = make(sources, world_dir)
@@ -141,7 +151,7 @@ def write_collages(world: dict, world_dir: Path, game: str) -> dict:
             continue
         style.mkdir(parents=True, exist_ok=True)
         sheet.save(target, format="PNG", compress_level=6)
-        out[kind] = {"path": f"art/style/{game}-{kind}.png", "size": sheet.size, "sources": sources}
+        out[kind] = {"path": f"{folder}/{game}-{kind}.png", "size": sheet.size, "sources": sources}
     return out
 
 
