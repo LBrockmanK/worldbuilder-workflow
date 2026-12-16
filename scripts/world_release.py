@@ -1333,11 +1333,11 @@ def check_stale(world_dir: Path, art: dict, world: dict, label: str) -> None:
     if (art or {}).get("shared_layout"):
         import sprite_layout
         try:
-            view = sprite_layout.checked_view(world_dir, world)
+            view = sprite_layout.checked_view(art["shared_layout"], world)     # the folder that supplied the art view
         except SystemExit as e:        # a sprite folder record or picture that fails the reader's checks
             raise ReleaseError(f"{label}: the sprite folder fails the reader's checks, so no sprite of the world file can be shipped: {e}")
         stale = [c.get("cardId") for c, v in zip(world.get("characters", []), view.get("characters", []))
-                 if isinstance(c, dict) and isinstance(c.get("cardId"), str) and c.get("spriteSets") != v.get("spriteSets")]
+                 if isinstance(c.get("cardId"), str) and c.get("spriteSets") != v.get("spriteSets")]
         if stale:
             raise ReleaseError(f"{label} is stale: the sprite sets of {stale} are not the ones the sprite folder's records give. Rebuild it "
                                "with the world builder (build_world.py --world <world folder>) before building a release.")

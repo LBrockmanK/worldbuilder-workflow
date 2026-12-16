@@ -46,17 +46,23 @@ def style_folder(world_dir: Path) -> str:
     return layout.style_folder if layout is not None else "art/style"
 
 
-def _file(world_dir: Path, rel) -> Path:
+def _file(world_dir: Path, rel, plain: bool = False) -> Path:
     """The picture a stored path names, read by the stored-path rule: a `worlds/<name>/` prefix is dropped, and an absolute
-    path or one that leaves the world folder is refused."""
+    path or one that leaves the world folder is refused. With `plain` (the checked paths of a layout world) the path is opened as
+    given, resolved against the world folder: a sprite folder named worlds/foo/art keeps its prefix."""
+    if plain:
+        path = Path(world_dir) / rel
+        if not path.resolve().is_relative_to(Path(world_dir).resolve()):
+            raise SystemExit(f"picture {rel!r} resolves outside the world folder")
+        return path
     return fullbody_build.stored_path(world_dir, rel, f"picture {rel!r}")
 
 
-def _exists(world_dir: Path, rel) -> bool:
-    return isinstance(rel, str) and rel != "" and _file(world_dir, rel).is_file()
+def _exists(world_dir: Path, rel, plain: bool = False) -> bool:
+    return isinstance(rel, str) and rel != "" and _file(world_dir, rel, plain).is_file()
 
 
-def background_sources(world: dict, world_dir: Path) -> list[str]:
+def background_sources(world: dict, world_dir: Path, plain: bool = False) -> list[str]:
     """The menu background when it is one of the world's location pictures (a title screen is not), then the first
     segment's pictures in file order, distinct by path, at most four."""
     out: list[str] = []
@@ -69,12 +75,12 @@ def background_sources(world: dict, world_dir: Path) -> list[str]:
     for rel in candidates:
         if len(out) == BACKGROUNDS:
             break
-        if _exists(world_dir, rel) and rel not in out:
+        if _exists(world_dir, rel, plain) and rel not in out:
             out.append(rel)
     return out
 
 
-def sprite_sources(world: dict, world_dir: Path) -> list[str]:
+def sprite_sources(world: dict, world_dir: Path, plain: bool = False) -> list[str]:
     """The neutral of the `--full` sprite set of up to six main characters that have one; empty without a `stage`."""
     if not isinstance(world.get("stage"), dict):
         return []
@@ -86,7 +92,7 @@ def sprite_sources(world: dict, world_dir: Path) -> list[str]:
             continue
         for s in c.get("spriteSets") or []:
             rel = (s.get("expressions") or {}).get("neutral")
-            if str(s.get("name", "")).endswith(FULL_SUFFIX) and _exists(world_dir, rel):
+            if str(s.get("name", "")).endswith(FULL_SUFFIX) and _exists(world_dir, rel, plain):
                 out.append(rel)
                 break
     return out
@@ -101,23 +107,23 @@ def _cover(im: Image.Image, size: tuple[int, int]) -> Image.Image:
     return im.crop((left, top, left + w, top + h))
 
 
-def background_collage(sources: list[str], world_dir: Path) -> Image.Image | None:
+def background_collage(sources: list[str], world_dir: Path, plain: bool = False) -> Image.Image | None:
     if not sources:
         return None
     cols = 2 if len(sources) == 4 else len(sources)
     rows = 2 if len(sources) == 4 else 1
     sheet = Image.new("RGB", (cols * CELL[0], rows * CELL[1]), (255, 255, 255))
     for i, rel in enumerate(sources):
-        with Image.open(_file(world_dir, rel)) as im:
+        with Image.open(_file(world_dir, rel, plain)) as im:
             cell = _cover(im.convert("RGB"), CELL)
         sheet.paste(cell, ((i % cols) * CELL[0], (i // cols) * CELL[1]))
     return sheet
 
 
-def sprite_collage(sources: list[str], world_dir: Path) -> Image.Image | None:
+def sprite_collage(sources: list[str], world_dir: Path, plain: bool = False) -> Image.Image | None:
     figures = []
     for rel in sources:
-        with Image.open(_file(world_dir, rel)) as im:
+        with Image.open(_file(world_dir, rel, plain)) as im:
             im = im.convert("RGBA")
         box = im.getchannel("A").getbbox()
         if box is None:     # nothing opaque: nothing to show
@@ -141,13 +147,14 @@ def write_collages(world: dict, world_dir: Path, game: str) -> dict:
     removed, so no stale collage outlives its sources."""
     out = {}
     view = sprite_layout.checked_view(world_dir, world)      # a layout world: the pictures are the reader's checked ones
-    if view is not None:
+    plain = view is not None                                  # opened as given: the checked paths are not stored paths
+    if plain:
         world = view
     folder = style_folder(world_dir)
     style = world_dir / folder
-    for kind, sources, make in (("background", background_sources(world, world_dir), background_collage),
-                                ("sprite", sprite_sources(world, world_dir), sprite_collage)):
-        sheet = make(sources, world_dir)
+    for kind, sources, make in (("background", background_sources(world, world_dir, plain), background_collage),
+                                ("sprite", sprite_sources(world, world_dir, plain), sprite_collage)):
+        sheet = make(sources, world_dir, plain)
         target = style / f"{game}-{kind}.png"
         if sheet is None:
             target.unlink(missing_ok=True)
@@ -175,7 +182,13 @@ def main(argv=None):
         path = world_dir / game / "world.json"
         if not path.is_file():
             raise SystemExit(f"{world_dir.name}/{game}: {path} is missing; run build_world.py first")
-        result = write_collages(json.loads(path.read_text(encoding="utf-8")), world_dir, game)
+        if layout is not None and path.parent.resolve() == layout.folder:
+            raise SystemExit(f"{world_dir.name}/{game}: {path.parent} is the sprite folder, not a game")
+        try:
+            document = json.loads(path.read_bytes().decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as e:
+            raise SystemExit(f"{path} is not a valid JSON text file ({e})")
+        result = write_collages(document, world_dir, game)
         if not result:
             print(f"{world_dir.name}/{game}: no collage (no pictures to show)")
         for kind, r in result.items():

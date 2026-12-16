@@ -122,16 +122,17 @@ def _rgb(v) -> bool:
     return isinstance(v, list) and len(v) == 3 and all(isinstance(c, int) and not isinstance(c, bool) and 0 <= c <= 255 for c in v)
 
 
-def _scale_number(v, what: str):
-    """A scale value: a finite number above 0 and at most 10; an overflowing or non-finite value is a named refusal."""
+def _scale_number(v, what: str, kind: str = "scale") -> float:
+    """A scale or size value: a finite number above 0 and at most 10; an overflowing or non-finite value is a named refusal."""
     if isinstance(v, bool) or not isinstance(v, (int, float)):
-        _refuse(f"{what} must be a number or null, not {v!r}")
+        _refuse(f"{what} must be a number, not {v!r}")
     try:
         f = float(v)
     except OverflowError:
-        _refuse(f"{what} is too large to be a scale")
+        _refuse(f"{what} is too large to be a {kind}")
     if not (math.isfinite(f) and SCALE_RANGE[0] < f <= SCALE_RANGE[1]):
-        _refuse(f"{what} is {v!r}; a scale is a finite number above {SCALE_RANGE[0]:g} and at most {SCALE_RANGE[1]:g}")
+        _refuse(f"{what} is {v!r}; a {kind} is a finite number above {SCALE_RANGE[0]:g} and at most {SCALE_RANGE[1]:g}")
+    return f
 
 
 def _png_size(path: Path, what: str) -> tuple[int, int]:
@@ -201,6 +202,13 @@ def check_block(block) -> dict:
     if bad:
         _refuse(f"config.json {BLOCK}.fullbody.stage sets {bad}; it may set only {list(fullbody_build.STAGE_OVERRIDE_KEYS)} "
                 f"(the character scales are computed from each character's scale record)")
+    for key in ("mode", "spriteFraming", "spriteShape", "vnReferenceFraming"):      # the builder's stage keys are text
+        if key in stage:
+            _text(stage[key], f"config.json {BLOCK}.fullbody.stage.{key}")
+    if "phone" in stage:
+        phone = _obj(stage["phone"], f"config.json {BLOCK}.fullbody.stage.phone")
+        for k, v in phone.items():
+            _text(v, f"config.json {BLOCK}.fullbody.stage.phone.{k}")
     names = _obj(fb.get("framing_names", {}), f"config.json {BLOCK}.fullbody.framing_names")
     unknown = sorted(set(names) - set(fullbody_build.SHIPPED_FRAMINGS))
     if unknown:
@@ -252,22 +260,72 @@ def read_art(*world_dirs) -> dict:
     return {}
 
 
-def checked_view(wdir, world: dict):
-    """A copy of a built world file with its sprite sets and location pictures as the reader's checked records give them (every
-    picture checked as the build checks it), or None for a world without the block. Each character with a `cardId` gets the sets of
-    that card's character (none when it is not in the cast). The release command compares this with the world file (a world file the
-    records no longer give is stale), and the style collage takes its pictures from it, never from the world file's own paths."""
-    layout = open_world(wdir)
+def checked_view(origin, world):
+    """The one view of a built world file that the release check, the style collage and the picture list read: a copy of the world
+    file in which every sprite set, location and menu picture, and the full-body fact, is what the layout's records give, each
+    picture checked as the build checks it. `origin` is the folder whose config.json holds the block (the folder `read_art` opened).
+    None for a world without the block. The view refuses, naming the fact, wherever the layout should supply something and the
+    built document is all there is: it never keeps what the document holds in its place. The paths in it are relative to the world
+    folder and are opened as given.
+      - `characters` must be a list of objects; a character with a string `cardId` gets the sets of that card's character (none when
+        not in the cast); a character with no string `cardId` must hold no sprite sets and must not be named like a cast member (an
+        authored extra character is legal, a card-derived one that lost its id is not);
+      - locations, the menu background and its thumbnail come from locations.json; a missing locations.json is a refusal where the
+        document holds locations; every location picture must be there and a PNG (or the menu_image override there);
+      - `stage` is a full-body world's, whatever the draft holds, and absent in a square world."""
+    layout = open_world(origin)
     if layout is None:
         return None
     import build_world                      # the builder's list and its location mapping, imported late: it imports this module
+    if not isinstance(world, dict):
+        _refuse("the world file is not a JSON object")
+    characters = world.get("characters", [])
+    if not isinstance(characters, list) or not all(isinstance(c, dict) for c in characters):
+        _refuse("the world file's `characters` must be a list of objects")
     view = json.loads(json.dumps(world))
+    names = {layout.character(cid)["name"]: cid for cid in layout.cast}
     for c in view.get("characters", []):
-        if isinstance(c, dict) and isinstance(c.get("cardId"), str):
-            c["spriteSets"] = layout.sprite_sets(c["cardId"], build_world.STANDARD_EXPRESSIONS, c.get("appearance"))
+        card = c.get("cardId")
+        if isinstance(card, str) and card:
+            if c.get("image"):
+                _refuse(f"the character {c.get('name')!r} of the world file has the picture {c['image']!r} as its own `image`; the build "
+                        f"writes an empty `image` for a card-derived character, so that picture is not one of the sprite folder's")
+            c["spriteSets"] = layout.sprite_sets(card, build_world.STANDARD_EXPRESSIONS, c.get("appearance"))
+            continue
+        who = c.get("name")
+        if "cardId" in c or who in names:
+            _refuse(f"the character {who!r} of the world file has no card id (`cardId` is {card!r}) although it is a card-derived "
+                    f"character, so its sprites cannot be checked against the sprite folder")
+        if c.get("spriteSets"):
+            _refuse(f"the character {who!r} of the world file has no `cardId` and carries sprite sets, which no sprite folder record gives")
     block = layout.locations()
-    if block is not None:
-        view["locations"], view["mainMenuBackground"], view["mainMenuBackgroundThumbnail"] = build_world.location_layout(block)
+    held = world.get("locations")
+    holds = (isinstance(held, dict) and any(v for v in held.values())) or bool(world.get("mainMenuBackground"))
+    if block is None:
+        if holds:
+            _refuse("the world file holds locations or a menu background, and the sprite folder has no locations.json to check them against")
+    else:
+        try:
+            locations, menu, thumbnail = build_world.location_layout(block)
+        except SystemExit as e:
+            _refuse(f"locations.json: {e}")
+        pictures = {u["url"] for entries in locations.values() for u in entries}
+        for url in sorted(pictures | {thumbnail}):
+            path = layout.wdir / url
+            if not path.is_file():
+                _refuse(f"the location picture {url} is missing (locations.json names it)")
+            _png_size(path, f"the location picture {url}")
+        if block.get("menu_image"):
+            if not (layout.wdir / menu).is_file():
+                _refuse(f"the menu image {menu} (locations.json menu_image) is missing")
+        else:
+            _png_size(layout.wdir / menu, f"the menu picture {menu}")
+        view["locations"], view["mainMenuBackground"], view["mainMenuBackgroundThumbnail"] = locations, menu, thumbnail
+    if layout.full_body:
+        if not isinstance(view.get("stage"), dict):
+            view["stage"] = {}
+    else:
+        view.pop("stage", None)
     return view
 
 
@@ -311,6 +369,12 @@ class _Set:
             entry = entries.get(key)
             if not isinstance(entry, dict):
                 _refuse(f"{cid} {key}: manifest.json entries holds no entry for it, although keys, crops or drawn lock a picture for it")
+            for field in ("full", *CUT_TYPES):                # every entry names all four types, an empty one as empty
+                if field not in entry:
+                    _refuse(f"{cid} {key}: manifest.json entries has no `{field}` field for it (an empty type is recorded as empty)")
+            for t in CUT_TYPES:
+                if not (isinstance(entry[t], dict) and "cropped" in entry[t] and "drawn" in entry[t]):
+                    _refuse(f"{cid} {key}: manifest.json entries.{key}.{t} must hold `cropped` and `drawn` (null when empty)")
             expect = {"full": self.keys.get(key)}
             for t in CUT_TYPES:
                 expect[t] = {"cropped": self.crops.get(t, {}).get(key), "drawn": self.manifest_drawn.get(t, {}).get(key)}
@@ -320,7 +384,8 @@ class _Set:
                         f"{expect}); restore the manifest")
 
     def nothing_locked(self) -> bool:
-        return not (self.keys or self.production or self.drawn
+        return not (self.keys or self.production
+                    or any(isinstance(v, dict) and v for v in self.drawn.values())
                     or any(self.crops.get(t) or self.manifest_drawn.get(t) for t in CUT_TYPES))
 
     def entry(self, key: str) -> dict:
@@ -376,7 +441,7 @@ class Layout:
         if not isinstance(cast, list):
             _refuse("world.json cast must be a list of character ids")
         self.cast = [fullbody_build.check_plain_name(c, "world.json cast entry") for c in cast]
-        types = self.world.get("sprite_types") or ["full"]
+        types = self.world["sprite_types"] if "sprite_types" in self.world else ["full"]
         if not isinstance(types, list) or not all(t in ALL_TYPES for t in types):
             _refuse(f"world.json sprite_types must be a list drawn from {list(ALL_TYPES)}, not {types!r}")
         self.types = list(types)
@@ -463,7 +528,7 @@ class Layout:
             if "scale" in rec:
                 one["scale"] = rec["scale"]
             characters[cid] = one
-        out = {"shared_layout": True, "characters": characters, "fullbody": json.loads(json.dumps(self.block.get("fullbody", {})))}
+        out = {"shared_layout": str(self.wdir), "characters": characters, "fullbody": json.loads(json.dumps(self.block.get("fullbody", {})))}
         if self.full_body:
             out["sprite_type"] = "full_body"
         block = self.locations()
@@ -485,7 +550,9 @@ class Layout:
             _text(entry.get("description"), f"locations.json entries.{slug}.description")
         if "day" not in block["variants"]:
             _refuse("locations.json variants needs a variant named 'day': the menu background is its day picture")
-        if not block.get("menu_image"):
+        if "menu_image" in block:                     # a supplied override is validated as given, whatever its value
+            _rel(block["menu_image"], "locations.json menu_image")
+        if "menu_location" in block or "menu_image" not in block:
             menu = _text(block.get("menu_location"), "locations.json menu_location")
             if menu not in block["entries"]:
                 _refuse(f"locations.json menu_location {menu!r} is no entry of `entries` ({list(block['entries'])})")
@@ -532,13 +599,16 @@ class Layout:
         look_needed = self.full_body or any(src != "drawn" for src in chest.values())
         look = prompts = None
         if look_needed:
-            missing = sorted(wanted - set(s.keys))
+            # a full-body lock is needed for every key of a full-body world, and in a square world for the keys whose shipped chest
+            # picture is a crop or a backdrop; a drawn chest key needs none
+            needed = {e: k for e, k in keyed.items() if self.full_body or chest[k] != "drawn"}
+            missing = sorted(set(needed.values()) - set(s.keys))
             if missing:
                 _refuse(f"{cid}: the set holds locked pictures but no locked full-body sprite for {missing}; restore the records "
                         f"and pictures (a locked set is complete)")
-            for key in keyed.values():
+            for key in needed.values():
                 self._check_full(s, key)
-            look, prompts = self._look_and_prompts(s, keyed)
+            look, prompts = self._look_and_prompts(s, needed)
             look = fullbody_build.apply_replacements({"fullbody": self.block.get("fullbody", {})}, look)
         bust = self._files(s, "chest", chest, keyed)
         drawn_only = all(src == "drawn" for src in chest.values())
@@ -580,10 +650,11 @@ class Layout:
             if named is not None:
                 out[key] = named
                 continue
-            have = [src for src in ("cropped", "drawn") if key in s.locked(t, src)]
-            if len(have) == 2:
-                _refuse(f"{s.cid} {key}: a cropped and a drawn {t} picture are both locked and the config.json block names none of "
-                        f"them: set {BLOCK}.shipped.{t} to \"cropped\" or \"drawn\"")
+            kinds = ("cropped", "drawn") + (("backdrop",) if t == "chest" else ())
+            have = [src for src in kinds if key in s.locked(t, src)]
+            if len(have) >= 2:
+                _refuse(f"{s.cid} {key}: more than one {t} picture is locked for it ({', '.join(have)}) and the config.json block names "
+                        f"none of them: set {BLOCK}.shipped.{t} to one of {list(kinds)}")
             if not have:
                 _refuse(f"{s.cid} {key}: no {t} picture is locked for it, although the set holds locked pictures; lock it or leave the "
                         f"{t} type out of world.json sprite_types")
@@ -680,8 +751,9 @@ class Layout:
             _refuse(f"{what}: its normalisation record names the roll {norm.get('roll')!r}, not {roll!r} the provenance entry names; "
                     f"normalise the accepted roll again")
         want, have = s.sizes.get(key), norm.get("picture_size")
-        num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
-        if not ((want is None and have is None) or (num(want) and num(have) and abs(want - have) <= 1e-9)):
+        wf = _scale_number(want, f"{what}: the set's picture size", "size") if want is not None else None
+        hf = _scale_number(have, f"{what}: the record's picture size", "size") if have is not None else None
+        if not ((want is None and have is None) or (wf is not None and hf is not None and abs(wf - hf) <= 1e-9)):
             _refuse(f"{what}: it was normalised at picture size {have!r}, but the set names size {want!r} now; a record carries the "
                     f"size exactly when the set names one; post-process it again")
         sizing = norm.get("sizing")
@@ -760,6 +832,8 @@ class Layout:
         kept = set(_obj(neutral.get(KEPT, {}), f"{s.cid}: the neutral's {KEPT} map")) if isinstance(neutral, dict) else set()
         shown = {e: look for e, look in looks.items() if e != "neutral" and keyed[e] not in kept}
         if not shown:
+            if "neutral" not in looks:
+                _refuse(f"{s.cid}: no full-body prompt of the shipped expressions is available to take the look from")
             return looks["neutral"], prompts
         first = next(iter(shown))
         odd = {e for e, look in shown.items() if look != shown[first]}

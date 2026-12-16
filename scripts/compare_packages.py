@@ -280,24 +280,33 @@ def run_archives(a) -> int:
 
 
 def _check_world_shape(world) -> None:
-    """The fields the picture list walks, checked by name: a damaged world file is a refusal, never a traceback."""
+    """The fields the picture list walks, required and checked by name: a damaged world file is a refusal, never a traceback and
+    never a shorter list. The builder writes `characters` (each with `spriteSets`, each set with a `name` and `expressions`) and
+    `locations` in every world file; an empty list is legal, a missing structure is not."""
     if not isinstance(world, dict):
         raise SystemExit("the world file is not a JSON object")
-    characters = world.get("characters", [])
+    for key in ("characters", "locations"):
+        if key not in world:
+            raise SystemExit(f"the world file has no `{key}`: it is damaged, or it is not a built game's world.json")
+    characters = world["characters"]
     if not isinstance(characters, list) or not all(isinstance(c, dict) for c in characters):
         raise SystemExit("the world file's `characters` must be a list of objects")
     for c in characters:
-        sets = c.get("spriteSets", [])
+        if "spriteSets" not in c:
+            raise SystemExit(f"character {c.get('name')!r}: `spriteSets` is missing")
+        sets = c["spriteSets"]
         if not isinstance(sets, list) or not all(isinstance(x, dict) for x in sets):
             raise SystemExit(f"character {c.get('name')!r}: `spriteSets` must be a list of objects")
         for st in sets:
-            expressions = st.get("expressions", {})
-            if not isinstance(expressions, dict):
+            for key in ("name", "expressions"):
+                if key not in st:
+                    raise SystemExit(f"character {c.get('name')!r}: a sprite set has no `{key}`")
+            if not isinstance(st["expressions"], dict):
                 raise SystemExit(f"character {c.get('name')!r}, set {st.get('name')!r}: `expressions` must be an object")
-            for e, path in expressions.items():
+            for e, path in st["expressions"].items():
                 if not isinstance(path, str) or not path:
                     raise SystemExit(f"character {c.get('name')!r}, set {st.get('name')!r}: the picture of {e!r} is {path!r}, not a path")
-    locations = world.get("locations", {})
+    locations = world["locations"]
     if not isinstance(locations, dict) or not all(isinstance(v, list) and all(isinstance(x, dict) for x in v) for v in locations.values()):
         raise SystemExit("the world file's `locations` must map each day segment to a list of objects")
 
@@ -309,6 +318,10 @@ def picture_list(world: dict, world_dir: Path, unconverted: bool = False) -> lis
     --unconverted packs them. Two fields that give one address the same picture count once; two different pictures at one address
     are refused (by world_release.picture_slots)."""
     _check_world_shape(world)
+    import sprite_layout
+    view = sprite_layout.checked_view(world_dir, world)      # a layout world: every picture path comes from the reader's checked records
+    if view is not None:
+        world = view
     import world_release
     try:
         slots = world_release.picture_slots(world, world_dir)
@@ -340,6 +353,10 @@ def picture_list(world: dict, world_dir: Path, unconverted: bool = False) -> lis
 def run_pictures(a) -> int:
     world_dir = a.world.resolve()
     path = fullbody_build.game_folder(world_dir, a.game) / "world.json"
+    import sprite_layout
+    layout = sprite_layout.open_world(world_dir)
+    if layout is not None and path.parent.resolve() == layout.folder:
+        raise SystemExit(f"{path.parent} is the world's sprite folder, not a game: its world.json holds the sprite tool's settings")
     if not path.is_file():
         raise SystemExit(f"{path} is missing: build the game first (build_world.py --world <world folder> --game {a.game})")
     try:
