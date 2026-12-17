@@ -46,13 +46,39 @@ class DataRoot(unittest.TestCase):
                 self.open_with(bad)
             self.assertIn("data_root", str(cm.exception))
 
+    def test_a_drive_qualified_path_is_named_as_such(self):
+        for bad in ("/abs", "C:x"):
+            with self.assertRaises(SystemExit, msg=bad) as cm:
+                self.open_with(bad)
+            self.assertIn("an absolute or drive-qualified path", str(cm.exception))
+
+    def test_a_data_root_that_is_not_an_existing_folder_is_a_named_refusal(self):
+        (self.wdir / "afile.txt").write_text("x", encoding="utf-8")
+        for bad in ("../missing-folder", "../afile.txt"):
+            with self.assertRaises(SystemExit, msg=bad) as cm:
+                self.open_with(bad)
+            self.assertIn("data_root", str(cm.exception))
+            self.assertIn("not an existing folder", str(cm.exception))
+
+    def test_a_data_root_that_path_resolution_rejects_is_a_named_refusal(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.open_with("..\u0000")
+        self.assertIn("data_root", str(cm.exception))
+
+    def test_a_base_given_in_another_spelling_is_not_refused(self):
+        lay = self.open_with("..")
+        base = lay.folder / "sprites" / ".."          # the same folder, spelled with a parent step
+        self.assertEqual(lay._inside(base, "art/x.png", "t"), (lay.folder / "art" / "x.png").resolve())
+
+    def test_a_path_leaving_the_base_but_not_the_world_hits_the_base_check(self):
+        lay = self.open_with(".")
+        with self.assertRaises(SystemExit) as cm:
+            lay._inside(lay.data_root, "../x.png", "t")
+        self.assertIn("outside its base folder", str(cm.exception))
+
     def test_the_default_is_the_sprite_folder(self):
         for v in (None, "."):
             self.assertEqual(self.open_with(v).data_root, self.s.root.resolve())
-
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class DataRootBuild(unittest.TestCase):
@@ -93,13 +119,13 @@ class DataRootDrawnNeutral(unittest.TestCase):
     the neutral's own `sprite` field is relative to the sprite folder (`sprites/...`); the reader compares them as the shared tool does."""
     EXPRS = ["neutral", "happy"]
 
-    def build(self, input_form):
+    def build(self, input_form, root=".."):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         wdir, s = sf.make_world(Path(t.name), exprs=self.EXPRS, chest="drawn")
         w = s.root / "world.json"
         doc = json.loads(w.read_text(encoding="utf-8"))
-        doc["data_root"] = ".."
+        doc["data_root"] = root
         w.write_text(json.dumps(doc), encoding="utf-8")
 
         def change(prov):
@@ -116,3 +142,12 @@ class DataRootDrawnNeutral(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm:
             self.build(lambda sprite: sprite)
         self.assertIn("do not name", str(cm.exception))
+
+    def test_a_neutral_outside_the_data_root_is_a_named_refusal(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.build(lambda sprite: sprite, root="characters")
+        self.assertIn("data root", str(cm.exception))
+
+
+if __name__ == "__main__":
+    unittest.main()

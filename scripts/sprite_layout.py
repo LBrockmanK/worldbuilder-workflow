@@ -537,24 +537,35 @@ class Layout:
         return self._hashes[path]
 
     def _read_data_root(self, value) -> Path:
-        """The folder every record path is read against: the sprite folder or a folder above it, but never outside the world folder."""
+        """The folder a record's input paths (rolls, inputs, edit-chain files) are read against, named by world.json `data_root` relative to
+        the sprite folder. It is any existing folder inside the world folder: the sprite folder, a folder above it, or another folder in the
+        world. A provenance `sprite` field is read against the sprite folder and a manifest file name against its set folder, never against
+        this root. A record path is refused when it leaves its own base (see `_inside`) or the world folder."""
         text = _text(value, "world.json data_root").replace(chr(92), "/")
         if text.startswith("/") or re.match(r"[A-Za-z]:", text):
-            _refuse(f"world.json data_root {value!r} is an absolute path; it names a folder relative to the sprite folder")
-        root = (self.folder / text).resolve()
+            _refuse(f"world.json data_root {value!r} is an absolute or drive-qualified path; it names a folder relative to the sprite folder")
+        try:
+            root = (self.folder / text).resolve()
+        except (ValueError, OSError) as err:
+            _refuse(f"world.json data_root {value!r} cannot be resolved as a path ({err}); it names a folder relative to the sprite folder")
         if not root.is_relative_to(self.wdir):
             _refuse(f"world.json data_root {value!r} leaves the world folder {self.wdir}; it may leave the sprite folder but not the world folder")
+        if not root.is_dir():
+            _refuse(f"world.json data_root {value!r} is not an existing folder ({root}); it names the folder the record paths are read against")
         return root
 
     def _data_rel(self, sprite: str) -> str:
         """A `sprite` field (relative to the sprite folder) as a path relative to the data root, the form a record's input paths take
-        (the shared tool's references.relative_paths); the field's own text when the picture lies outside the data root."""
+        (the shared tool's references.relative_paths). A picture outside the data root cannot be expressed that way and is a named refusal,
+        as the shared tool's `normalised.relative` refuses it."""
         try:
             return (self.folder / sprite).resolve().relative_to(self.data_root).as_posix()
         except ValueError:
-            return sprite
+            _refuse(f"the sprite {sprite!r} lies outside the data root {self.data_root}, so the inputs of a picture drawn from it cannot be "
+                    f"named relative to the data root; set world.json data_root to a folder that holds it")
 
     def _inside(self, base: Path, rel: str, what: str) -> Path:
+        base = Path(base).resolve()
         path = (base / rel).resolve()
         if not path.is_relative_to(self.wdir):
             _refuse(f"{what}: {rel!r} resolves outside the world folder")
