@@ -383,7 +383,10 @@ class Checks(unittest.TestCase):
             return r.returncode, r.stdout + r.stderr
 
     def calendar_line(self, output):
-        return next(l for l in output.splitlines() if "calendar" in l and ("PASS" in l or "FAIL" in l))
+        line = next((l for l in output.splitlines() if "calendar" in l and ("PASS" in l or "FAIL" in l)), None)
+        if line is None:
+            self.fail(f"no calendar result line in the audit output:" + chr(10) + output)
+        return line
 
     def test_segments_option_takes_two_and_four_names_with_no_configuration(self):
         for own in (["Day", "Night"], ["Morning", "Afternoon", "Evening", "Night"]):
