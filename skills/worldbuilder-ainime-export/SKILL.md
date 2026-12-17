@@ -162,7 +162,8 @@ The platform still writes a single `calendarConfig.dailyInfluenceCap` field besi
   "Spring": {
     "<segment 1>": ["Light fog lifting...", "Crisp clean air..."],
     "<segment 2>": ["..."],
-    "<segment 3>": ["..."]
+    "<segment 3>": ["..."],
+    "<segment 4>": ["..."]
   }
 }
 ```

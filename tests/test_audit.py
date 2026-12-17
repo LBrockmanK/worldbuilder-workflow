@@ -335,12 +335,43 @@ class Checks(unittest.TestCase):
         self.assertEqual(c.status, "FAIL")
         self.assertIn("evt_market", c.lines[0])
 
-    def test_world_declaring_no_three_segments_fails(self):
+    def world_with(self, own):
+        w = clean_world_json()
+        w["calendarConfig"]["daySegments"] = list(own)
+        w["calendarConfig"]["weatherPools"] = {s: {seg: ["clear"] for seg in own} for s in w["calendarConfig"]["weatherPools"]}
+        w["locations"] = {seg: [] for seg in own}
+        w["artStyle"]["background"]["time_contexts"] = {seg.lower().replace(" ", "_"): "x" for seg in own}
+        return w
+
+    def test_a_world_declaring_four_segments_passes_the_calendar_check(self):
+        own = ["Morning", "Afternoon", "Evening", "Night"]
+        self.assertEqual({c.number: c for c in audit_world.script_checks(self.world_with(own), {"segments": own})}[5].status, "PASS")
+
+    def test_a_world_declaring_two_segments_passes_the_calendar_check(self):
+        own = ["Day", "Night"]
+        self.assertEqual({c.number: c for c in audit_world.script_checks(self.world_with(own), {"segments": own})}[5].status, "PASS")
+
+    def test_a_world_declaring_no_segments_fails_and_names_the_declaration(self):
         c = {x.number: x for x in audit_world.script_checks(clean_world_json(), {})}[5]
         self.assertEqual(c.status, "FAIL")
         self.assertIn("declare", c.lines[0])
+        self.assertIn('config.json "segments"', c.lines[0])
         self.assertEqual(run(clean_world_json(), segments=SEGMENTS)[5].status, "PASS")  # --segments stands in
 
+    def test_a_world_file_differing_from_the_declaration_names_both_lists(self):
+        own = ["Morning", "Afternoon", "Evening", "Night"]
+        c = {x.number: x for x in audit_world.script_checks(self.world_with(SEGMENTS), {"segments": own})}[5]
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn(str(SEGMENTS), c.lines[0])
+        self.assertIn(str(own), c.lines[0])
+
+    def test_a_weather_pool_keyed_by_another_name_still_fails(self):
+        own = ["Morning", "Afternoon", "Evening", "Night"]
+        w = self.world_with(own)
+        w["calendarConfig"]["weatherPools"]["Spring"] = {"Morning": ["x"], "Afternoon": ["x"], "Evening": ["x"], "Dusk": ["x"]}
+        c = {x.number: x for x in audit_world.script_checks(w, {"segments": own})}[5]
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("weatherPools.Spring", c.lines[0])
 
     def test_time_contexts_are_keyed_by_the_segment_name_lowercased_with_underscores(self):
         own = ["Evening", "Night", "Blood Day"]
