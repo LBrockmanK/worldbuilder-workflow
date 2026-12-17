@@ -927,6 +927,31 @@ class Layout:
                     f"{sprite} with its hash {digest[:12]}... (or the roll its edit chain starts from); draw it again from that neutral")
 
     # -- the look and the acting text ------------------------------------------------------------------------------------------
+    def _lock_neutral(self, s: _Set) -> None:
+        """The full-body neutral of a set whose shipped keys do not include it: it must be locked, and its record checks pass."""
+        if "neutral" not in s.production or "neutral" not in s.keys:
+            _refuse(f"{s.cid}: no locked full-body neutral is available to take the look from")
+        self._check_full(s, "neutral")
+
+    def _neutral_roll(self, s: _Set, neutral: dict) -> str:
+        """The roll the locked neutral was drawn from, as its `source_roll` names it, established against the record that holds it: an
+        edited neutral's edit chain starts at it, an unedited neutral's normalisation record names it. Anything else is a refusal."""
+        what = f"{s.cid} neutral"
+        roll = neutral.get("source_roll")
+        if not isinstance(roll, str) or not roll.strip():
+            _refuse(f"{what}: the provenance entry names no `source_roll` (found {roll!r}), so the picture it was drawn from cannot be told "
+                    f"from an earlier drawing's")
+        chain = neutral.get("edit_chain")
+        if isinstance(chain, list) and chain:
+            first, where = _obj(chain[0], f"{what}: the entry's edit chain link").get("file"), "the edit chain's first file"
+        else:
+            norm = neutral.get("normalisation")
+            first, where = (norm.get("roll") if isinstance(norm, dict) else None), "the roll its normalisation record names"
+        if not (isinstance(first, str) and _same(roll, first)):
+            _refuse(f"{what}: its `source_roll` {roll!r} is not {where} ({first!r}); the record is damaged, so the picture it was drawn "
+                    f"from cannot be told from an earlier drawing's")
+        return roll
+
     def _look_and_prompts(self, s: _Set, keyed: dict) -> tuple[str, dict]:
         """The look preamble and each expression's acting text, parsed from the prompts the full-body entries hold. The shipped look
         is the one the non-neutral expressions were drawn with (a neutral drawn in another style is kept); an expression in the
@@ -936,26 +961,36 @@ class Layout:
             looks[e], prompts[e] = _parse_prompt(s.entry(key).get("prompt"), f"{s.cid} {key}")
         neutral = s.production.get("neutral")
         kept = set(_obj(neutral.get(KEPT, {}), f"{s.cid}: the neutral's {KEPT} map")) if isinstance(neutral, dict) else set()
-        own_roll = neutral.get("source_roll") if isinstance(neutral, dict) else None       # the locked neutral's own roll, in the form a record's inputs name it
         evidence = [r["picture"] for r in (s.character.get("references") or [])
-                    if isinstance(r, dict) and r.get("for") == EVIDENCE_ONLY and isinstance(r.get("picture"), str)
-                    and not (isinstance(own_roll, str) and _same(r["picture"], own_roll))]
+                    if isinstance(r, dict) and r.get("for") == EVIDENCE_ONLY and isinstance(r.get("picture"), str)]
+        own_roll = None
+        if evidence and isinstance(neutral, dict):
+            own_roll = self._neutral_roll(s, neutral)              # the neutral's own roll is only as good as its record: established before it is trusted
+        own = [ev for ev in evidence if own_roll is not None and _same(ev, own_roll)]
+        earlier = [ev for ev in evidence if ev not in own]
+        granted = set()
 
         def drawn_from_evidence(key: str) -> bool:
-            """True when the key's recorded inputs name an evidence-only picture of the character: it was drawn from an earlier
-            drawing's picture, so its look is left out of the comparison like a kept expression's. The locked neutral's own source roll
-            is not an earlier drawing: an expression drawn from it keeps its look in the comparison."""
+            """True when the key's recorded inputs name an earlier drawing's picture among the character's evidence-only references: its
+            look is left out of the comparison like a kept expression's. The locked neutral's own source roll is not an earlier drawing:
+            an expression drawn from it keeps its look in the comparison. Every recorded input path is checked, whatever evidence remains."""
             images = s.entry(key).get("input_images")
-            return isinstance(images, list) and any(_same(i, ev) for i in images for ev in evidence)
+            if not isinstance(images, list):
+                return False
+            if any(_same(i, ev) for i in images for ev in earlier):
+                return True
+            if any(_same(i, ev) for i in images for ev in own):
+                granted.add(key)
+            return False
         shown = {e: look for e, look in looks.items() if e != "neutral" and keyed[e] not in kept and not drawn_from_evidence(keyed[e])}
+        if granted & set(keyed[e] for e in shown) and "neutral" not in looks:
+            self._lock_neutral(s)                    # the exception rests on the neutral's record: a neutral outside the needed keys is checked like a shipped one
         if not shown:
             if "neutral" in looks:
                 return looks["neutral"], prompts
             # a mixed square set whose cropped expressions are all kept from an earlier neutral: the look is the locked full-body
             # neutral's (its sprite is checked as a shipped full-body picture is)
-            if "neutral" not in s.production or "neutral" not in s.keys:
-                _refuse(f"{s.cid}: no full-body prompt of the shipped expressions is available to take the look from")
-            self._check_full(s, "neutral")
+            self._lock_neutral(s)
             return _parse_prompt(s.entry("neutral").get("prompt"), f"{s.cid} neutral")[0], prompts
         first = next(iter(shown))
         odd = {e for e, look in shown.items() if look != shown[first]}

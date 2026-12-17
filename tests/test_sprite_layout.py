@@ -516,31 +516,131 @@ class Looks(Case):
         self.s.edit_prov(lambda p: p["production"]["sad"].update(prompt=fixture.prompt_record("another style. a tall woman.", fixture.acting_for("sad"), "sad")))
         self.refused("different look preamble")
 
-    def neutral_roll_world(self, evidence_is_roll=True):
+    NAMES = ["default", "default--thigh", "default--ankle", "default--full"]
+
+    def neutral_roll_world(self, evidence_is_roll=True, data_root=None, spell=(str, str, str), **kw):
         """An Aegis-shaped set: the neutral was drawn in a card style, every expression in the house style from the neutral's own source
-        roll, which the character record keeps as an evidence-only reference (or, with `evidence_is_roll` false, another picture)."""
-        self.world()
+        roll, which the character record keeps as an evidence-only reference (or, with `evidence_is_roll` false, another picture).
+        `spell` is how the character record, the expressions' inputs and the neutral's source_roll write the roll."""
+        self.world(**kw)
         roll = self.s.prov["production"]["neutral"]["source_roll"]
         picture = roll if evidence_is_roll else "references/earlier_neutral.png"
-        self.s.character["references"] = [{"picture": picture, "shows": "evidence only", "for": "evidence only"}]
+        shown = spell[0](picture) if evidence_is_roll else picture
+        inputs = spell[1](picture) if evidence_is_roll else picture
+        if data_root is not None:
+            self.s.world["data_root"] = data_root
+        self.s.character["references"] = [{"picture": shown, "shows": "evidence only", "for": "evidence only"}]
         self.s.write()
         def change(p):
             p["production"]["neutral"]["prompt"] = fixture.prompt_record("card style: glossy. a tall woman", fixture.NEUTRAL_ACTING, "neutral")
+            p["production"]["neutral"]["source_roll"] = spell[2](roll)
             for key, e in p["production"].items():
                 if key != "neutral":
-                    e["input_images"] = [*e["input_images"], picture]
+                    e["input_images"] = [*e["input_images"], inputs]
                     e["input_sha256"] = [*e["input_sha256"], "f" * 64]
         self.s.edit_prov(change)
 
     def test_the_neutrals_own_roll_as_evidence_does_not_leave_the_expressions_out_of_the_look(self):
         self.neutral_roll_world()
-        for s in self.sets()[1:]:
-            self.assertEqual(s["appearance"], fixture.LOOK)
+        sets = self.sets()
+        self.assertEqual([s["name"] for s in sets], self.NAMES)
+        self.assertEqual([s["appearance"] for s in sets], [fixture.LOOK] * 4)
 
     def test_another_evidence_only_picture_still_leaves_the_expressions_out(self):
         self.neutral_roll_world(evidence_is_roll=False)
-        for s in self.sets()[1:]:
-            self.assertEqual(s["appearance"], "card style: glossy. a tall woman")
+        sets = self.sets()
+        self.assertEqual([s["name"] for s in sets], self.NAMES)
+        self.assertEqual([s["appearance"] for s in sets], ["card style: glossy. a tall woman"] * 4)
+
+    def test_a_character_with_both_kinds_of_evidence_keeps_the_roll_drawn_one_and_leaves_the_other_out(self):
+        self.neutral_roll_world()
+        earlier = "references/earlier_neutral.png"
+        self.s.character["references"].append({"picture": earlier, "shows": "the earlier neutral", "for": "evidence only"})
+        self.s.write()
+        def change(p):
+            sad = p["production"]["sad"]
+            sad["input_images"] = [*sad["input_images"], earlier]
+            sad["input_sha256"] = [*sad["input_sha256"], "e" * 64]
+            sad["prompt"] = fixture.prompt_record("another style. a tall woman.", fixture.acting_for("sad"), "sad")
+        self.s.edit_prov(change)
+        sets = self.sets()
+        self.assertEqual([s["name"] for s in sets], self.NAMES)
+        self.assertEqual([s["appearance"] for s in sets], [fixture.LOOK] * 4)          # happy (the roll only) keeps its look; sad is left out
+        self.assertEqual(sets[0]["expressionPrompts"]["sad"], fixture.acting_for("sad"))
+
+    def test_equivalent_spellings_of_the_roll_under_a_data_root_are_the_same_picture(self):
+        for spell in ((str, str, str), (lambda r: "./" + r, lambda r: r.replace("/", chr(92)), str),
+                      (str, lambda r: "./" + r, lambda r: r.replace("/", chr(92))), (lambda r: r.replace("/", chr(92)), str, lambda r: "./" + r)):
+            with self.subTest(spell=[f(".") for f in spell]):
+                self.neutral_roll_world(data_root="..", spell=spell)
+                sets = self.sets()
+                self.assertEqual([s["name"] for s in sets], self.NAMES)
+                self.assertEqual([s["appearance"] for s in sets], [fixture.LOOK] * 4)
+
+    def edit_neutral(self):
+        """The neutral was edited: its edit chain starts at its roll, and its normalisation record names the chain's last file."""
+        roll = self.s.prov["production"]["neutral"]["source_roll"]
+        edited = roll[:-len(".png")] + "_edited.png"
+        def change(p):
+            n = p["production"]["neutral"]
+            n["edit_chain"] = [{"file": roll}, {"file": edited}]
+            n["normalisation"]["roll"] = edited
+        self.s.edit_prov(change)
+
+    def test_a_damaged_source_roll_of_the_neutral_is_refused_not_read_as_another_look(self):
+        self.neutral_roll_world()
+        self.edit_neutral()
+        self.assertEqual(self.sets()[0]["appearance"], fixture.LOOK)                    # the edited neutral's chain starts at the roll
+        for label, change in (("no source_roll", lambda n: n.pop("source_roll")),
+                              ("another source_roll", lambda n: n.update(source_roll="diagnostics/other_roll.png")),
+                              ("a source_roll that is no text", lambda n: n.update(source_roll=5))):
+            self.neutral_roll_world()
+            self.edit_neutral()
+            self.s.edit_prov(lambda p: change(p["production"]["neutral"]))
+            with self.subTest(label):
+                self.refused("source_roll")
+        self.neutral_roll_world()                                                       # an unedited neutral: its normalisation record names the roll
+        self.s.edit_prov(lambda p: p["production"]["neutral"]["normalisation"].update(roll="diagnostics/other_roll.png"))
+        self.refused("roll")
+
+    def test_the_recorded_input_paths_are_checked_when_the_neutrals_roll_is_the_only_evidence(self):
+        for bad in ("../image.png", "/bad.png", ""):
+            self.neutral_roll_world()
+            self.s.edit_prov(lambda p: p["production"]["happy"].update(input_images=[bad, p["production"]["happy"]["input_images"][-1]]))
+            with self.subTest(bad=bad):
+                self.refused("path")
+
+    def mixed_square_world(self):
+        """A square world whose neutral is a drawn chest picture and whose other keys are cropped chest pictures, the neutral drawn
+        in a card style from the roll the character record keeps as evidence only."""
+        self.neutral_roll_world(chest="both", types=("full", "chest"))
+        cfg = json.loads((self.wdir / "config.json").read_text(encoding="utf-8"))
+        del cfg["sprite_layout"]["sprite_type"]
+        (self.wdir / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        def prov(p):
+            for key, e in p["production"].items():
+                e["crops"].pop("chest" if key == "neutral" else "x", None)
+            for key in ("happy", "sad"):
+                p["drawn"]["chest"].pop(key)
+        self.s.edit_prov(prov)
+        def manifest(m):
+            m["crops"]["chest"].pop("neutral")
+            for key in ("happy", "sad"):
+                m["drawn"]["chest"].pop(key)
+        self.s.edit_manifest(manifest)
+
+    def test_a_mixed_square_set_establishes_the_neutrals_lock_before_the_roll_exception(self):
+        self.mixed_square_world()
+        sets = self.sets()
+        self.assertEqual([s["name"] for s in sets], ["default"])
+        self.assertEqual(sets[0]["appearance"], fixture.LOOK)
+        for label, change in (("no lock", lambda: self.s.edit_manifest(lambda m: m["keys"].pop("neutral"), rederive=False)),
+                              ("another roll", lambda: self.s.edit_prov(lambda p: p["production"]["neutral"]["normalisation"].update(roll="diagnostics/other_roll.png"))),
+                              ("another hash", lambda: self.s.edit_prov(lambda p: p["production"]["neutral"].update(sha256="9" * 64)))):
+            self.mixed_square_world()
+            change()
+            with self.subTest(label):
+                self.refused("neutral")
 
     def test_a_neutral_in_another_style_ships_the_expressions_look(self):
         self.world()
