@@ -546,6 +546,14 @@ class Layout:
             _refuse(f"world.json data_root {value!r} leaves the world folder {self.wdir}; it may leave the sprite folder but not the world folder")
         return root
 
+    def _data_rel(self, sprite: str) -> str:
+        """A `sprite` field (relative to the sprite folder) as a path relative to the data root, the form a record's input paths take
+        (the shared tool's references.relative_paths); the field's own text when the picture lies outside the data root."""
+        try:
+            return (self.folder / sprite).resolve().relative_to(self.data_root).as_posix()
+        except ValueError:
+            return sprite
+
     def _inside(self, base: Path, rel: str, what: str) -> Path:
         path = (base / rel).resolve()
         if not path.is_relative_to(self.wdir):
@@ -774,7 +782,7 @@ class Layout:
             self._picture(s, key, "chest", "cropped")           # the chest crop it was made from is checked as a shipped picture is
         sprite = _rel(record.get("sprite"), f"{what}: the {label}'s provenance sprite")
         digest = _hash(record.get("sha256"), f"{what}: the {label}'s provenance sha256")
-        path = self._inside(self.data_root, sprite, f"{what}: the {label}")
+        path = self._inside(self.folder, sprite, f"{what}: the {label}")     # a `sprite` field is read against the sprite folder, as the shared tool reads it (lock.py), never the data root
         if t == "full" or source != "backdrop":
             if listed is None:
                 _refuse(f"{what}: the manifest names no {label}, while the provenance record names {sprite}")
@@ -887,6 +895,7 @@ class Layout:
         want, kept = self._earlier(s, s.drawn_block(t), key, what)
         sprite = _rel(want.get("sprite"), f"{what}: the drawn {t} neutral's sprite")
         digest = _hash(want.get("sha256"), f"{what}: the drawn {t} neutral's sha256")
+        sprite = self._data_rel(sprite)           # inputs are read against the data root; a `sprite` field against the sprite folder
         images, hashes = entry.get("input_images"), entry.get("input_sha256")
         if not (isinstance(images, list) and isinstance(hashes, list)):
             _refuse(f"{what}: the drawn {t} entry records no input pictures, so the neutral it was drawn from cannot be named")

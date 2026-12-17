@@ -53,3 +53,66 @@ class DataRoot(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DataRootBuild(unittest.TestCase):
+    """A world whose data_root is ".." (the form the converter writes): a provenance `sprite` and a manifest file name are read against the
+    sprite folder and the set folder, as the shared tool reads them (lock.py: a `sprite` field is relative to the world folder, i.e. the
+    sprite folder); every other record path (rolls, inputs) is only compared as text by the reader, and is relative to the data root."""
+    EXPRS = ["neutral", "happy"]
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.wdir, self.s = sf.make_world(Path(t.name), exprs=self.EXPRS)
+
+    def sets(self, data_root):
+        w = self.s.root / "world.json"
+        doc = json.loads(w.read_text(encoding="utf-8"))
+        doc["data_root"] = data_root
+        w.write_text(json.dumps(doc), encoding="utf-8")
+        return sprite_layout.open_world(self.wdir).sprite_sets("aa", self.EXPRS, None)
+
+    def test_the_default_world_builds(self):
+        self.assertTrue(self.sets("."))
+
+    def test_the_same_world_builds_with_the_data_root_at_the_world_folder(self):
+        self.assertEqual(self.sets(".."), self.sets("."))
+
+    def test_a_missing_sprite_is_still_named_with_the_data_root_above(self):
+        self.sets("..")
+        for p in (self.s.root / "sprites").rglob("*_happy.png"):
+            p.unlink()
+        with self.assertRaises(SystemExit) as cm:
+            self.sets("..")
+        self.assertIn("missing", str(cm.exception))
+
+
+class DataRootDrawnNeutral(unittest.TestCase):
+    """A drawn expression's `input_images` name the drawn neutral relative to the data root (`art/sprites/...` for data_root ".."), while
+    the neutral's own `sprite` field is relative to the sprite folder (`sprites/...`); the reader compares them as the shared tool does."""
+    EXPRS = ["neutral", "happy"]
+
+    def build(self, input_form):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        wdir, s = sf.make_world(Path(t.name), exprs=self.EXPRS, chest="drawn")
+        w = s.root / "world.json"
+        doc = json.loads(w.read_text(encoding="utf-8"))
+        doc["data_root"] = ".."
+        w.write_text(json.dumps(doc), encoding="utf-8")
+
+        def change(prov):
+            for key, e in prov["drawn"]["chest"].items():
+                if key != "neutral":
+                    e["input_images"] = [input_form(e["input_images"][0])]
+        s.edit_prov(change)
+        return sprite_layout.open_world(wdir).sprite_sets("aa", self.EXPRS, None)
+
+    def test_inputs_named_from_the_data_root_match_the_neutral(self):
+        self.assertTrue(self.build(lambda sprite: "art/" + sprite))
+
+    def test_inputs_named_from_the_sprite_folder_do_not_match_when_the_data_root_is_above(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.build(lambda sprite: sprite)
+        self.assertIn("do not name", str(cm.exception))
