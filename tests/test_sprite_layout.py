@@ -351,6 +351,14 @@ class Checks(Case):
         self.drawn_bytes(self.jpeg(8, 6))
         self.refused("sad", "8x6", "square")                                  # the size is read, not guessed
 
+    def test_a_jpeg_whose_frame_header_lies_beyond_a_megabyte_is_read(self):
+        good = self.jpeg(8, 8)
+        comment = b"\xff\xfe\xff\xff" + bytes(65533)                     # a comment segment of the largest size
+        self.drawn_bytes(good[:2] + comment * 17 + good[2:])               # the frame header lies 1.1 MB in
+        self.assertEqual(len(self.sets()), 4)
+        self.drawn_bytes(good[:2] + comment * 17 + self.jpeg(8, 6)[2:])
+        self.refused("sad", "8x6", "square")
+
     def test_a_drawn_picture_with_an_unreadable_header_is_a_named_refusal(self):
         good = self.jpeg(8, 8)
         zeros = bytes(30)
@@ -593,7 +601,7 @@ class Looks(Case):
         self.neutral_roll_world()
         earlier = "references/earlier_neutral.png"
         self.s.character["references"].append({"picture": earlier, "shows": "the earlier neutral", "for": "evidence only"})
-        self.s.write()
+        (self.s.root / "characters" / "aa.json").write_text(json.dumps(self.s.character, indent=2), encoding="utf-8")   # the character record only: the provenance edits stay
         def change(p):
             sad = p["production"]["sad"]
             sad["input_images"] = [*sad["input_images"], earlier]
@@ -604,6 +612,12 @@ class Looks(Case):
         self.assertEqual([s["name"] for s in sets], self.NAMES)
         self.assertEqual([s["appearance"] for s in sets], [fixture.LOOK] * 4)          # happy (the roll only) keeps its look; sad is left out
         self.assertEqual(sets[0]["expressionPrompts"]["sad"], fixture.acting_for("sad"))
+        prov = json.loads((self.s.set_dir / "provenance.json").read_text(encoding="utf-8"))["production"]
+        roll = prov["neutral"]["source_roll"]                                             # the inputs the reader gets are the intended ones
+        self.assertIn(roll, prov["happy"]["input_images"])
+        self.assertNotIn(earlier, prov["happy"]["input_images"])
+        self.assertIn(roll, prov["sad"]["input_images"])
+        self.assertIn(earlier, prov["sad"]["input_images"])
 
     def test_equivalent_spellings_of_the_roll_under_a_data_root_are_the_same_picture(self):
         for spell in ((str, str, str), (lambda r: "./" + r, lambda r: r.replace("/", chr(92)), str),
@@ -645,12 +659,55 @@ class Looks(Case):
             self.neutral_roll_world()
             self.s.edit_prov(lambda p: p["production"]["happy"].update(input_images=[bad, p["production"]["happy"]["input_images"][-1]]))
             with self.subTest(bad=bad):
-                self.refused("path")
+                self.refused("input_images")
 
-    def mixed_square_world(self):
+    def test_a_missing_or_malformed_input_list_is_a_named_refusal_before_the_expression_is_classified(self):
+        for world in (self.evidence_world, self.neutral_roll_world):
+            for label, bad in (("missing", None), ("not a list", "x.png"), ("a null element", ["references/portrait.png", None]),
+                               ("a number", [5]), ("an object", [{}])):
+                world()
+                def change(p):
+                    e = p["production"]["happy"]
+                    if bad is None:
+                        e.pop("input_images")
+                    else:
+                        e["input_images"] = bad
+                self.s.edit_prov(change)
+                with self.subTest(msg=f"{world.__name__} {label}"):
+                    self.refused("happy", "input_images")
+
+    def test_every_recorded_input_path_is_checked_in_any_position_and_with_any_evidence(self):
+        earlier = "references/earlier_neutral.png"
+        for bad in ("../bad.png", "/bad.png", ""):
+            def at_end(p, first):
+                e = p["production"]["happy"]
+                e["input_images"] = [first, bad]
+                e["input_sha256"] = ["f" * 64, "f" * 64]
+            for label, make, first in (("the neutral's roll first", self.neutral_roll_world, None),
+                                       ("earlier evidence first", lambda: self.evidence_world(), earlier),
+                                       ("no evidence at all", self.world, "references/portrait.png")):
+                make()
+                roll = self.s.prov["production"]["neutral"]["source_roll"]
+                self.s.edit_prov(lambda p: at_end(p, first or roll))
+                with self.subTest(label, bad=bad):
+                    self.refused("input_images")
+
+    def test_a_malformed_neutral_roll_path_is_refused_naming_the_neutral_and_the_field(self):
+        self.neutral_roll_world()
+        self.edit_neutral()
+        self.s.edit_prov(lambda p: p["production"]["neutral"].update(source_roll="../image.png"))
+        text = self.refused("source_roll")
+        self.assertIn("aa neutral", text)
+        self.neutral_roll_world()
+        self.edit_neutral()
+        self.s.edit_prov(lambda p: p["production"]["neutral"]["edit_chain"][0].update(file="/bad.png"))
+        text = self.refused("edit chain")
+        self.assertIn("aa neutral", text)
+
+    def mixed_square_world(self, **kw):
         """A square world whose neutral is a drawn chest picture and whose other keys are cropped chest pictures, the neutral drawn
         in a card style from the roll the character record keeps as evidence only."""
-        self.neutral_roll_world(chest="both", types=("full", "chest"))
+        self.neutral_roll_world(chest="both", types=("full", "chest"), **kw)
         cfg = json.loads((self.wdir / "config.json").read_text(encoding="utf-8"))
         del cfg["sprite_layout"]["sprite_type"]
         (self.wdir / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
@@ -671,13 +728,28 @@ class Looks(Case):
         sets = self.sets()
         self.assertEqual([s["name"] for s in sets], ["default"])
         self.assertEqual(sets[0]["appearance"], fixture.LOOK)
-        for label, change in (("no lock", lambda: self.s.edit_manifest(lambda m: m["keys"].pop("neutral"), rederive=False)),
+        for label, change in (("no lock", lambda: self.s.edit_manifest(lambda m: m["keys"].pop("neutral"))),
                               ("another roll", lambda: self.s.edit_prov(lambda p: p["production"]["neutral"]["normalisation"].update(roll="diagnostics/other_roll.png"))),
                               ("another hash", lambda: self.s.edit_prov(lambda p: p["production"]["neutral"].update(sha256="9" * 64)))):
             self.mixed_square_world()
             change()
             with self.subTest(label):
-                self.refused("neutral")
+                text = self.refused("neutral")
+                if label == "no lock":
+                    self.assertIn("no locked full-body neutral", text)
+                if label == "another roll":
+                    self.assertIn("roll", text)
+                if label == "another hash":
+                    self.assertIn("hash", text)
+
+    def test_the_roll_exception_is_recognised_through_equivalent_spellings_of_the_inputs(self):
+        for spell in ((str, lambda r: "./" + r, str), (lambda r: r.replace("/", chr(92)), lambda r: r.replace("/", chr(92)), lambda r: "./" + r)):
+            self.mixed_square_world(data_root="..", spell=spell)
+            self.assertEqual(self.sets()[0]["appearance"], fixture.LOOK)
+            self.mixed_square_world(data_root="..", spell=spell)
+            self.s.edit_prov(lambda p: p["production"]["neutral"].update(sha256="9" * 64))
+            with self.subTest([f(".") for f in spell]):
+                self.assertIn("hash", self.refused("neutral"))              # only a recognised roll reaches the neutral's checks
 
     def test_a_neutral_in_another_style_ships_the_expressions_look(self):
         self.world()

@@ -147,43 +147,51 @@ def _png_size(path: Path, what: str) -> tuple[int, int]:
 
 def _drawn_size(path: Path, what: str) -> tuple[int, int]:
     """(width, height) of a drawn picture, read from its real format, whatever its file is named: a PNG from its header, a JPEG from
-    its first frame header (an SOF marker). Any other format, a damaged header or a zero size is a refusal; nothing is re-encoded."""
+    its first frame header (an SOF marker), reached by walking the JPEG's segments by their lengths, with no fixed read limit and
+    reading only what is needed. Any other format, a header that ends early or a zero size is a refusal; nothing is re-encoded."""
     def bad(why: str):
         _refuse(f"{what}: {path.name} {why}, so its size cannot be read")
     with open(path, "rb") as fh:
-        data = fh.read(1 << 20)                                   # a frame header sits in the first segments of a JPEG
-    if data[:8] == PNG_SIGNATURE:
-        if len(data) < 24 or data[12:16] != b"IHDR":
-            bad("has a damaged PNG header")
-        size = struct.unpack(">II", data[16:24])
-    elif data[:2] == b"\xff\xd8":
-        pos, size = 2, None
-        while pos + 4 <= len(data):
-            if data[pos] != 0xFF:
-                bad("has a damaged JPEG header (a marker is missing)")
-            marker = data[pos + 1]
-            if marker == 0xFF:                                    # fill byte before a marker
-                pos += 1
-                continue
-            if marker in (0x01, *range(0xD0, 0xD8)):              # markers with no length
-                pos += 2
-                continue
-            if marker in (0xD9, 0xDA):                            # end of image or start of scan before any frame header
-                break
-            length = struct.unpack(">H", data[pos + 2:pos + 4])[0]
-            if length < 2:
-                bad("has a damaged JPEG header (a segment length is wrong)")
-            if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
-                if pos + 9 > len(data) or length < 8:
-                    bad("has a damaged JPEG frame header")
-                height, width = struct.unpack(">HH", data[pos + 5:pos + 9])
-                size = (width, height)
-                break
-            pos += 2 + length
-        if size is None:
-            bad("has no readable JPEG frame header")
-    else:
-        bad("is neither a PNG nor a JPEG picture")
+        head = fh.read(24)
+        if head[:8] == PNG_SIGNATURE:
+            if len(head) < 24 or head[12:16] != b"IHDR":
+                bad("has a damaged PNG header")
+            size = struct.unpack(">II", head[16:24])
+        elif head[:2] == b"\xff\xd8":
+            size = None
+            pos = 2
+            while size is None:
+                fh.seek(pos)
+                seg = fh.read(4)
+                if len(seg) < 2:
+                    bad("ends before a JPEG frame header")
+                if seg[0] != 0xFF:
+                    bad("has a damaged JPEG header (a marker is missing)")
+                marker = seg[1]
+                if marker == 0xFF:                                # fill byte before a marker
+                    pos += 1
+                    continue
+                if marker == 0x01 or 0xD0 <= marker <= 0xD7:     # markers with no length
+                    pos += 2
+                    continue
+                if marker in (0xD9, 0xDA):                        # end of image or start of scan before any frame header
+                    bad("has no JPEG frame header before its image data")
+                if len(seg) < 4:
+                    bad("ends inside a JPEG segment header")
+                length = struct.unpack(">H", seg[2:4])[0]
+                if length < 2:
+                    bad("has a damaged JPEG header (a segment length is wrong)")
+                if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                    fh.seek(pos + 5)
+                    dims = fh.read(4)
+                    if len(dims) < 4 or length < 8:
+                        bad("has a damaged JPEG frame header")
+                    height, width = struct.unpack(">HH", dims)
+                    size = (width, height)
+                else:
+                    pos += 2 + length                             # the next segment follows this one's payload
+        else:
+            bad("is neither a PNG nor a JPEG picture")
     if min(size) < 1:
         bad("has a zero size in its header")
     return size
@@ -985,13 +993,16 @@ class Layout:
         if not isinstance(roll, str) or not roll.strip():
             _refuse(f"{what}: the provenance entry names no `source_roll` (found {roll!r}), so the picture it was drawn from cannot be told "
                     f"from an earlier drawing's")
+        roll = _rel(roll, f"{what}: `source_roll`")
         chain = neutral.get("edit_chain")
         if isinstance(chain, list) and chain:
-            first, where = _obj(chain[0], f"{what}: the entry's edit chain link").get("file"), "the edit chain's first file"
+            first = _obj(chain[0], f"{what}: the entry's edit chain link").get("file")
+            where, label = "the edit chain's first file", f"{what}: the edit chain's first file"
         else:
             norm = neutral.get("normalisation")
-            first, where = (norm.get("roll") if isinstance(norm, dict) else None), "the roll its normalisation record names"
-        if not (isinstance(first, str) and _same(roll, first)):
+            first = norm.get("roll") if isinstance(norm, dict) else None
+            where, label = "the roll its normalisation record names", f"{what}: the roll its normalisation record names"
+        if not isinstance(first, str) or _rel(first, label) != roll:
             _refuse(f"{what}: its `source_roll` {roll!r} is not {where} ({first!r}); the record is damaged, so the picture it was drawn "
                     f"from cannot be told from an earlier drawing's")
         return roll
@@ -1010,24 +1021,33 @@ class Layout:
         own_roll = None
         if evidence and isinstance(neutral, dict):
             own_roll = self._neutral_roll(s, neutral)              # the neutral's own roll is only as good as its record: established before it is trusted
-        own = [ev for ev in evidence if own_roll is not None and _same(ev, own_roll)]
-        earlier = [ev for ev in evidence if ev not in own]
+        own = [_rel(ev, f"{s.cid}: an evidence-only reference's picture") for ev in evidence if own_roll is not None and _same(ev, own_roll)]
+        earlier = [_rel(ev, f"{s.cid}: an evidence-only reference's picture") for ev in evidence if not (own_roll is not None and _same(ev, own_roll))]
         granted = set()
 
         def drawn_from_evidence(key: str) -> bool:
             """True when the key's recorded inputs name an earlier drawing's picture among the character's evidence-only references: its
             look is left out of the comparison like a kept expression's. The locked neutral's own source roll is not an earlier drawing:
-            an expression drawn from it keeps its look in the comparison. Every recorded input path is checked, whatever evidence remains."""
+            an expression drawn from it keeps its look in the comparison. The input list must exist, and every path in it is checked on its
+            own before either comparison, so no match and no missing evidence skips a check."""
+            what = f"{s.cid} {key}"
             images = s.entry(key).get("input_images")
             if not isinstance(images, list):
-                return False
-            if any(_same(i, ev) for i in images for ev in earlier):
+                _refuse(f"{what}: the provenance entry's `input_images` is missing or not a list ({images!r}), so the pictures it was drawn "
+                        f"from cannot be told from an earlier drawing's")
+            paths = [_rel(i, f"{what}: an `input_images` entry") for i in images]
+            if any(p in earlier for p in paths):
                 return True
-            if any(_same(i, ev) for i in images for ev in own):
+            if key not in kept and any(p in own for p in paths):
                 granted.add(key)
             return False
-        shown = {e: look for e, look in looks.items() if e != "neutral" and keyed[e] not in kept and not drawn_from_evidence(keyed[e])}
-        if granted & set(keyed[e] for e in shown) and "neutral" not in looks:
+        shown = {}
+        for e, look in looks.items():
+            if e != "neutral":
+                excluded = drawn_from_evidence(keyed[e])
+                if keyed[e] not in kept and not excluded:
+                    shown[e] = look
+        if granted and "neutral" not in looks:
             self._lock_neutral(s)                    # the exception rests on the neutral's record: a neutral outside the needed keys is checked like a shipped one
         if not shown:
             if "neutral" in looks:
