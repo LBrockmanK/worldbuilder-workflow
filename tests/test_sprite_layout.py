@@ -704,6 +704,74 @@ class Looks(Case):
         text = self.refused("edit chain")
         self.assertIn("aa neutral", text)
 
+    def earlier_world(self):
+        """A Corva-shaped set whose every non-neutral expression (happy and sad) was drawn with another look from an earlier neutral the
+        character record keeps as evidence only: the neutral's look ships, and losing the record of one input changes it."""
+        self.evidence_world()
+        picture = "references/earlier_neutral.png"
+        def change(p):
+            p["production"]["neutral"]["prompt"] = fixture.prompt_record("card style: glossy. a tall woman", fixture.NEUTRAL_ACTING, "neutral")
+            e = p["production"]["happy"]
+            e["prompt"] = fixture.prompt_record("another style. a tall woman.", fixture.acting_for("happy"), "happy")
+            e["input_images"] = [*e["input_images"], picture]
+            e["input_sha256"] = [*e["input_sha256"], "f" * 64]
+        self.s.edit_prov(change)
+        self.earlier_look = "card style: glossy. a tall woman"
+        self.assertEqual(self.sets()[0]["appearance"], self.earlier_look)  # both expressions are left out, so the neutral's look ships; losing the record of an input changes that
+        return picture
+
+    def test_a_lost_input_is_refused_when_its_hash_is_still_recorded(self):
+        self.earlier_world()
+        self.s.edit_prov(lambda p: p["production"]["happy"].update(input_images=p["production"]["happy"]["input_images"][:-1]))
+        self.refused("happy", "input_sha256")
+        self.earlier_world()
+        self.s.edit_prov(lambda p: p["production"]["happy"].pop("input_sha256"))               # a record with no hashes at all still passes
+        self.assertEqual(self.sets()[0]["appearance"], self.earlier_look)
+        self.earlier_world()
+        self.s.edit_prov(lambda p: p["production"]["happy"].update(input_sha256="x"))
+        self.refused("happy", "input_sha256")
+
+    def test_an_input_path_that_is_not_a_picture_path_is_refused(self):
+        for bad in (".", "./.", "./C:/bad.png", "C:/bad.png", "a" + chr(0) + "b"):
+            picture = self.earlier_world()
+            self.s.edit_prov(lambda p: p["production"]["happy"].update(
+                input_images=[i if i != picture else bad for i in p["production"]["happy"]["input_images"]]))
+            with self.subTest(bad=bad):
+                self.refused("happy", "input_images")
+
+    def test_a_damaged_evidence_only_reference_is_refused_not_dropped(self):
+        for label, change in (("no picture", lambda c: c["references"][0].pop("picture")), ("picture is a number", lambda c: c["references"][0].update(picture=5)),
+                              ("references is an object", lambda c: c.update(references={"picture": "x"})),
+                              ("an empty picture", lambda c: c["references"][0].update(picture="")),
+                              ("a parent picture", lambda c: c["references"][0].update(picture="../image.png"))):
+            self.earlier_world()
+            change(self.s.character)
+            (self.s.root / "characters" / "aa.json").write_text(json.dumps(self.s.character, indent=2), encoding="utf-8")
+            with self.subTest(label):
+                self.refused("aa", "reference")
+        self.neutral_roll_world()                                                       # the neutral has a roll: the message still names the reference
+        self.s.character["references"][0]["picture"] = "../image.png"
+        (self.s.root / "characters" / "aa.json").write_text(json.dumps(self.s.character, indent=2), encoding="utf-8")
+        self.refused("evidence-only reference", "aa")
+
+    def test_a_malformed_roll_of_a_shipped_neutral_is_refused_naming_the_neutral_and_the_field(self):
+        self.world()
+        self.s.edit_prov(lambda p: p["production"]["neutral"].update(source_roll="../image.png"))
+        self.refused("aa neutral", "source_roll")
+        self.world()
+        self.edit_neutral()
+        self.s.edit_prov(lambda p: p["production"]["neutral"]["edit_chain"][-1].update(file="/bad.png"))
+        self.refused("aa neutral", "edit chain")
+
+    def test_an_edited_neutrals_source_roll_is_validated_with_no_evidence_references(self):
+        for label, change in (("no source_roll", lambda n: n.pop("source_roll")),
+                              ("another source_roll", lambda n: n.update(source_roll="diagnostics/other_roll.png"))):
+            self.world()
+            self.edit_neutral()
+            self.s.edit_prov(lambda p: change(p["production"]["neutral"]))
+            with self.subTest(label):
+                self.refused("source_roll")
+
     def mixed_square_world(self, **kw):
         """A square world whose neutral is a drawn chest picture and whose other keys are cropped chest pictures, the neutral drawn
         in a card style from the roll the character record keeps as evidence only."""

@@ -123,6 +123,17 @@ def _rgb(v) -> bool:
     return isinstance(v, list) and len(v) == 3 and all(isinstance(c, int) and not isinstance(c, bool) and 0 <= c <= 255 for c in v)
 
 
+def _picture_path(value, what: str) -> str:
+    """A stored path that names a picture file: `_rel`, and the folder itself, an embedded NUL and a drive-qualified result (after a
+    leading `./` is dropped) are refused."""
+    if isinstance(value, str) and chr(0) in value:
+        _refuse(f"{what}: {value!r} contains a NUL character")
+    text = _rel(value, what)
+    if text == "." or re.match(r"[A-Za-z]:", text):
+        _refuse(f"{what}: {value!r} does not name a picture file")
+    return text
+
+
 def _scale_number(v, what: str, kind: str = "scale") -> float:
     """A scale or size value: a finite number above 0 and at most 10; an overflowing or non-finite value is a named refusal."""
     if isinstance(v, bool) or not isinstance(v, (int, float)):
@@ -896,9 +907,12 @@ class Layout:
         chain = entry.get("edit_chain")
         if isinstance(chain, list) and chain:
             roll = _obj(chain[-1], f"{what}: the entry's edit chain link").get("file")
+            label = f"{what}: the edit chain's last file"
         else:
             roll = entry.get("source_roll")
-        if not (_text(roll, f"{what}: the roll the provenance entry names") and _same(norm.get("roll"), roll)):
+            label = f"{what}: `source_roll`"
+        _text(roll, f"{what}: the roll the provenance entry names")
+        if _rel(roll, label) != _rel(norm.get("roll"), f"{what}: the normalisation record's roll"):
             _refuse(f"{what}: its normalisation record names the roll {norm.get('roll')!r}, not {roll!r} the provenance entry names; "
                     f"normalise the accepted roll again")
         want, have = s.sizes.get(key), norm.get("picture_size")
@@ -1016,13 +1030,16 @@ class Layout:
             looks[e], prompts[e] = _parse_prompt(s.entry(key).get("prompt"), f"{s.cid} {key}")
         neutral = s.production.get("neutral")
         kept = set(_obj(neutral.get(KEPT, {}), f"{s.cid}: the neutral's {KEPT} map")) if isinstance(neutral, dict) else set()
-        evidence = [r["picture"] for r in (s.character.get("references") or [])
-                    if isinstance(r, dict) and r.get("for") == EVIDENCE_ONLY and isinstance(r.get("picture"), str)]
-        own_roll = None
-        if evidence and isinstance(neutral, dict):
-            own_roll = self._neutral_roll(s, neutral)              # the neutral's own roll is only as good as its record: established before it is trusted
-        own = [_rel(ev, f"{s.cid}: an evidence-only reference's picture") for ev in evidence if own_roll is not None and _same(ev, own_roll)]
-        earlier = [_rel(ev, f"{s.cid}: an evidence-only reference's picture") for ev in evidence if not (own_roll is not None and _same(ev, own_roll))]
+        references = s.character.get("references")
+        if references is None:
+            references = []
+        if not isinstance(references, list):
+            _refuse(f"{s.cid}: the character record's `references` must be a list, not {type(references).__name__}")
+        evidence = [_picture_path(r.get("picture"), f"{s.cid}: the picture of an evidence-only reference")
+                    for r in references if isinstance(r, dict) and r.get("for") == EVIDENCE_ONLY]
+        own_roll = self._neutral_roll(s, neutral) if isinstance(neutral, dict) else None   # the neutral's own roll is only as good as its record: established before it is trusted
+        own = [ev for ev in evidence if ev == own_roll]
+        earlier = [ev for ev in evidence if ev != own_roll]
         granted = set()
 
         def drawn_from_evidence(key: str) -> bool:
@@ -1035,7 +1052,11 @@ class Layout:
             if not isinstance(images, list):
                 _refuse(f"{what}: the provenance entry's `input_images` is missing or not a list ({images!r}), so the pictures it was drawn "
                         f"from cannot be told from an earlier drawing's")
-            paths = [_rel(i, f"{what}: an `input_images` entry") for i in images]
+            paths = [_picture_path(i, f"{what}: an `input_images` entry") for i in images]
+            hashes = s.entry(key).get("input_sha256")
+            if hashes is not None and not (isinstance(hashes, list) and len(hashes) == len(images)):
+                _refuse(f"{what}: the provenance entry records {len(images)} input pictures and an `input_sha256` of "
+                        f"{len(hashes) if isinstance(hashes, list) else 'no list'}; an input was lost or damaged")
             if any(p in earlier for p in paths):
                 return True
             if key not in kept and any(p in own for p in paths):
