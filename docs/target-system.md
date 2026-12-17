@@ -153,7 +153,8 @@ Set `recurrence: "yearly"` for annual events (festivals, observances), `"weekly"
   "Spring": {
     "<segment 1>": ["Light fog lifting...", "Crisp clean air..."],
     "<segment 2>": ["..."],
-    "<segment 3>": ["..."]
+    "<segment 3>": ["..."],
+    "<segment 4>": ["..."]
   }
 }
 ```
@@ -309,7 +310,8 @@ The Locations tab manages image pools — sets of location images by time of day
 {
   "<segment 1>": [{"name": "location_slug_<segment 1>", "url": "asset://sandboxWorldAssets/<uuid>", "prompt": "image gen prompt"}],
   "<segment 2>": [...],
-  "<segment 3>": [...]
+  "<segment 3>": [...],
+  "<segment 4>": [...]
 }
 ```
 
