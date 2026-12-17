@@ -496,8 +496,7 @@ class Layout:
         self.world = _obj(_read(self.folder / "world.json", "the sprite folder's world.json"), "world.json")
         if self.world.get("schema_version") != SCHEMA_VERSION:
             _refuse(f"world.json has schema_version {self.world.get('schema_version')!r}, not {SCHEMA_VERSION}")
-        data = _rel(self.world.get("data_root", "."), "world.json data_root")
-        self.data_root = (self.folder / data).resolve()
+        self.data_root = self._read_data_root(self.world.get("data_root", "."))
         if "cast" not in self.world:
             _refuse("world.json has no `cast`: it lists the characters the world draws (an empty list when there are none)")
         cast = self.world["cast"]
@@ -537,10 +536,22 @@ class Layout:
             self._hashes[path] = sha256_file(path)
         return self._hashes[path]
 
+    def _read_data_root(self, value) -> Path:
+        """The folder every record path is read against: the sprite folder or a folder above it, but never outside the world folder."""
+        text = _text(value, "world.json data_root").replace(chr(92), "/")
+        if text.startswith("/") or re.match(r"[A-Za-z]:", text):
+            _refuse(f"world.json data_root {value!r} is an absolute path; it names a folder relative to the sprite folder")
+        root = (self.folder / text).resolve()
+        if not root.is_relative_to(self.wdir):
+            _refuse(f"world.json data_root {value!r} leaves the world folder {self.wdir}; it may leave the sprite folder but not the world folder")
+        return root
+
     def _inside(self, base: Path, rel: str, what: str) -> Path:
         path = (base / rel).resolve()
         if not path.is_relative_to(self.wdir):
             _refuse(f"{what}: {rel!r} resolves outside the world folder")
+        if not path.is_relative_to(base):
+            _refuse(f"{what}: {rel!r} resolves outside its base folder {base}")
         return path
 
     # -- characters --------------------------------------------------------------------------------------------------------
