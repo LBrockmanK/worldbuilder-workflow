@@ -145,6 +145,50 @@ def _png_size(path: Path, what: str) -> tuple[int, int]:
     return struct.unpack(">II", head[16:24])
 
 
+def _drawn_size(path: Path, what: str) -> tuple[int, int]:
+    """(width, height) of a drawn picture, read from its real format, whatever its file is named: a PNG from its header, a JPEG from
+    its first frame header (an SOF marker). Any other format, a damaged header or a zero size is a refusal; nothing is re-encoded."""
+    def bad(why: str):
+        _refuse(f"{what}: {path.name} {why}, so its size cannot be read")
+    with open(path, "rb") as fh:
+        data = fh.read(1 << 20)                                   # a frame header sits in the first segments of a JPEG
+    if data[:8] == PNG_SIGNATURE:
+        if len(data) < 24 or data[12:16] != b"IHDR":
+            bad("has a damaged PNG header")
+        size = struct.unpack(">II", data[16:24])
+    elif data[:2] == b"\xff\xd8":
+        pos, size = 2, None
+        while pos + 4 <= len(data):
+            if data[pos] != 0xFF:
+                bad("has a damaged JPEG header (a marker is missing)")
+            marker = data[pos + 1]
+            if marker == 0xFF:                                    # fill byte before a marker
+                pos += 1
+                continue
+            if marker in (0x01, *range(0xD0, 0xD8)):              # markers with no length
+                pos += 2
+                continue
+            if marker in (0xD9, 0xDA):                            # end of image or start of scan before any frame header
+                break
+            length = struct.unpack(">H", data[pos + 2:pos + 4])[0]
+            if length < 2:
+                bad("has a damaged JPEG header (a segment length is wrong)")
+            if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                if pos + 9 > len(data) or length < 8:
+                    bad("has a damaged JPEG frame header")
+                height, width = struct.unpack(">HH", data[pos + 5:pos + 9])
+                size = (width, height)
+                break
+            pos += 2 + length
+        if size is None:
+            bad("has no readable JPEG frame header")
+    else:
+        bad("is neither a PNG nor a JPEG picture")
+    if min(size) < 1:
+        bad("has a zero size in its header")
+    return size
+
+
 def _same(a, b) -> bool:
     """Two stored paths of one folder, compared as normalised posix text."""
     return isinstance(a, str) and isinstance(b, str) and _rel(a, "path") == _rel(b, "path")
@@ -812,7 +856,7 @@ class Layout:
             _refuse(f"{what}: the {label} {sprite} has the hash {self._sha(path)[:12]}..., not the {digest[:12]}... its provenance "
                     f"record holds; the picture changed after it was locked")
         if source == "drawn" and t != "full":
-            width, height = _png_size(path, f"{what}: the {label}")
+            width, height = _drawn_size(path, f"{what}: the {label}")
             if width != height:
                 _refuse(f"{what}: the {label} {sprite} is {width}x{height}, not square; a drawn picture is square")
         return path

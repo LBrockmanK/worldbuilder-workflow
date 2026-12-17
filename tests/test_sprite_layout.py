@@ -328,6 +328,43 @@ class Sources(Case):
 class Checks(Case):
     """Each pre-ship check stops the build and names the picture."""
 
+
+    def drawn_bytes(self, data: bytes, key="sad"):
+        """Replace a drawn chest picture's bytes (a file named .png) and keep its provenance hash right."""
+        self.world(chest="drawn")
+        rel = f"sprites/aa/fullbody/chest/drawn/aa_fullbody_{key}_chest.png"
+        (self.s.root / rel).write_bytes(data)
+        digest = sf.sha(self.s.root / rel)
+        self.s.edit_prov(lambda p: p["drawn"]["chest"][key].update(sha256=digest))
+
+    @staticmethod
+    def jpeg(width: int, height: int) -> bytes:
+        import io
+        from PIL import Image
+        out = io.BytesIO()
+        Image.new("RGB", (width, height), (200, 120, 40)).save(out, format="JPEG")
+        return out.getvalue()
+
+    def test_a_drawn_picture_stored_as_jpeg_in_a_png_file_is_read_by_its_real_format(self):
+        self.drawn_bytes(self.jpeg(8, 8))
+        self.assertEqual(len(self.sets()), 4)
+        self.drawn_bytes(self.jpeg(8, 6))
+        self.refused("sad", "8x6", "square")                                  # the size is read, not guessed
+
+    def test_a_drawn_picture_with_an_unreadable_header_is_a_named_refusal(self):
+        good = self.jpeg(8, 8)
+        zeros = bytes(30)
+        png_head = b"\x89PNG\r\n\x1a\n"
+        for label, data in (("not an image", b"GIF89a" + bytes(40)), ("empty", b""), ("a JPEG cut after its signature", good[:3]),
+                            ("a JPEG cut inside its frame header", good[:good.index(b"\xff\xc0") + 6]),
+                            ("a JPEG with no frame header", b"\xff\xd8\xff\xd9" + zeros),
+                            ("a JPEG whose segment length is wrong", b"\xff\xd8\xff\xe0\x00\x01" + zeros),
+                            ("a JPEG with a zero-sized frame", b"\xff\xd8\xff\xc0\x00\x0b\x08\x00\x00\x00\x00\x01\x01\x11\x00"),
+                            ("a PNG cut inside its header", png_head + b"\x00\x00\x00\rIHDR\x00\x00")):
+            self.drawn_bytes(data)
+            with self.subTest(label):
+                self.refused("sad", "size cannot be read")
+
     def test_the_clean_fixture_passes_every_check(self):
         self.world(sizes={"happy": 0.96})
         self.assertEqual(len(self.sets()), 4)
