@@ -217,10 +217,10 @@ Every export, for a full world as for a quick world, passes the audit in standar
 
 - **Part 1, script check.** A script reads `world.json` and reports pass or fail for each check in standard 12, naming the field and the offending text. The plugin's audit tool runs it on every world; it takes a world file by path (`--file`) or a world folder with a game (`--world <world folder> [--game <game>]`). For a full world:
   ```bash
-  python -I "<worldbuilder>/scripts/audit_world.py" script --file "<project-root>/exports/ainime/world.json" --segments <the names from calendarConfig.daySegments> (required when no config.json declares them) [--patterns "<file of exact strings to flag, one per line>"]
+  python -I "<worldbuilder>/scripts/audit_world.py" script --file "<project-root>/exports/ainime/world.json" --segments <the names from calendarConfig.daySegments> [--patterns "<file of exact strings to flag, one per line>"]
   ```
 
-  `--patterns` is optional; use it to name the card-text strings the world strips (standard 4), because a full world has no fix list. The tool reads the segment names and any `audit` settings from the `config.json` beside the world file (`--config` names another file), and `--segments` overrides the names; `--segments` is required when no `config.json` declares the segments, because the audit has no default names; with no `config.json` the other audit settings use their defaults, and the colour check then covers the world file's own cast. The tool exits with status 1 when a check fails and writes a new timestamped report to the `audit/` folder beside the world file.
+  `--patterns` is optional; use it to name the card-text strings the world strips (standard 4), because a full world has no fix list. The tool reads the segment names and any `audit` settings from the `config.json` beside the world file (`--config` names another file), and `--segments` overrides the names. `--segments` is required when no `config.json` declares the segments, because the audit has no default names. With no `config.json` the other audit settings use their defaults, and the colour check then covers the world file's own cast. The tool exits with status 1 when a check fails and writes a new timestamped report to the `audit/` folder beside the world file.
 - **Part 2, model read.** A model reads the whole world file and reports contradictions and references to information the file does not hold. It edits nothing. The tool runs it, then checks the pass condition:
 
   ```bash
