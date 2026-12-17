@@ -1,5 +1,6 @@
 """Quick Worlds move, Part 5 data-root fix: world.json `data_root` may leave the sprite folder but not the world folder."""
 import json, tempfile, unittest
+from unittest import mock
 from pathlib import Path
 
 import shared_layout_fixture as sf
@@ -61,9 +62,20 @@ class DataRoot(unittest.TestCase):
             self.assertIn("not an existing folder", str(cm.exception))
 
     def test_a_data_root_that_path_resolution_rejects_is_a_named_refusal(self):
-        with self.assertRaises(SystemExit) as cm:
-            self.open_with("..\u0000")
+        nul = json.loads('"\\u0000"')
+        for bad in ("..\\u0000".replace("\\u0000", nul), "..\\u0000/..".replace("\\u0000", nul),
+                    "characters\\u0000/..".replace("\\u0000", nul)):
+            with self.assertRaises(SystemExit, msg=repr(bad)) as cm:
+                self.open_with(bad)
+            self.assertIn("data_root", str(cm.exception))
+            self.assertIn("NUL", str(cm.exception))
+
+    def test_a_directory_check_that_raises_is_a_named_refusal(self):
+        with mock.patch.object(Path, "is_dir", side_effect=PermissionError("denied")):
+            with self.assertRaises(SystemExit) as cm:
+                self.open_with("..")
         self.assertIn("data_root", str(cm.exception))
+        self.assertIn("cannot be inspected", str(cm.exception))
 
     def test_a_base_given_in_another_spelling_is_not_refused(self):
         lay = self.open_with("..")

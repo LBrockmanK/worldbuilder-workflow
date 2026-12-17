@@ -542,6 +542,8 @@ class Layout:
         world. A provenance `sprite` field is read against the sprite folder and a manifest file name against its set folder, never against
         this root. A record path is refused when it leaves its own base (see `_inside`) or the world folder."""
         text = _text(value, "world.json data_root").replace(chr(92), "/")
+        if chr(0) in text:
+            _refuse(f"world.json data_root {value!r} contains a NUL character; it names a folder relative to the sprite folder")
         if text.startswith("/") or re.match(r"[A-Za-z]:", text):
             _refuse(f"world.json data_root {value!r} is an absolute or drive-qualified path; it names a folder relative to the sprite folder")
         try:
@@ -550,7 +552,11 @@ class Layout:
             _refuse(f"world.json data_root {value!r} cannot be resolved as a path ({err}); it names a folder relative to the sprite folder")
         if not root.is_relative_to(self.wdir):
             _refuse(f"world.json data_root {value!r} leaves the world folder {self.wdir}; it may leave the sprite folder but not the world folder")
-        if not root.is_dir():
+        try:
+            exists = root.is_dir()
+        except (ValueError, OSError) as err:
+            _refuse(f"world.json data_root {value!r} cannot be inspected as a folder ({err}); it names the folder the record paths are read against")
+        if not exists:
             _refuse(f"world.json data_root {value!r} is not an existing folder ({root}); it names the folder the record paths are read against")
         return root
 
