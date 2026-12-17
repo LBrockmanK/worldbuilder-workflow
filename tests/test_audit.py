@@ -2,7 +2,7 @@
 own strip strings and a patterns file are flagged; names missing from a mood or a year context are reported; the
 config's audit block silences a false positive; a segment mismatch names both lists; reports are new timestamped
 files that open with the world file's digest. Temporary folders only."""
-import json, tempfile, unittest
+import json, subprocess, sys, tempfile, unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -358,12 +358,47 @@ class Checks(unittest.TestCase):
         self.assertIn('config.json "segments"', c.lines[0])
         self.assertEqual(run(clean_world_json(), segments=SEGMENTS)[5].status, "PASS")  # --segments stands in
 
-    def test_a_world_file_differing_from_the_declaration_names_both_lists(self):
+    def test_a_world_file_differing_from_the_declaration_names_the_field_and_both_lists(self):
         own = ["Morning", "Afternoon", "Evening", "Night"]
-        c = {x.number: x for x in audit_world.script_checks(self.world_with(SEGMENTS), {"segments": own})}[5]
+        w = self.world_with(own)  # every coupled field matches the declaration; only daySegments differs
+        w["calendarConfig"]["daySegments"] = ["Morning", "Afternoon", "Evening"]
+        c = {x.number: x for x in audit_world.script_checks(w, {"segments": own})}[5]
         self.assertEqual(c.status, "FAIL")
-        self.assertIn(str(SEGMENTS), c.lines[0])
+        self.assertEqual(len(c.lines), 1)
+        self.assertIn("calendarConfig.daySegments", c.lines[0])
+        self.assertIn(str(["Morning", "Afternoon", "Evening"]), c.lines[0])
         self.assertIn(str(own), c.lines[0])
+
+    def audit_by_command_line(self, world, names, config=None):
+        """Run `audit_world.py script --file` as the command line does; returns (exit status, report text)."""
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            (folder / "world.json").write_text(json.dumps(world), encoding="utf-8")
+            args = [sys.executable, "-I", str(Path(audit_world.__file__).resolve()), "script", "--file", str(folder / "world.json")]
+            if config is not None:
+                (folder / "config.json").write_text(json.dumps(config), encoding="utf-8")
+            if names:
+                args += ["--segments", *names]
+            r = subprocess.run(args, capture_output=True, text=True)
+            return r.returncode, r.stdout + r.stderr
+
+    def calendar_line(self, output):
+        return next(l for l in output.splitlines() if "calendar" in l and ("PASS" in l or "FAIL" in l))
+
+    def test_segments_option_takes_two_and_four_names_with_no_configuration(self):
+        for own in (["Day", "Night"], ["Morning", "Afternoon", "Evening", "Night"]):
+            _, out = self.audit_by_command_line(self.world_with(own), own)
+            self.assertIn("PASS", self.calendar_line(out), (own, out))
+
+    def test_segments_option_overrides_a_conflicting_configuration(self):
+        for own in (["Day", "Night"], ["Morning", "Afternoon", "Evening", "Night"]):
+            _, out = self.audit_by_command_line(self.world_with(own), own, {"segments": ["Other", "Names", "Here"]})
+            self.assertIn("PASS", self.calendar_line(out), (own, out))
+
+    def test_no_configuration_and_no_segments_option_fails_the_calendar_check(self):
+        _, out = self.audit_by_command_line(self.world_with(SEGMENTS), None)
+        self.assertIn("FAIL", self.calendar_line(out))
+        self.assertIn("--segments", out)
 
     def test_a_weather_pool_keyed_by_another_name_still_fails(self):
         own = ["Morning", "Afternoon", "Evening", "Night"]
@@ -375,10 +410,7 @@ class Checks(unittest.TestCase):
 
     def test_time_contexts_are_keyed_by_the_segment_name_lowercased_with_underscores(self):
         own = ["Evening", "Night", "Blood Day"]
-        w = clean_world_json()
-        w["calendarConfig"]["daySegments"] = own
-        w["calendarConfig"]["weatherPools"] = {s: {seg: ["clear"] for seg in own} for s in w["calendarConfig"]["weatherPools"]}
-        w["locations"] = {seg: [] for seg in own}
+        w = self.world_with(own)
         w["artStyle"]["background"]["time_contexts"] = {"evening": "x", "night": "x", "blood_day": "x"}
         config = {"segments": own}
         self.assertEqual({c.number: c for c in audit_world.script_checks(w, config)}[5].status, "PASS")

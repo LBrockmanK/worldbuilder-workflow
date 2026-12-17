@@ -10,7 +10,7 @@ Each standard has a short rule, then the reasons and details. Standard 12 descri
 
 - A season has **14 days**.
 - A day has **four segments** by default. The default names are **Morning, Afternoon, Evening and Night**.
-- A world may declare any other count of segments and any names that fit its game. A world about nightlife can use Day, Evening and Night. A new segment reuses the background pictures of the nearest existing segment until it has its own.
+- A world may declare any other count of segments and any names that fit its game. A world about nightlife can use Day, Evening and Night.
 - Every world declares its segment names. The declaration is the single list that the calendar, the weather pools, the background time contexts and the location images all key on.
 
 Where the declaration lives:
