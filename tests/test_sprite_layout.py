@@ -516,6 +516,32 @@ class Looks(Case):
         self.s.edit_prov(lambda p: p["production"]["sad"].update(prompt=fixture.prompt_record("another style. a tall woman.", fixture.acting_for("sad"), "sad")))
         self.refused("different look preamble")
 
+    def neutral_roll_world(self, evidence_is_roll=True):
+        """An Aegis-shaped set: the neutral was drawn in a card style, every expression in the house style from the neutral's own source
+        roll, which the character record keeps as an evidence-only reference (or, with `evidence_is_roll` false, another picture)."""
+        self.world()
+        roll = self.s.prov["production"]["neutral"]["source_roll"]
+        picture = roll if evidence_is_roll else "references/earlier_neutral.png"
+        self.s.character["references"] = [{"picture": picture, "shows": "evidence only", "for": "evidence only"}]
+        self.s.write()
+        def change(p):
+            p["production"]["neutral"]["prompt"] = fixture.prompt_record("card style: glossy. a tall woman", fixture.NEUTRAL_ACTING, "neutral")
+            for key, e in p["production"].items():
+                if key != "neutral":
+                    e["input_images"] = [*e["input_images"], picture]
+                    e["input_sha256"] = [*e["input_sha256"], "f" * 64]
+        self.s.edit_prov(change)
+
+    def test_the_neutrals_own_roll_as_evidence_does_not_leave_the_expressions_out_of_the_look(self):
+        self.neutral_roll_world()
+        for s in self.sets()[1:]:
+            self.assertEqual(s["appearance"], fixture.LOOK)
+
+    def test_another_evidence_only_picture_still_leaves_the_expressions_out(self):
+        self.neutral_roll_world(evidence_is_roll=False)
+        for s in self.sets()[1:]:
+            self.assertEqual(s["appearance"], "card style: glossy. a tall woman")
+
     def test_a_neutral_in_another_style_ships_the_expressions_look(self):
         self.world()
         self.s.edit_prov(lambda p: p["production"]["neutral"].update(prompt=fixture.prompt_record("card style: glossy. a tall woman", fixture.NEUTRAL_ACTING, "neutral")))

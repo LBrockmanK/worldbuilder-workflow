@@ -936,12 +936,15 @@ class Layout:
             looks[e], prompts[e] = _parse_prompt(s.entry(key).get("prompt"), f"{s.cid} {key}")
         neutral = s.production.get("neutral")
         kept = set(_obj(neutral.get(KEPT, {}), f"{s.cid}: the neutral's {KEPT} map")) if isinstance(neutral, dict) else set()
+        own_roll = neutral.get("source_roll") if isinstance(neutral, dict) else None       # the locked neutral's own roll, in the form a record's inputs name it
         evidence = [r["picture"] for r in (s.character.get("references") or [])
-                    if isinstance(r, dict) and r.get("for") == EVIDENCE_ONLY and isinstance(r.get("picture"), str)]
+                    if isinstance(r, dict) and r.get("for") == EVIDENCE_ONLY and isinstance(r.get("picture"), str)
+                    and not (isinstance(own_roll, str) and _same(r["picture"], own_roll))]
 
         def drawn_from_evidence(key: str) -> bool:
             """True when the key's recorded inputs name an evidence-only picture of the character: it was drawn from an earlier
-            drawing's picture, so its look is left out of the comparison like a kept expression's."""
+            drawing's picture, so its look is left out of the comparison like a kept expression's. The locked neutral's own source roll
+            is not an earlier drawing: an expression drawn from it keeps its look in the comparison."""
             images = s.entry(key).get("input_images")
             return isinstance(images, list) and any(_same(i, ev) for i in images for ev in evidence)
         shown = {e: look for e, look in looks.items() if e != "neutral" and keyed[e] not in kept and not drawn_from_evidence(keyed[e])}
