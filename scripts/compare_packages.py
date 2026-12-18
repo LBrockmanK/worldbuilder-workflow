@@ -5,6 +5,7 @@ Usage:
                                                  [--old-plugin <plugin folder>] [--new-plugin <plugin folder>]
                                                  [--game G] [--scratch DIR] [--keep]
   python -I <plugin>/scripts/compare_packages.py archives <old archive> <new archive>
+  python -I <plugin>/scripts/compare_packages.py pictures --world <world folder> --game <game>
 
 checkouts: each side is a world folder (art in place; images are not in git) and the plugin checkout whose tools build it
   (default: the plugin this tool runs from). Neither the world folder nor the plugin is written to: for each side the tool
@@ -21,6 +22,14 @@ checkouts: each side is a world folder (art in place; images are not in git) and
 archives: compares two archive files by content: the world file with every asset reference replaced by the sha256 of the
   asset's bytes (an archive gives each asset a fresh random id), the manifest without the export time and the asset ids, and
   every asset's bytes. Same line and listing, same exit status. Neither file is written.
+pictures: prints, for one game of a built world (<world folder>/<game>/world.json), one line per picture of the package: the
+  picture's address in the package (the address the release command gives it, such as sprites/aa/default--full/happy.png) and the
+  sha256 of the bytes the package holds for it, in address order, two spaces between. A packed build converts each picture that is
+  not a WebP to a lossy WebP, so those converted bytes are hashed (the release command's own conversion, which needs Pillow; the
+  hash depends on Pillow's WebP encoder, so compare lists made with one Pillow); --unconverted hashes the files' own bytes, as a
+  build with --unconverted packs them. Two worlds that package the
+  same picture names to the same bytes print the same lines, so the diff of two lists shows each picture that was added, dropped,
+  reassigned or changed. Nothing is written. A picture the world file names and the folder lacks is a refusal naming it.
 The tool builds no archive: the release command is the only builder of the archive format.
 """
 import argparse, hashlib, json, os, re, shutil, subprocess, sys, tempfile, zipfile
@@ -270,6 +279,102 @@ def run_archives(a) -> int:
     return 1 if differ else 0
 
 
+def _check_world_shape(world) -> None:
+    """The fields the picture list walks, required and checked by name: a damaged world file is a refusal, never a traceback and
+    never a shorter list. The builder writes `characters` (each with `spriteSets`, each set with a `name` and `expressions`) and
+    `locations` in every world file; an empty list is legal, a missing structure is not."""
+    if not isinstance(world, dict):
+        raise SystemExit("the world file is not a JSON object")
+    for key in ("characters", "locations"):
+        if key not in world:
+            raise SystemExit(f"the world file has no `{key}`: it is damaged, or it is not a built game's world.json")
+    characters = world["characters"]
+    if not isinstance(characters, list) or not all(isinstance(c, dict) for c in characters):
+        raise SystemExit("the world file's `characters` must be a list of objects")
+    for c in characters:
+        if "spriteSets" not in c:
+            raise SystemExit(f"character {c.get('name')!r}: `spriteSets` is missing")
+        sets = c["spriteSets"]
+        if not isinstance(sets, list) or not all(isinstance(x, dict) for x in sets):
+            raise SystemExit(f"character {c.get('name')!r}: `spriteSets` must be a list of objects")
+        for st in sets:
+            for key in ("name", "expressions"):
+                if key not in st:
+                    raise SystemExit(f"character {c.get('name')!r}: a sprite set has no `{key}`")
+            if not (isinstance(st["name"], str) and st["name"]):
+                raise SystemExit(f"character {c.get('name')!r}: a sprite set has the name {st['name']!r}, not a name")
+            if not isinstance(st["expressions"], dict):
+                raise SystemExit(f"character {c.get('name')!r}, set {st.get('name')!r}: `expressions` must be an object")
+            for e, path in st["expressions"].items():
+                if not (isinstance(e, str) and e):
+                    raise SystemExit(f"character {c.get('name')!r}, set {st.get('name')!r}: an expression has the name {e!r}, not a name")
+                if not isinstance(path, str) or not path:
+                    raise SystemExit(f"character {c.get('name')!r}, set {st.get('name')!r}: the picture of {e!r} is {path!r}, not a path")
+    locations = world["locations"]
+    if not isinstance(locations, dict) or not all(isinstance(v, list) and all(isinstance(x, dict) for x in v) for v in locations.values()):
+        raise SystemExit("the world file's `locations` must map each day segment to a list of objects")
+
+
+def picture_list(world: dict, world_dir: Path, unconverted: bool = False, game: str | None = None) -> list[tuple[str, str]]:
+    """[(address in the package, sha256 of the picture's bytes as the package holds them)] for every picture field of a world file,
+    in address order. A packed build converts each picture that is not a WebP to a lossy WebP, so by default the hash is of those
+    converted bytes (the same conversion the release command makes); `unconverted` lists the source files' bytes, as a build with
+    --unconverted packs them. Two fields that give one address the same picture count once; two different pictures at one address
+    are refused (by world_release.picture_slots)."""
+    _check_world_shape(world)
+    import sprite_layout
+    view = sprite_layout.checked_view(world_dir, world, game=game)      # a layout world: every picture path comes from the reader's checked records
+    if view is not None:
+        world = view
+    import world_release
+    try:
+        slots = world_release.picture_slots(world, world_dir)
+    except world_release.ReleaseError as e:
+        raise SystemExit(f"the world file's pictures cannot be listed: {e}")
+    except (TypeError, KeyError, AttributeError, ValueError) as e:
+        raise SystemExit(f"the world file is malformed, so its pictures cannot be listed ({type(e).__name__}: {e})")
+    out, hashed = {}, {}
+    with tempfile.TemporaryDirectory(prefix="picture-list-") as tmp:
+        for slot in slots:
+            if not (slot.path and slot.path.is_file()):
+                raise SystemExit(f"picture {slot.source} (address {slot.address}) is missing from {world_dir}")
+            if slot.path not in hashed:
+                if unconverted or slot.path.suffix.lower() == ".webp":
+                    hashed[slot.path] = world_release.sha256_file(slot.path)
+                else:
+                    try:
+                        dest = Path(tmp) / f"{len(hashed)}.webp"
+                        world_release.convert_to_webp(slot.path, dest)
+                    except ImportError:
+                        raise SystemExit("listing packed bytes needs Pillow (python -m pip install --user Pillow); --unconverted lists the files' own bytes")
+                    except Exception as e:         # a picture Pillow cannot read
+                        raise SystemExit(f"picture {slot.source} cannot be converted as the release command converts it ({type(e).__name__}: {e})")
+                    hashed[slot.path] = world_release.sha256_file(dest)
+            out[slot.address] = hashed[slot.path]
+    return sorted(out.items())
+
+
+def run_pictures(a) -> int:
+    world_dir = a.world.resolve()
+    path = fullbody_build.game_folder(world_dir, a.game) / "world.json"
+    import sprite_layout
+    layout = sprite_layout.open_world(world_dir)
+    if layout is not None and path.parent.resolve() == layout.folder:
+        raise SystemExit(f"{path.parent} is the world's sprite folder, not a game: its world.json holds the sprite tool's settings")
+    sprite_layout.refuse_game_local(world_dir, path.parent)      # a layout beside the game file is refused
+    if not path.is_file():
+        raise SystemExit(f"{path} is missing: build the game first (build_world.py --world <world folder> --game {a.game})")
+    try:
+        world = json.loads(path.read_bytes().decode("utf-8"))
+    except UnicodeDecodeError as e:
+        raise SystemExit(f"{path} is not valid UTF-8 text ({e})")
+    except ValueError as e:
+        raise SystemExit(f"{path} is not valid JSON ({e})")
+    for address, digest in picture_list(world, world_dir, a.unconverted, game=a.game):
+        print(f"{address}  {digest}", flush=True)
+    return 0
+
+
 def run_checkouts(a) -> int:
     world_old, world_new = a.old.resolve(), a.new.resolve()
     games = games_of(world_new)
@@ -331,6 +436,11 @@ def main(argv=None) -> int:
     r.add_argument("old", type=Path)
     r.add_argument("new", type=Path)
     r.set_defaults(run=run_archives)
+    pl = sub.add_parser("pictures", help="print each picture's address in the package with the hash of its bytes, for one game")
+    pl.add_argument("--world", required=True, type=Path, metavar="WORLD_FOLDER")
+    pl.add_argument("--game", required=True)
+    pl.add_argument("--unconverted", action="store_true", help="hash each picture's own file instead of the WebP the packed build ships")
+    pl.set_defaults(run=run_pictures)
     a = ap.parse_args(argv)
     return a.run(a)
 

@@ -1,0 +1,37 @@
+{
+  "schema_version": 2,
+  "name": "Cmd world",
+  "cast": [
+    "mira"
+  ],
+  "expressions": {
+    "names": [
+      "neutral",
+      "happy"
+    ]
+  },
+  "style": {
+    "text": "a test style",
+    "pictures": [
+      "references/style/one.png"
+    ]
+  },
+  "sprite_types": [
+    "full",
+    "chest",
+    "thigh",
+    "ankle"
+  ],
+  "shipped_sources": {
+    "chest": "drawn"
+  },
+  "final_check": {
+    "sets": [
+      "default"
+    ],
+    "neutrals_only_sets": [
+      "default"
+    ],
+    "files": {}
+  }
+}

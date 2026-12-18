@@ -1,6 +1,9 @@
 """The build half of the full-body sprite settings: what a world's builder and audit read, with no drawing code.
 
 A world opts in with `"sprite_type": "full_body"` in its art.json (absent: the square type, which nothing here touches).
+This module is the old-layout reader: a world whose config.json holds the `sprite_layout` block keeps its sprite data in the shared
+sprite tool's layout instead and is read by sprite_layout.py, which reuses the helpers of this module (the stored-path rules, the
+framing names, the stage settings and the appearance replacements) and none of its readers of the old records.
 This module reads what the sprite tool left in the world folder: the prompt records saved beside the accepted rolls, the
 normalisation records, the crops and the square manifests. It chooses the bust set and the version sets and computes the
 stage block. It needs Pillow only, for the check that a square picture is square, and imports none of the drawing code
@@ -127,13 +130,24 @@ def game_folder(wdir: Path, game) -> Path:
 def check_settings(art: dict) -> None:
     """The world-level fullbody settings of a full-body world, checked once at the start of its build, before any
     character is looked at: `bust_source` is one of BUST_SOURCES and `stage` sets only the five stage-setting keys
-    (never `characters`, which is computed from the scale records)."""
+    (never `characters`, which is computed from the scale records). A world read through the shared layout (its art view carries
+    `shared_layout`) has no `bust_source`: the block's `shipped` setting names the shipped picture of each type, and sprite_layout.py
+    checks it when the block is read."""
+    if art.get("shared_layout"):
+        check_stage_overrides(art)
+        return
     fb = art.get("fullbody") or {}
     source = fb.get("bust_source")
     if source not in BUST_SOURCES:
         raise SystemExit(f"a full-body world needs art.json fullbody.bust_source, one of {list(BUST_SOURCES)} "
                          f"(got {source!r}); the default set is the chest-up set and never the raw rolls")
     check_stage_overrides(art)
+
+
+def _old_layout_only(art: dict) -> None:
+    if art.get("shared_layout"):
+        raise SystemExit("the old-layout sprite reader was asked to read a world of the shared sprite layout; "
+                         "sprite_layout.Layout.sprite_sets reads it")
 
 
 def check_stage_overrides(art: dict) -> None:
@@ -149,7 +163,8 @@ def character_scale(char: dict) -> float:
     rec = char.get("scale")
     if not isinstance(rec, dict) or (rec.get("corrected") is None and rec.get("proposed") is None):
         raise SystemExit(f"{char.get('name')}: a full-body character needs a 'scale' record in art.json "
-                         f"({{'source', 'proposed', 'corrected'}}); propose one with the sprite tool first")
+                         f"(or in its character record, in the shared layout) ({{'source', 'proposed', 'corrected'}}); propose one "
+                         f"with the sprite tool first")
     return float(rec["corrected"] if rec.get("corrected") is not None else rec["proposed"])
 
 
@@ -315,6 +330,7 @@ def bust_set(wdir: Path, cid: str, art: dict, char: dict, rolls: dict[str, str],
     `appearance`; a character with no `square_manifest` takes its backdrop chest-up crops (written by the sprite tool) with
     the version sets' `appearance` and `expressionPrompts`. No other source exists: a missing or unknown one is an error,
     never a fall back to the rolls."""
+    _old_layout_only(art)
     check_settings(art)
     source = art["fullbody"]["bust_source"]
     if source == "crops":
@@ -363,6 +379,7 @@ def version_sets(wdir: Path, cid: str, art: dict, char: dict, rolls: dict[str, s
     (neutral included) to the stored path of its accepted full-body roll. Appearance and acting text are read from the
     prompt records of those rolls. Raises when a cut picture, a record or a passing normalisation record is missing, or
     when the rolls were drawn with different look preambles."""
+    _old_layout_only(art)
     names = {**DEFAULT_FRAMING_NAMES, **(art.get("fullbody", {}).get("framing_names") or {})}
     look, prompts = look_and_prompts(wdir, cid, rolls, art, char)
     look = apply_replacements(art, look)

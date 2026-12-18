@@ -1,0 +1,266 @@
+{
+ "schema_version": 2,
+ "character": "mira",
+ "set": "default",
+ "status": "locked",
+ "updated_on": "2026-12-08",
+ "production": {
+  "neutral": {
+   "sprite": "sprites/mira/default/mira_default_neutral.png",
+   "sha256": "9a29b425834d58d3faa4bfd552735869481ca5c8fb41fe211a91e7ca1b41a4f2",
+   "pose": "standing",
+   "approved_by": "Kevin",
+   "approved_on": "2026-12-08",
+   "source_roll": "diagnostics/mira/default/mira_default_neutral_candidate_fb-r1.png",
+   "source_roll_sha256": "099410ae8480e3a01bc8e3843713a9ea63e1005a1041f86321cb045400484111",
+   "generator": "codex exec $imagegen via sprite.py draw, one generation, 1 attempt",
+   "mode": "fullbody",
+   "route": "codex",
+   "image_model": "not reported by Codex",
+   "attempts": 1,
+   "input_images": [
+    "references/mira/portrait.png"
+   ],
+   "input_sha256": [
+    "f9e66a77532ed0f744ac4eac3eea4dfc9f15f84aa8dd46bd34f731028b946749"
+   ],
+   "prompt": "Use case: test\nStyle: a test style\nSubject: neutral\n",
+   "post_processing": {
+    "processed_file": "diagnostics/mira/default/mira_default_neutral_candidate_fb-r1_norm.png",
+    "processed_sha256": "9a29b425834d58d3faa4bfd552735869481ca5c8fb41fe211a91e7ca1b41a4f2"
+   },
+   "normalisation": {
+    "record_version": 1,
+    "roll": "diagnostics/mira/default/mira_default_neutral_candidate_fb-r1.png",
+    "sizing": "neutral-factor",
+    "centring": "visible-box",
+    "canvas": [
+     1152,
+     2048
+    ],
+    "figure_height": 1700,
+    "floor_row": 1990,
+    "working_width": 1152,
+    "head_width_threshold": 140,
+    "mode": "neutral",
+    "cleanup": {
+     "method": "transparent cleanup",
+     "clear_at_or_below": 24,
+     "solid_at_or_above": 232,
+     "speck_under_pixels": 64,
+     "connectivity": 8,
+     "haze_pixels_cleared": 0,
+     "raised_to_solid_pixels": 0,
+     "specks_dropped_pixels": 0,
+     "components_dropped": 0,
+     "components_kept": 1
+    },
+    "input": {
+     "head_top_row": 100,
+     "neck_row": 320,
+     "head_size": 220,
+     "feet_row": 1459,
+     "centre_column": 576,
+     "extent": 1360
+    },
+    "scale": 1.25,
+    "resample_scale": 1.25,
+    "offset": [
+     -143,
+     166
+    ],
+    "x_shift_px": 0,
+    "final": {
+     "head_top_row": 291,
+     "neck_row": 566,
+     "head_size": 275,
+     "feet_row": 1990,
+     "centre_column": 576,
+     "extent": 1700
+    },
+    "neutral_scale": null,
+    "overrides": {
+     "head_top_row": null,
+     "scale": null
+    },
+    "wide_roll": "height",
+    "face": {
+     "face": null,
+     "detector": "relaxed"
+    }
+   },
+   "crops": {
+    "thigh": {
+     "sprite": "sprites/mira/default/thigh/mira_default_neutral_thigh.png",
+     "sha256": "87244a832e6636f245b7814109d5f1070b0f7b8b15a3ac459bc21c4be95052f0",
+     "source_file": "diagnostics/mira/default/crops/thigh/mira_default_neutral_candidate_fb-r1_norm.png",
+     "approved_by": "Kevin",
+     "approved_on": "2026-12-08"
+    },
+    "ankle": {
+     "sprite": "sprites/mira/default/ankle/mira_default_neutral_ankle.png",
+     "sha256": "6195227aae46abba9a4bf0ac84d16221e80a4876d19e64efbb61072415eb71ea",
+     "source_file": "diagnostics/mira/default/crops/ankle/mira_default_neutral_candidate_fb-r1_norm.png",
+     "approved_by": "Kevin",
+     "approved_on": "2026-12-08"
+    }
+   }
+  },
+  "happy": {
+   "sprite": "sprites/mira/default/mira_default_happy.png",
+   "sha256": "917a672f9fe17bacde161aa2aa56855b9f61761d1ba761d60190b38d0578263e",
+   "pose": "standing",
+   "approved_by": "Kevin",
+   "approved_on": "2026-12-08",
+   "source_roll": "diagnostics/mira/default/mira_default_happy_candidate_fb-r1.png",
+   "source_roll_sha256": "a0e8f291ebbcda61df837ba09423729b92974621c894fa0463b84832862f6ea5",
+   "generator": "codex exec $imagegen via sprite.py draw, one generation, 1 attempt",
+   "mode": "fullbody",
+   "route": "codex",
+   "image_model": "not reported by Codex",
+   "attempts": 1,
+   "input_images": [
+    "references/mira/portrait.png"
+   ],
+   "input_sha256": [
+    "f9e66a77532ed0f744ac4eac3eea4dfc9f15f84aa8dd46bd34f731028b946749"
+   ],
+   "prompt": "Use case: test\nStyle: a test style\nSubject: happy\n",
+   "post_processing": {
+    "processed_file": "diagnostics/mira/default/mira_default_happy_candidate_fb-r1_norm.png",
+    "processed_sha256": "917a672f9fe17bacde161aa2aa56855b9f61761d1ba761d60190b38d0578263e"
+   },
+   "normalisation": {
+    "record_version": 1,
+    "roll": "diagnostics/mira/default/mira_default_happy_candidate_fb-r1.png",
+    "sizing": "neutral-factor",
+    "centring": "visible-box",
+    "canvas": [
+     1152,
+     2048
+    ],
+    "figure_height": 1700,
+    "floor_row": 1990,
+    "working_width": 1152,
+    "head_width_threshold": 140,
+    "mode": "expression",
+    "cleanup": {
+     "method": "transparent cleanup",
+     "clear_at_or_below": 24,
+     "solid_at_or_above": 232,
+     "speck_under_pixels": 64,
+     "connectivity": 8,
+     "haze_pixels_cleared": 3828,
+     "raised_to_solid_pixels": 3854,
+     "specks_dropped_pixels": 0,
+     "components_dropped": 0,
+     "components_kept": 1
+    },
+    "input": {
+     "head_top_row": 100,
+     "neck_row": 320,
+     "head_size": 220,
+     "feet_row": 1458,
+     "centre_column": 576,
+     "extent": 1359
+    },
+    "scale": 1.25,
+    "resample_scale": 1.25,
+    "offset": [
+     -143,
+     167
+    ],
+    "x_shift_px": 0,
+    "final": {
+     "head_top_row": 292,
+     "neck_row": 567,
+     "head_size": 275,
+     "feet_row": 1990,
+     "centre_column": 576,
+     "extent": 1699
+    },
+    "neutral_scale": 1.25,
+    "overrides": {
+     "head_top_row": null,
+     "scale": null
+    },
+    "wide_roll": "height",
+    "neutral": {
+     "record": "diagnostics/mira/default/mira_default_neutral_candidate_fb-r1_norm.norm.json",
+     "digest": "ac5511b717c35d82d1aa6349ccb3dbdda4910122443e74944dee4a078af814a1"
+    },
+    "face": {
+     "neutral_face": null,
+     "face": null,
+     "detector": "relaxed",
+     "status": "unmeasured",
+     "ratio": null
+    }
+   },
+   "crops": {
+    "thigh": {
+     "sprite": "sprites/mira/default/thigh/mira_default_happy_thigh.png",
+     "sha256": "f7b659e3e0e0ee6c76a3e930f34862bfea0ce857bcbdf8006fa9974854a6f734",
+     "source_file": "diagnostics/mira/default/crops/thigh/mira_default_happy_candidate_fb-r1_norm.png",
+     "approved_by": "Kevin",
+     "approved_on": "2026-12-08"
+    },
+    "ankle": {
+     "sprite": "sprites/mira/default/ankle/mira_default_happy_ankle.png",
+     "sha256": "8c912452ae97806cb6c642540321183b782f0a339147911e09cdd0023a104a00",
+     "source_file": "diagnostics/mira/default/crops/ankle/mira_default_happy_candidate_fb-r1_norm.png",
+     "approved_by": "Kevin",
+     "approved_on": "2026-12-08"
+    }
+   }
+  }
+ },
+ "drawn": {
+  "chest": {
+   "neutral": {
+    "sprite": "sprites/mira/default/chest/drawn/mira_default_neutral_chest.png",
+    "sha256": "42cb1b66db5e27310252d4cef66211102b3976bed63913247ec95e259ad8dee3",
+    "pose": "",
+    "approved_by": "Kevin",
+    "approved_on": "2026-12-08",
+    "source_roll": "diagnostics/mira/default/mira_default_neutral_candidate_a-r1.png",
+    "source_roll_sha256": "42cb1b66db5e27310252d4cef66211102b3976bed63913247ec95e259ad8dee3",
+    "generator": "codex exec $imagegen via sprite.py draw, one generation, 1 attempt",
+    "mode": "drawn",
+    "route": "codex",
+    "image_model": "not reported by Codex",
+    "attempts": 1,
+    "input_images": [
+     "references/mira/portrait.png",
+     "references/style/one.png"
+    ],
+    "input_sha256": [
+     "f9e66a77532ed0f744ac4eac3eea4dfc9f15f84aa8dd46bd34f731028b946749",
+     "f9e66a77532ed0f744ac4eac3eea4dfc9f15f84aa8dd46bd34f731028b946749"
+    ],
+    "prompt": "$imagegen\nUse case: identity-preserve\nAsset type: square visual-novel character portrait sprite, 1024x1024 opaque PNG with the backdrop painted in edge to edge; no transparency, no cut-out background\nPrimary request: a neutral standing sprite of Mira for a visual-novel game, redrawn in a new pose and crop.\nInput images: Image 1: the authoritative reference for Mira's design only - identity, face, hair, body, outfit and palette; its rendering style, pose, background, camera angle and crop are not the target. Image 2: rendering-style calibration only (linework, shading, colouring) - do not borrow its character's identity, face, body, clothing, pose or palette.\nScene/backdrop: a flat, evenly lit two-tone backdrop, pale blue above blending into cream below, the same light colours reaching all four edges and corners; no darkening toward the edges, no black, no glow or halo behind the character; no scenery or props.\nSubject: a tall woman with green hair.\nPose and expression: standing facing the camera, body turned very slightly to one side, arms relaxed at the sides; a calm, relaxed neutral expression, mouth closed, looking at the camera.\nStyle: a test style Redraw the character completely in this style: the linework, shading, lighting and colouring technique of Image 1 must not carry over, only its design.\nComposition: waist up, centred\nConstraints: exactly two arms; five complete fingers on every visible hand; the outfit, colours and every non-human body part as in Image 1.\nAvoid: scenery, a dark vignette, black edges or corners, a glow behind the character, other figures, text, watermark, border, extra or fused limbs, malformed fingers.\n\nGenerate the image exactly once from this prompt as written. If the generation fails or is rejected, do not change the prompt and do not retry; reply only with the word FAILED. Otherwise print ONLY the absolute path of the resulting PNG on the final line of your reply. Do NOT copy, move, or modify the file."
+   },
+   "happy": {
+    "sprite": "sprites/mira/default/chest/drawn/mira_default_happy_chest.png",
+    "sha256": "42cb1b66db5e27310252d4cef66211102b3976bed63913247ec95e259ad8dee3",
+    "pose": "",
+    "approved_by": "Kevin",
+    "approved_on": "2026-12-08",
+    "source_roll": "diagnostics/mira/default/mira_default_happy_candidate_a-r1.png",
+    "source_roll_sha256": "42cb1b66db5e27310252d4cef66211102b3976bed63913247ec95e259ad8dee3",
+    "generator": "codex exec $imagegen via sprite.py draw, one generation, 1 attempt",
+    "mode": "drawn",
+    "route": "codex",
+    "image_model": "not reported by Codex",
+    "attempts": 1,
+    "input_images": [
+     "sprites/mira/default/chest/drawn/mira_default_neutral_chest.png"
+    ],
+    "input_sha256": [
+     "42cb1b66db5e27310252d4cef66211102b3976bed63913247ec95e259ad8dee3"
+    ],
+    "prompt": "$imagegen\nUse case: identity-preserve\nAsset type: square visual-novel character portrait sprite, 1024x1024 opaque PNG with the backdrop painted in edge to edge; no transparency, no cut-out background\nPrimary request: the same character Mira as Image 1, now showing the expression \"happy\" with both the face and the body language.\nInput images: Image 1: the locked neutral sprite of Mira; keep the character's identity, body, outfit, palette, rendering style, framing, crop and backdrop exactly as in Image 1. The pose changes to carry the expression.\nScene/backdrop: the same flat, evenly lit two-tone backdrop as Image 1, pale blue above blending into cream below, the same light colours reaching all four edges and corners; no darkening toward the edges, no black, no glow or halo behind the character.\nSubject: a tall woman with green hair.\nFace: a warm, open smile, eyes bright.\nBody language: shoulders relaxed and open, hands loosely clasped in front or one hand lifted in a small cheerful gesture; the character stays the same size and in the same place in the frame, cut at the same line as Image 1, with both arms and hands kept inside the frame where the gesture allows.\nStyle: identical to Image 1.\nComposition: the same framing and crop as Image 1: waist up, centred\nConstraints: exactly two arms; five complete fingers on every visible hand; no blush unless the expression names one.\nAvoid: a dark vignette, black edges or corners, a glow behind the character, scenery, other figures, text, watermark, border, extra or fused limbs, malformed fingers, any change of outfit or colours, the same arms-at-the-sides pose as Image 1.\n\nGenerate the image exactly once from this prompt as written. If the generation fails or is rejected, do not change the prompt and do not retry; reply only with the word FAILED. Otherwise print ONLY the absolute path of the resulting PNG on the final line of your reply. Do NOT copy, move, or modify the file."
+   }
+  }
+ }
+}

@@ -1,0 +1,44 @@
+{
+  "schema_version": 2,
+  "character": "mira",
+  "set": "default",
+  "keys": {
+    "neutral": "mira_default_neutral.png",
+    "happy": "mira_default_happy.png"
+  },
+  "crops": {},
+  "no_crop": {},
+  "drawn": {},
+  "entries": {
+    "neutral": {
+      "full": "mira_default_neutral.png",
+      "chest": {
+        "cropped": null,
+        "drawn": null
+      },
+      "thigh": {
+        "cropped": null,
+        "drawn": null
+      },
+      "ankle": {
+        "cropped": null,
+        "drawn": null
+      }
+    },
+    "happy": {
+      "full": "mira_default_happy.png",
+      "chest": {
+        "cropped": null,
+        "drawn": null
+      },
+      "thigh": {
+        "cropped": null,
+        "drawn": null
+      },
+      "ankle": {
+        "cropped": null,
+        "drawn": null
+      }
+    }
+  }
+}

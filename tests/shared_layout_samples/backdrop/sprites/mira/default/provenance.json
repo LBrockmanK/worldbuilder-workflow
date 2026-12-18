@@ -1,0 +1,268 @@
+{
+ "schema_version": 2,
+ "character": "mira",
+ "set": "default",
+ "status": "locked",
+ "updated_on": "2026-12-08",
+ "production": {
+  "neutral": {
+   "sprite": "sprites/mira/default/mira_default_neutral.png",
+   "sha256": "9a29b425834d58d3faa4bfd552735869481ca5c8fb41fe211a91e7ca1b41a4f2",
+   "pose": "standing",
+   "approved_by": "Kevin",
+   "approved_on": "2026-12-08",
+   "source_roll": "diagnostics/mira/default/mira_default_neutral_candidate_fb-r1.png",
+   "source_roll_sha256": "099410ae8480e3a01bc8e3843713a9ea63e1005a1041f86321cb045400484111",
+   "generator": "codex exec $imagegen via sprite.py draw, one generation, 1 attempt",
+   "mode": "fullbody",
+   "route": "codex",
+   "image_model": "not reported by Codex",
+   "attempts": 1,
+   "input_images": [
+    "references/mira/portrait.png"
+   ],
+   "input_sha256": [
+    "f9e66a77532ed0f744ac4eac3eea4dfc9f15f84aa8dd46bd34f731028b946749"
+   ],
+   "prompt": "Use case: test\nStyle: a test style\nSubject: neutral\n",
+   "post_processing": {
+    "processed_file": "diagnostics/mira/default/mira_default_neutral_candidate_fb-r1_norm.png",
+    "processed_sha256": "9a29b425834d58d3faa4bfd552735869481ca5c8fb41fe211a91e7ca1b41a4f2"
+   },
+   "normalisation": {
+    "record_version": 1,
+    "roll": "diagnostics/mira/default/mira_default_neutral_candidate_fb-r1.png",
+    "sizing": "neutral-factor",
+    "centring": "visible-box",
+    "canvas": [
+     1152,
+     2048
+    ],
+    "figure_height": 1700,
+    "floor_row": 1990,
+    "working_width": 1152,
+    "head_width_threshold": 140,
+    "mode": "neutral",
+    "cleanup": {
+     "method": "transparent cleanup",
+     "clear_at_or_below": 24,
+     "solid_at_or_above": 232,
+     "speck_under_pixels": 64,
+     "connectivity": 8,
+     "haze_pixels_cleared": 0,
+     "raised_to_solid_pixels": 0,
+     "specks_dropped_pixels": 0,
+     "components_dropped": 0,
+     "components_kept": 1
+    },
+    "input": {
+     "head_top_row": 100,
+     "neck_row": 320,
+     "head_size": 220,
+     "feet_row": 1459,
+     "centre_column": 576,
+     "extent": 1360
+    },
+    "scale": 1.25,
+    "resample_scale": 1.25,
+    "offset": [
+     -143,
+     166
+    ],
+    "x_shift_px": 0,
+    "final": {
+     "head_top_row": 291,
+     "neck_row": 566,
+     "head_size": 275,
+     "feet_row": 1990,
+     "centre_column": 576,
+     "extent": 1700
+    },
+    "neutral_scale": null,
+    "overrides": {
+     "head_top_row": null,
+     "scale": null
+    },
+    "wide_roll": "height",
+    "face": {
+     "face": null,
+     "detector": "relaxed"
+    }
+   },
+   "crops": {
+    "chest": {
+     "sprite": "sprites/mira/default/chest/mira_default_neutral_chest.png",
+     "sha256": "fabf80d950be6adf2a2da231a683e668179e030c0483810a95fda612e640848c",
+     "source_file": "diagnostics/mira/default/crops/chest/mira_default_neutral_candidate_fb-r1_norm.png",
+     "approved_by": "Kevin",
+     "approved_on": "2026-12-08"
+    },
+    "thigh": {
+     "sprite": "sprites/mira/default/thigh/mira_default_neutral_thigh.png",
+     "sha256": "87244a832e6636f245b7814109d5f1070b0f7b8b15a3ac459bc21c4be95052f0",
+     "source_file": "diagnostics/mira/default/crops/thigh/mira_default_neutral_candidate_fb-r1_norm.png",
+     "approved_by": "Kevin",
+     "approved_on": "2026-12-08"
+    },
+    "ankle": {
+     "sprite": "sprites/mira/default/ankle/mira_default_neutral_ankle.png",
+     "sha256": "6195227aae46abba9a4bf0ac84d16221e80a4876d19e64efbb61072415eb71ea",
+     "source_file": "diagnostics/mira/default/crops/ankle/mira_default_neutral_candidate_fb-r1_norm.png",
+     "approved_by": "Kevin",
+     "approved_on": "2026-12-08"
+    }
+   },
+   "backdrop": {
+    "sprite": "sprites/mira/default/chest/backdrop/mira_default_neutral_chest.png",
+    "sha256": "35734cd282a6df1509ac6530b4fe3c0091bc4994e369c43fefbfe3086f5a851c",
+    "source_file": "sprites/mira/default/chest/mira_default_neutral_chest.png",
+    "source_sha256": "fabf80d950be6adf2a2da231a683e668179e030c0483810a95fda612e640848c",
+    "top_rgb": [
+     250,
+     222,
+     226
+    ],
+    "bottom_rgb": [
+     254,
+     248,
+     234
+    ],
+    "approved_by": "Kevin",
+    "approved_on": "2026-12-08"
+   }
+  },
+  "happy": {
+   "sprite": "sprites/mira/default/mira_default_happy.png",
+   "sha256": "917a672f9fe17bacde161aa2aa56855b9f61761d1ba761d60190b38d0578263e",
+   "pose": "standing",
+   "approved_by": "Kevin",
+   "approved_on": "2026-12-08",
+   "source_roll": "diagnostics/mira/default/mira_default_happy_candidate_fb-r1.png",
+   "source_roll_sha256": "a0e8f291ebbcda61df837ba09423729b92974621c894fa0463b84832862f6ea5",
+   "generator": "codex exec $imagegen via sprite.py draw, one generation, 1 attempt",
+   "mode": "fullbody",
+   "route": "codex",
+   "image_model": "not reported by Codex",
+   "attempts": 1,
+   "input_images": [
+    "references/mira/portrait.png"
+   ],
+   "input_sha256": [
+    "f9e66a77532ed0f744ac4eac3eea4dfc9f15f84aa8dd46bd34f731028b946749"
+   ],
+   "prompt": "Use case: test\nStyle: a test style\nSubject: happy\n",
+   "post_processing": {
+    "processed_file": "diagnostics/mira/default/mira_default_happy_candidate_fb-r1_norm.png",
+    "processed_sha256": "917a672f9fe17bacde161aa2aa56855b9f61761d1ba761d60190b38d0578263e"
+   },
+   "normalisation": {
+    "record_version": 1,
+    "roll": "diagnostics/mira/default/mira_default_happy_candidate_fb-r1.png",
+    "sizing": "neutral-factor",
+    "centring": "visible-box",
+    "canvas": [
+     1152,
+     2048
+    ],
+    "figure_height": 1700,
+    "floor_row": 1990,
+    "working_width": 1152,
+    "head_width_threshold": 140,
+    "mode": "expression",
+    "cleanup": {
+     "method": "transparent cleanup",
+     "clear_at_or_below": 24,
+     "solid_at_or_above": 232,
+     "speck_under_pixels": 64,
+     "connectivity": 8,
+     "haze_pixels_cleared": 3828,
+     "raised_to_solid_pixels": 3854,
+     "specks_dropped_pixels": 0,
+     "components_dropped": 0,
+     "components_kept": 1
+    },
+    "input": {
+     "head_top_row": 100,
+     "neck_row": 320,
+     "head_size": 220,
+     "feet_row": 1458,
+     "centre_column": 576,
+     "extent": 1359
+    },
+    "scale": 1.25,
+    "resample_scale": 1.25,
+    "offset": [
+     -143,
+     167
+    ],
+    "x_shift_px": 0,
+    "final": {
+     "head_top_row": 292,
+     "neck_row": 567,
+     "head_size": 275,
+     "feet_row": 1990,
+     "centre_column": 576,
+     "extent": 1699
+    },
+    "neutral_scale": 1.25,
+    "overrides": {
+     "head_top_row": null,
+     "scale": null
+    },
+    "wide_roll": "height",
+    "neutral": {
+     "record": "diagnostics/mira/default/mira_default_neutral_candidate_fb-r1_norm.norm.json",
+     "digest": "ac5511b717c35d82d1aa6349ccb3dbdda4910122443e74944dee4a078af814a1"
+    },
+    "face": {
+     "neutral_face": null,
+     "face": null,
+     "detector": "relaxed",
+     "status": "unmeasured",
+     "ratio": null
+    }
+   },
+   "crops": {
+    "chest": {
+     "sprite": "sprites/mira/default/chest/mira_default_happy_chest.png",
+     "sha256": "a481d259817518cb793be834743cfeab5f24845edfdabb9bebd053760f470f27",
+     "source_file": "diagnostics/mira/default/crops/chest/mira_default_happy_candidate_fb-r1_norm.png",
+     "approved_by": "Kevin",
+     "approved_on": "2026-12-08"
+    },
+    "thigh": {
+     "sprite": "sprites/mira/default/thigh/mira_default_happy_thigh.png",
+     "sha256": "f7b659e3e0e0ee6c76a3e930f34862bfea0ce857bcbdf8006fa9974854a6f734",
+     "source_file": "diagnostics/mira/default/crops/thigh/mira_default_happy_candidate_fb-r1_norm.png",
+     "approved_by": "Kevin",
+     "approved_on": "2026-12-08"
+    },
+    "ankle": {
+     "sprite": "sprites/mira/default/ankle/mira_default_happy_ankle.png",
+     "sha256": "8c912452ae97806cb6c642540321183b782f0a339147911e09cdd0023a104a00",
+     "source_file": "diagnostics/mira/default/crops/ankle/mira_default_happy_candidate_fb-r1_norm.png",
+     "approved_by": "Kevin",
+     "approved_on": "2026-12-08"
+    }
+   },
+   "backdrop": {
+    "sprite": "sprites/mira/default/chest/backdrop/mira_default_happy_chest.png",
+    "sha256": "a6abcffee39a70c250a54ab0f3d69d075eba800c81b012072ede4553f9d39f10",
+    "source_file": "sprites/mira/default/chest/mira_default_happy_chest.png",
+    "source_sha256": "a481d259817518cb793be834743cfeab5f24845edfdabb9bebd053760f470f27",
+    "top_rgb": [
+     250,
+     222,
+     226
+    ],
+    "bottom_rgb": [
+     254,
+     248,
+     234
+    ],
+    "approved_by": "Kevin",
+    "approved_on": "2026-12-08"
+   }
+  }
+ }
+}

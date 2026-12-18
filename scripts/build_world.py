@@ -15,7 +15,9 @@ mechanical fixes and nothing else, and writes for each game:
 
 A game's hand-authored parts (openings, calendar, story triggers, art style, locations, moods) live in
 <world folder>/<game>/authored.json; its top-level keys are laid over the generated draft, so authoring never
-edits generated output. Its "extraCharacters" list is appended to the card characters instead. Sprite sets come from <world folder>/art.json once neutrals are locked.
+edits generated output. Its "extraCharacters" list is appended to the card characters instead. Sprite sets come from <world folder>/art.json once neutrals are locked, or, when config.json holds the
+`sprite_layout` block, from the sprite folder in the shared sprite tool's layout (sprite_layout.py: every picture is checked against its
+records before it ships, and a world with the block and an art.json is refused).
 When art.json has a "locations" block, the `locations` object, the main menu background (the menu location's day
 image) and its thumbnail are filled from the block and the images the world's background tool drew; a missing image or
 prompt record fails the build naming the location. A world with no block builds as before.
@@ -60,6 +62,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I drops the script folder; the sibling modules are found through it
 import fullbody_build
+import sprite_layout
 from fullbody_build import stored_path
 
 
@@ -583,9 +586,23 @@ def lore_keywords(e: dict, report: list[str]) -> list[str]:
     return keys
 
 
-def sprite_sets(wdir: Path, cid: str, art_char: dict, art: dict | None = None) -> list:
+def load_art(wdir: Path, cfg: dict | None = None) -> dict:
+    """The world's art settings: the art view of the shared sprite layout when config.json holds the `sprite_layout` block
+    (sprite_layout.py; a world with the block and an art.json is refused), else art.json, else an empty setting."""
+    layout = sprite_layout.open_world(wdir, cfg)
+    if layout is not None:
+        return layout.art()
+    art_path = wdir / "art.json"
+    return json.loads(art_path.read_text(encoding="utf-8")) if art_path.exists() else {"characters": {}}
+
+
+def sprite_sets(wdir: Path, cid: str, art_char: dict, art: dict | None = None, layout=None) -> list:
     """The default sprite set from the character's expression manifest, with image paths relative to the world
-    folder; packaging replaces them with asset references. Empty until the character's neutral is locked."""
+    folder; packaging replaces them with asset references. Empty until the character's neutral is locked. A world
+    with the `sprite_layout` block passes its `layout` (sprite_layout.Layout): the sets are read from the sprite
+    folder's records, every picture checked before it ships (the identity line of `art_char` is the game's)."""
+    if layout is not None:
+        return layout.sprite_sets(cid, STANDARD_EXPRESSIONS, art_char.get("identity"))
     mpath = wdir / "art" / "expressions" / cid / "manifest.json"
     if not art_char.get("neutral") or not mpath.exists():
         return []
@@ -664,8 +681,8 @@ def storyline_orphans(wdir: Path, game_id: str, ids) -> list[str]:
 def build(wdir: Path, game_id: str, cfg: dict, cards: dict, lore: list[dict], report: list[str]) -> tuple[dict, dict]:
     game = cfg["games"][game_id]
     macros = cfg.get("macros", {})
-    art_path = wdir / "art.json"
-    art = json.loads(art_path.read_text(encoding="utf-8")) if art_path.exists() else {"characters": {}}
+    layout = sprite_layout.open_world(wdir, cfg)
+    art = layout.art() if layout is not None else load_art(wdir, cfg)
 
     setting, lore_entries, extract = [], [], {"characters": {}, "folded": {}}
     for e in lore:
@@ -713,7 +730,7 @@ def build(wdir: Path, game_id: str, cfg: dict, cards: dict, lore: list[dict], re
         a = dict(art["characters"].get(cid, {}))
         if card.get(APPEARANCE_KEY):  # this game's rewrite overrides the shared art.json line (sprite set included)
             a["identity"] = card[APPEARANCE_KEY]
-        sets = sprite_sets(wdir, cid, a, art)
+        sets = sprite_sets(wdir, cid, a, art, layout)
         if len(sets) > 1:
             sized.append((name, a))
         seeds = storyline_text(wdir, game_id, cid)
@@ -851,16 +868,23 @@ def location_layout(block: dict) -> tuple[dict, str, str]:
         fullbody_build.check_plain_name(block["menu_location"], "menu_location")
     if "day" not in variants:
         raise SystemExit("the locations block needs a variant named 'day': the menu background is its day image")
+    folder = location_images_folder(block)
     locations = {seg: [] for v in variants.values() for seg in v["segments"]}
     for slug, entry in block["entries"].items():
         for variant, v in variants.items():
             for seg in v["segments"]:
-                locations[seg].append({"name": f"{slug}_{seg.lower()}", "url": f"art/locations/{slug}_{variant}.png",
+                locations[seg].append({"name": f"{slug}_{seg.lower()}", "url": f"{folder}/{slug}_{variant}.png",
                                        "prompt": entry["description"]})
     if block.get("menu_image"):
         menu_image_path(Path("."), block["menu_image"])  # the lexical refusal; fill_locations resolves it on disk
-    menu = block.get("menu_image") or f"art/locations/{block['menu_location']}_day.png"
-    return locations, menu, "art/locations/menu_thumbnail.png"
+    menu = block.get("menu_image") or f"{folder}/{block['menu_location']}_day.png"
+    return locations, menu, f"{folder}/menu_thumbnail.png"
+
+
+def location_images_folder(block: dict) -> str:
+    """The folder (relative to the world folder) that holds a locations block's pictures: art/locations in an art.json world; the
+    sprite folder's backgrounds/ in a world with the sprite_layout block, whose art view names it as `images_folder`."""
+    return block.get("images_folder") or "art/locations"
 
 
 def fill_locations(wdir: Path, art: dict, draft: dict, report: list[str]) -> None:
@@ -880,7 +904,8 @@ def fill_locations(wdir: Path, art: dict, draft: dict, report: list[str]) -> Non
     if calendar is not None and sorted(calendar) != sorted(segments):
         raise SystemExit(f"locations block serves the segments {segments} but the calendar's daySegments are {calendar}")
     folder = wdir
-    rel = lambda slug, variant: f"art/locations/{slug}_{variant}.png"
+    images = location_images_folder(block)
+    rel = lambda slug, variant: f"{images}/{slug}_{variant}.png"
     missing = []
     for slug, entry in block["entries"].items():
         for variant in variants:
@@ -890,9 +915,9 @@ def fill_locations(wdir: Path, art: dict, draft: dict, report: list[str]) -> Non
                     missing.append(f"location '{slug}' ({entry['name']}): {need.relative_to(folder).as_posix()} is missing")
     if block.get("menu_image") and not menu_image_path(folder, menu).is_file():
         missing.append(f"main menu image: {menu} is missing")
-    thumb = folder / "art" / "locations" / "menu_thumbnail.png"
+    thumb = folder / images / "menu_thumbnail.png"
     if not thumb.exists():
-        missing.append("main menu thumbnail: art/locations/menu_thumbnail.png is missing")
+        missing.append(f"main menu thumbnail: {images}/menu_thumbnail.png is missing")
     if missing:
         raise SystemExit("location backgrounds are incomplete; draw them with the world's background tool:"
                          + "\n  " + "\n  ".join(missing))
@@ -938,6 +963,7 @@ def verify(draft: dict, cfg: dict, raw_cards: dict, raw_lore: list[dict], game_i
             problems.append(f"character {s['name']} (card {f}): configured as a character but missing from the world file")
     if draft["availableExpressions"] != STANDARD_EXPRESSIONS:
         problems.append("availableExpressions is not the 19-expression Standard tier")
+    art = load_art(wdir, cfg) if wdir else None  # read once: the art settings do not change within the loop
     for i, c in enumerate(draft["characters"]):
         if i not in paired:  # an authored extra character, with no card to compare
             continue
@@ -952,8 +978,6 @@ def verify(draft: dict, cfg: dict, raw_cards: dict, raw_lore: list[dict], game_i
             if c.get("futureStorySeeds") != want_seeds:
                 problems.append(f"character {c['name']}: futureStorySeeds (storylines) differ from the storylines file")
         if wdir:  # the appearance line: the rewrite's line where the game's rewrite sets one, else art.json's
-            art_path = wdir / "art.json"
-            art = json.loads(art_path.read_text(encoding="utf-8")) if art_path.exists() else {"characters": {}}
             want = raw_cards[f].get(APPEARANCE_KEY) or art["characters"].get(spec["id"], {}).get("identity", "")
             if c["appearance"] != want:
                 problems.append(f"character {c['name']}: appearance differs from the rewrite or art.json line")
@@ -1112,8 +1136,7 @@ def main():
                            book_cards(cfg, game_id))
         draft, extract = build(wdir, game_id, cfg, cards, lore, report)
         problems = verify(draft, cfg, game_cards_raw, game_lore_raw, game_id, wdir)
-        art_file = wdir / "art.json"
-        art_cfg = json.loads(art_file.read_text(encoding="utf-8")) if art_file.exists() else {}
+        art_cfg = load_art(wdir, cfg)
         shape = shape_report(draft, full_body=art_cfg.get("sprite_type") == "full_body")
         problems += [l[8:] for l in shape if l.startswith("PROBLEM ")]
         report += [l for l in shape if not l.startswith("PROBLEM ")]
