@@ -90,7 +90,12 @@
     "spriteFraming": "str",
     "spriteShape": "str",
     "vnReferenceFraming": "str",
-    "phone": "dict"
+    "phone": "dict",
+    "floorOffset": "number"
+  },
+  "stagePhone": {
+    "spriteFraming": "str",
+    "floorOffset": "number"
   },
   "storyTrigger": {
     "id": "str",
