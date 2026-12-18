@@ -490,7 +490,7 @@ The platform shows characters in one of two layouts. **Portraits** puts a chest-
 | `stage.cutoutSprites` | Background | `true` for cut-outs (see-through around the character), `false` for a painted backdrop. Absent means on in Visual novel and off in Portraits |
 | `stage.keyColor` | Colour to remove | The flat colour a model without transparency paints behind a sprite, which the platform then removes. Automatic picks magenta for a character whose appearance mentions green |
 | `stage.maxVisible` | On screen at once | Stage capacity per device (`desktop`, `mobile`); the remaining characters show as small pictures in a corner |
-| `stage.floorOffset`, `stage.phone.floorOffset` | Floor position (desktop, phone) | A number. An export with the floor left at its default held neither key; an export with the floor changed held `stage.floorOffset` -0.01 and `stage.phone.floorOffset` 0. A world file written by this plugin sets both to 0. The unit of the number is unverified. `stage.floor` (`"screen"` or `"textBox"`) did not appear in either export, and its meaning is unverified |
+| `stage.floorOffset`, `stage.phone.floorOffset` | Floor position (desktop, phone) | A number. An export with the floor left at its default held neither key; an export with the floor changed held `stage.floorOffset` -0.01 and `stage.phone.floorOffset` 0. Standard 13 declares the floor as 0, and the builder writes whatever number `config.json` declares under `"stage": {"floor": N}` to both keys; a world with no such block gets neither key. The unit of the number is unverified. `stage.floor` (`"screen"` or `"textBox"`) did not appear in either export, and its meaning is unverified |
 | `stage.spriteHeight` | Base sprite height | One scale for every sprite |
 | `stage.slots`, `stage.phoneSlots` | Places | Horizontal positions in percent, one list per number of characters on stage |
 | (key unverified) | Text box (Automatic, Classic or Log) | The world's default text box mode: Automatic is one line at a time in Visual novel and the scrolling log in Portraits; Classic is one line with buttons to read back; Log shows every line of the scene. Players can still pick their own |
@@ -579,7 +579,8 @@ notes/ (character)     → moods[] (character_theme entries, linked via characte
 project/foundation.md (expressions)
                        → availableExpressions[]
 standard 13 in standards.md
-                       → stage.mode, stage.spriteFraming, stage.spriteShape
+                       → stage.mode, stage.spriteFraming, stage.spriteShape,
+                         stage.floorOffset, stage.phone.floorOffset (from config.json)
 ```
 
 ### Export skill deliverables
@@ -595,7 +596,7 @@ These fields are auto-generated or configured by the platform — do not produce
 - `worldId` — UUID assigned by the platform
 - `generateSideCharacterOnNewGame`, `randomizedStart`, `romancePair`, `choices`, `quickSlots` and the world's personas — New Game options set in the platform; preserved on re-export, never derived from notes (see the Adventure tab)
 - `spriteSets[].cutouts`, `expressionPrompts` and platform-made version sets — produced by the platform's own sprite tools; preserved on re-export
-- `stage.*` other than the three keys standard 13 sets — stage tuning done in the platform's preview; preserved on re-export
+- `stage.*` other than the three keys standard 13 sets and the two floor keys the builder writes from `config.json` — stage tuning done in the platform's preview; preserved on re-export
 - `artStyle.*.style_reference_enabled` — the switch for a reference image, set in the platform; preserved on re-export. The `style_reference` pictures themselves are written by the export (see the Art Style fields above); a re-export carries forward any bundled `style_reference` asset the world does not name (export procedure, section 2)
 - `locationPreferences`, `weatherInstructions`, `moodPreferences`, `loreBuilderPreferences`, `loreBuilderTopics` — builder steering (see Builder steering fields)
 - `worldPromptSet` — prompt-set customization

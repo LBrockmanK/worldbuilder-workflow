@@ -275,6 +275,6 @@ Square chest-up pictures stay usable. Players can still switch to the Portraits 
 
 Existing worlds keep the layout and sprites they have. Moving one to this standard is a separate decision for that world.
 
-The stage floor is 0 by default. A world declares `"stage": {"floor": 0}` in `config.json`, and the builder writes that number to the platform's desktop floor key, `stage.floorOffset`, and its phone floor key, `stage.phone.floorOffset`. A world that sets another value records the reason beside it. A `stage` block in `config.json` holds no other key. A full-body world's own stage settings, set in `art.json`, stay the five above and refuse a floor.
+The stage floor is 0 by default. A world declares `"stage": {"floor": 0}` in `config.json`, and the builder writes that number to the platform's desktop floor key, `stage.floorOffset`, and its phone floor key, `stage.phone.floorOffset`. A world that sets another value records the reason beside it. A `stage` block in `config.json` holds no other key. A full-body world's own stage settings, set in `art.json`, stay the five keys `mode`, `spriteFraming`, `spriteShape`, `vnReferenceFraming` and `phone` (the full list is in `build-from-cards.md`) and refuse a floor.
 
 Every other `stage` key (capacity, sprite height, places, per-character adjustments, speaker portrait) is tuned in the platform's UI tab preview against the world's real sprites, and a re-export preserves it.

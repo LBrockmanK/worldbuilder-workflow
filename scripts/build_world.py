@@ -749,7 +749,8 @@ def build(wdir: Path, game_id: str, cfg: dict, cards: dict, lore: list[dict], re
     stage = None
     if full_body:  # always written: a scale per redrawn character (from the height recorded in art.json), maybe none
         stage = fullbody_build.stage_for(art, sized)
-    stage = fullbody_build.with_floor(stage, fullbody_build.stage_floor(cfg))   # config.json "stage": {"floor": N}
+    floor = fullbody_build.stage_floor(cfg)
+    stage = fullbody_build.with_floor(stage, floor)   # config.json "stage": {"floor": N}
 
     draft = {
         "worldName": game["worldName"],
@@ -782,6 +783,9 @@ def build(wdir: Path, game_id: str, cfg: dict, cards: dict, lore: list[dict], re
                 continue
             if k in GENERATED_KEYS:
                 raise SystemExit(f"authored.json may not replace the source-derived key '{k}'")
+            if k == "stage" and floor is not None and not full_body:
+                raise SystemExit(f"{wdir.name}/{game_id}: authored.json holds a 'stage' key, but config.json declares the "
+                                 f"stage floor, which the generated stage block carries; drop one of the two")
             if k == "stage" and full_body:
                 raise SystemExit(f"{wdir.name}/{game_id}: authored.json holds a 'stage' key, but a full-body world's stage is "
                                  f"computed; stage overrides go through art.json fullbody.stage only")
@@ -1049,7 +1053,8 @@ def shape_report(draft: dict, full_body: bool = False) -> list[str]:
     elif isinstance(draft.get("stage"), dict) and "stage" in ref:       # every stage key is optional; unknown ones are problems
         pairs.append(("stage", draft["stage"], ref["stage"], list(ref["stage"])))
     if isinstance(draft.get("stage"), dict) and isinstance(draft["stage"].get("phone"), dict) and "stagePhone" in ref:
-        pairs.append(("stage.phone", draft["stage"]["phone"], ref["stagePhone"], list(ref["stagePhone"])))
+        phone = draft["stage"]["phone"]    # the platform's other phone keys (characters, ...) stay accepted: only these are typed
+        pairs.append(("stage.phone", {k: v for k, v in phone.items() if k in ref["stagePhone"]}, ref["stagePhone"], list(ref["stagePhone"])))
     for label, a, b, optional in pairs:
         only_ref = sorted(set(b) - set(a) - set(optional))
         only_draft = sorted(set(a) - set(b) - set(optional))
@@ -1059,7 +1064,10 @@ def shape_report(draft: dict, full_body: bool = False) -> list[str]:
             lines.append(f"PROBLEM {label}: keys in the draft only: {only_draft}")
         for k in set(a) & set(b):
             kind = type(a[k]).__name__
-            if b[k] == "number" and kind in ("int", "float"):
+            if b[k] == "number":
+                if fullbody_build.is_finite_number(a[k]):
+                    continue
+                lines.append(f"PROBLEM {label}: {k} is not a finite number ({a[k]!r})")
                 continue
             if kind != b[k]:
                 lines.append(f"PROBLEM {label}: {k} is {type(a[k]).__name__}, the reference has {b[k]}")
