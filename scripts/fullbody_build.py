@@ -400,3 +400,31 @@ def stage_for(art: dict, built: list[tuple[str, dict]]) -> dict | None:
     chars = {name: {"scale": character_scale(char)} for name, char in built}
     keys = {**STAGE_KEYS, **((art.get("fullbody") or {}).get("stage") or {})}
     return {"characters": chars, **json.loads(json.dumps(keys))}
+
+
+def stage_floor(cfg: dict):
+    """The stage floor a world declares in config.json, `"stage": {"floor": N}`, as a number; None when the block is
+    absent. Any other key, a block that is not an object and a floor that is not a number are refused."""
+    if "stage" not in cfg:
+        return None
+    block = cfg["stage"]
+    if not isinstance(block, dict):
+        raise SystemExit('config.json "stage" must be an object holding "floor"')
+    extra = sorted(set(block) - {"floor"})
+    if extra:
+        raise SystemExit(f'config.json "stage" may hold only "floor"; got {extra}')
+    floor = block.get("floor")
+    if isinstance(floor, bool) or not isinstance(floor, (int, float)):
+        raise SystemExit('config.json "stage" needs "floor" as a number')
+    return floor
+
+
+def with_floor(stage: dict | None, floor) -> dict | None:
+    """`stage` with the floor written under the platform's desktop key (stage.floorOffset) and phone key
+    (stage.phone.floorOffset); a world with no stage settings gets a block of those keys alone."""
+    if floor is None:
+        return stage
+    out = dict(stage or {})
+    out["floorOffset"] = floor
+    out["phone"] = {**(out.get("phone") or {}), "floorOffset": floor}
+    return out
