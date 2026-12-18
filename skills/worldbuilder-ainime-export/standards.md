@@ -9,14 +9,14 @@ Each standard has a short rule, then the reasons and details. Standard 12 descri
 ## 1. Calendar defaults
 
 - A season has **14 days**.
-- A day has **three segments**. The default names are **Morning, Afternoon and Evening**.
-- A world may rename its segments to fit its game. A world about nightlife can use Day, Evening and Night. The count stays at three.
+- A day has **four segments** by default. The default names are **Morning, Afternoon, Evening and Night**.
+- A world may declare any other count of segments and any names that fit its game. A world about nightlife can use Day, Evening and Night.
 - Every world declares its segment names. The declaration is the single list that the calendar, the weather pools, the background time contexts and the location images all key on.
 
 Where the declaration lives:
 
 - **Full world:** the exported world file's `calendarConfig.daySegments` is the declaration. The audit is given those names with `--segments`.
-- **Quick world:** `config.json` holds a `segments` list of the three names; a game of the pair may declare its own `segments` under its `games` entry, which overrides the world's list for that game.
+- **Quick world:** `config.json` holds a `segments` list of the day segment names; a game of the pair may declare its own `segments` under its `games` entry, which overrides the world's list for that game.
 
 Every field that names a segment uses the declared names, in step with the declaration. The key form differs by field:
 
@@ -233,7 +233,7 @@ A script reads the world file and reports each of these as pass or fail, naming 
 2. **Working-document wording** (standard 6), from a default phrase list plus the world's own additions and exemptions.
 3. **Names with no matching entry.** Capitalised names in any text field that match no character, no lore keyword and no name on the world's known-names list. This check reports for the operator to read. Exempt a name by adding it to the known-names list.
 4. **Colours** outside the 300 to 400 range, outside the classes the platform's stylesheet defines, or repeated across the world's whole cast (standard 7).
-5. **Calendar settings** that differ from 14-day seasons or from the three declared segment names, fields that name segments with any other keys, and trigger days beyond twice the year length (standards 1 and 2).
+5. **Calendar settings** that differ from 14-day seasons or from the declared segment names, fields that name segments with any other keys, and trigger days beyond twice the year length (standards 1 and 2).
    Also in this check: every story trigger declares a valid `kind`, and every `character` trigger carries a non-empty `justification` (standard 2).
 6. **Minor words about the player.** A minor word (child, children, kid, kids, boy, boys, girl, girls, little one, little brother, little sister, young, minor, underage) as a whole word in the same sentence as `{{user}}`, "the player" or a second-person form (you, your, yours, yourself) in any exported text (standard 11), minus the sentences the world's own exemption list names for hits that are not about the player. A standalone "little" stays out of the script list (its adverb use, as in "a little tired", would flood every world with false hits); the model read covers it.
 7. **Player text and recurrence** (standard 2). Every story trigger declares a `recurrence`, and every trigger the player can see (one without `hiddenFromPlayer: true`) carries a `playerBlurb` that is a string with visible text. The check asks for a `playerBlurb` only on events the player can see; a hidden event is not tested for one.
@@ -275,4 +275,6 @@ Square chest-up pictures stay usable. Players can still switch to the Portraits 
 
 Existing worlds keep the layout and sprites they have. Moving one to this standard is a separate decision for that world.
 
-Every other `stage` key (capacity, floor, sprite height, places, per-character adjustments, speaker portrait) is tuned in the platform's UI tab preview against the world's real sprites, and a re-export preserves it.
+The stage floor is 0 by default. A world declares `"stage": {"floor": 0}` in `config.json`, and the builder writes that number to the platform's desktop floor key, `stage.floorOffset`, and its phone floor key, `stage.phone.floorOffset`. A world that sets another value records the reason beside it. A `stage` block in `config.json` holds no other key. A full-body world's own stage settings, set in `art.json`, stay the five keys `mode`, `spriteFraming`, `spriteShape`, `vnReferenceFraming` and `phone` (the full list is in `build-from-cards.md`) and refuse a floor.
+
+Every other `stage` key (capacity, sprite height, places, per-character adjustments, speaker portrait) is tuned in the platform's UI tab preview against the world's real sprites, and a re-export preserves it.

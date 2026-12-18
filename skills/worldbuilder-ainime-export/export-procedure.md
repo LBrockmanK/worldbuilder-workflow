@@ -24,7 +24,7 @@ When the export needs condensing, use the adjustment order in section 4, then re
 **What the export keeps.** A project's export is these files, all under version control:
 
 - `exports/ainime/world.json`, the world file. Every picture field (a sprite expression, a sprite set's `baseImage`, a location's `url`, `mainMenuBackground`, `mainMenuBackgroundThumbnail`, a character's own `image` and each `artStyle.<portion>.style_reference`) holds a path, relative to the project root, to a picture file inside the project, for example `exports/ainime/assets/<name>.png`. The world file holds no `asset://` reference and the project keeps no `manifest.json` and no asset ids: the release command writes both when it builds.
-- `exports/ainime/config.json`, beside the world file: `segments` (the three day segment names, standard 1 in `standards.md`) and any `audit` settings (the waived checks with their reasons, the known names, the phrase lists). The audit tool and the release command read it from there.
+- `exports/ainime/config.json`, beside the world file: `segments` (the day segment names, standard 1 in `standards.md`) and any `audit` settings (the waived checks with their reasons, the known names, the phrase lists). The audit tool and the release command read it from there.
 - `release.json` at the project root, the release settings. A project that has no host needs only a name and one content version, for example `{"name": "My-World", "contents": {"main": {"world_file": "exports/ainime/world.json"}}}`. `release-procedure.md` describes the rest of the file.
 - The picture files the world file names, usually in `exports/ainime/assets/`.
 
@@ -217,10 +217,10 @@ Every export, for a full world as for a quick world, passes the audit in standar
 
 - **Part 1, script check.** A script reads `world.json` and reports pass or fail for each check in standard 12, naming the field and the offending text. The plugin's audit tool runs it on every world; it takes a world file by path (`--file`) or a world folder with a game (`--world <world folder> [--game <game>]`). For a full world:
   ```bash
-  python -I "<worldbuilder>/scripts/audit_world.py" script --file "<project-root>/exports/ainime/world.json" [--segments <the three names from calendarConfig.daySegments>] [--patterns "<file of exact strings to flag, one per line>"]
+  python -I "<worldbuilder>/scripts/audit_world.py" script --file "<project-root>/exports/ainime/world.json" --segments <the names from calendarConfig.daySegments> [--patterns "<file of exact strings to flag, one per line>"]
   ```
 
-  `--patterns` is optional; use it to name the card-text strings the world strips (standard 4), because a full world has no fix list. The tool reads the three segment names and any `audit` settings from the `config.json` beside the world file (`--config` names another file), and `--segments` overrides the names; with no `config.json` it uses its defaults, and the colour check then covers the world file's own cast. The tool exits with status 1 when a check fails and writes a new timestamped report to the `audit/` folder beside the world file.
+  `--patterns` is optional; use it to name the card-text strings the world strips (standard 4), because a full world has no fix list. The tool reads the segment names and any `audit` settings from the `config.json` beside the world file (`--config` names another file), and `--segments` overrides the names. `--segments` is required when no `config.json` declares the segments, because the audit has no default names. With no `config.json` the other audit settings use their defaults, and the colour check then covers the world file's own cast. The tool exits with status 1 when a check fails and writes a new timestamped report to the `audit/` folder beside the world file.
 - **Part 2, model read.** A model reads the whole world file and reports contradictions and references to information the file does not hold. It edits nothing. The tool runs it, then checks the pass condition:
 
   ```bash
