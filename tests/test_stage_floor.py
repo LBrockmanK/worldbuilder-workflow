@@ -1,7 +1,7 @@
 """Seam: the stage floor. A world declares `"stage": {"floor": N}` in config.json; the builder writes N into the world
 file's stage.floorOffset (desktop) and stage.phone.floorOffset (phone), the keys of the platform export copied unchanged
 into tests/platform-export-stage.json. A config.json with no stage block builds as before. Temporary folders only."""
-import hashlib, json, tempfile, unittest
+import contextlib, hashlib, io, json, os, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -17,13 +17,18 @@ def _numeric_keys(obj):
 
 # the platform's floor keys, read from the export's stage block: its one numeric top-level field, and the one numeric
 # field of its phone object
-assert len(_numeric_keys(EXPORT_STAGE)) == 1 and len(_numeric_keys(EXPORT_STAGE["phone"])) == 1
-DESKTOP_KEY = _numeric_keys(EXPORT_STAGE)[0]
-PHONE_KEY = _numeric_keys(EXPORT_STAGE["phone"])[0]
-# sha256 of the serialized world file (json.dumps indent=2, ensure_ascii False, newline) that the builder at revision
-# 3d15d0e9 wrote for this fixture world with no stage block: square, then full-body
-BASE_DIGESTS = {"square": "dbf3915c159191fb0860310ba5409f38383185d4bd10eb623f9a48cb5fcc9b03",
-                "full": "5aa1829746cf824e69d33ebf4515c85e4b4caae0975d741ad0785ae1cfae593c"}
+(DESKTOP_KEY,) = _numeric_keys(EXPORT_STAGE)                   # exactly one numeric field per level, or this fails
+(PHONE_KEY,) = _numeric_keys(EXPORT_STAGE["phone"])
+# sha256 of the bytes `build_world.py --world` wrote to world.json at revision 3d15d0e9 (the base builder run on this
+# machine, scratch copy outside the repo) for the CLI worlds below with no stage block; the file is written in text mode,
+# so the line ending follows the platform: CRLF on Windows, LF elsewhere
+BASE_DIGESTS = {"\r\n": {"square": "a6d376710730b03bf26508c3e4d431bb51e9f5c92c0105aa8fe1e7b7fc455a35",
+                         "full": "ec0edcfe8bfe04f3642fd8dfbbdc8c9e308397ae91e9c7119dc16b4c00e97ced"},
+                "\n": {"square": "b75f5276c271041d9585a384d93197b84bed74fcb523c46b446daac25457dca3",
+                       "full": "01381ec1c7e0a463da0215387878873f8fe629e92f35218dcf780a0de8c1dffc"}}
+CLI_ART = {"square": {"characters": {}},
+           "full": {"sprite_type": "full_body", "picked_style": "s", "styles": {"s": {"text": "t"}}, "characters": {},
+                    "framing": "f", "fullbody": {"bust_source": "crops"}}}
 FULL_STAGE = {"mode": "stage", "spriteFraming": "full", "spriteShape": "portrait", "vnReferenceFraming": "full",
               "phone": {"spriteFraming": "full"}}
 
@@ -86,9 +91,27 @@ class Floor(unittest.TestCase):
         self.assertNotIn("stage", self.build(self.square, self.cfg()))
         self.assertEqual(self.build(self.full, self.cfg())["stage"],
                          {"characters": {"Aa": {"scale": 0.97}}, **FULL_STAGE})
-        for name, art in (("square", self.square), ("full", self.full)):
-            data = (json.dumps(self.build(art, self.cfg()), indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-            self.assertEqual(hashlib.sha256(data).hexdigest(), BASE_DIGESTS[name], name)
+
+    def test_the_command_line_writes_the_same_bytes_as_before_for_a_world_with_no_stage_block(self):
+        for name, art in CLI_ART.items():
+            with tempfile.TemporaryDirectory() as tmp:
+                wdir = Path(tmp) / "w"
+                (wdir / "source").mkdir(parents=True)
+                (wdir / "source" / "book.json").write_text(json.dumps({"entries": {"1": {
+                    "uid": 1, "comment": "Rule", "name": "", "key": ["k"], "content": "The law.", "constant": True}}}), encoding="utf-8")
+                (wdir / "config.json").write_text(json.dumps({"author": "a", "source_dir": "source", "lorebook": "book.json",
+                                                              "cards": {}, "games": {"g": {"worldName": "W", "main": []}}}), encoding="utf-8")
+                (wdir / "art.json").write_text(json.dumps(art), encoding="utf-8")
+                with mock.patch.object(sys, "argv", ["build_world.py", "--world", str(wdir)]), contextlib.redirect_stdout(io.StringIO()):
+                    build_world.main()
+                written = (wdir / "g" / "world.json").read_bytes()
+            self.assertEqual(hashlib.sha256(written).hexdigest(), BASE_DIGESTS[os.linesep][name], name)
+
+    def test_a_phone_framing_the_base_builder_accepted_still_builds(self):
+        art = {**self.full, "fullbody": {"bust_source": "crops", "stage": {"phone": {"spriteFraming": None}}}}
+        self.assertIsNone(self.build(art, self.cfg())["stage"]["phone"]["spriteFraming"])
+        self.assertEqual([l for l in build_world.shape_report({"characters": [], "loreEntries": [],
+                          "stage": {"phone": {"spriteFraming": None}}}) if l.startswith("PROBLEM stage")], [])
 
     def test_any_other_key_is_refused_naming_it(self):
         for art in (self.full, self.square):

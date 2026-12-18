@@ -94,7 +94,6 @@
     "floorOffset": "number"
   },
   "stagePhone": {
-    "spriteFraming": "str",
     "floorOffset": "number"
   },
   "storyTrigger": {
