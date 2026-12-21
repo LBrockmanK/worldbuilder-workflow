@@ -195,5 +195,27 @@ class Floor(unittest.TestCase):
                 fullbody_build.stage_floor({"stage": json.loads('{"floor": %s}' % text)})
 
 
+class FloorBesideSharedLayout(unittest.TestCase):
+    """A config.json that holds both the `sprite_layout` block and the `stage` block: neither refuses the other."""
+
+    def test_a_world_with_the_layout_block_and_a_stage_floor_builds_both(self):
+        import shared_layout_fixture as sf
+        import sprite_layout
+        import test_sprite_layout as tsl
+        with tempfile.TemporaryDirectory() as tmp:
+            wdir, _ = sf.make_world(Path(tmp), scale={"source": "x", "proposed": 1.0, "corrected": None})
+            cfg = {"author": "a", "cards": {"Aa.png": {"as": "character", "id": "aa", "name": "Aa", "role": "r", "color": "c"}},
+                   "games": {"g": {"worldName": "Test World", "main": ["aa"]}},
+                   sprite_layout.BLOCK: sf.block(), "stage": {"floor": 0}}
+            cards = {"Aa.png": {"name": "Aa", "description": "t"}}
+            with mock.patch.object(build_world, "STANDARD_EXPRESSIONS", tsl.EXPRS):
+                draft, _ = build_world.build(wdir, "g", cfg, cards, [], [])
+        stage = draft["stage"]
+        self.assertEqual(stage[DESKTOP_KEY], 0)
+        self.assertEqual(stage["phone"][PHONE_KEY], 0)
+        self.assertEqual(stage["spriteFraming"], "full")        # the computed settings are still there
+        self.assertIn("Aa", stage["characters"])
+
+
 if __name__ == "__main__":
     unittest.main()
