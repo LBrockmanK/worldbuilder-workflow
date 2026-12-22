@@ -70,7 +70,8 @@ def clean_world_json() -> dict:
     pool = {seg: ["clear"] for seg in SEGMENTS}
     return {
         "worldName": "Test World", "worldId": "test_world", "genre": "Fantasy [Genre: only here] drama",
-        "settingSummary": "Test World is a kingdom where Aa and Bb live beside the castle.",
+        "settingSummary": "Test World is a kingdom where Aa and Bb live beside the castle, and the market opens on the third day "
+                          "of the year, so the whole town gathers in the square.",
         "characters": [
             {"name": "Aa", "lastName": "", "type": "main", "color": "text-red-300", "baseProfile": "Aa guards the castle.",
              "appearance": "a tall woman", "spriteSets": []},

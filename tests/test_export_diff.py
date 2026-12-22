@@ -181,5 +181,53 @@ class ExportDiffDurabilityAndLayoutTests(unittest.TestCase):
             self.assertEqual(f.read(), b'another run')
 
 
+class DailyDirectiveTests(unittest.TestCase):
+    """The foundation document's Daily Directive section is compared with the top-level key dailyPlannerDirective, the
+    key the platform reads; the same key under calendarConfig is never read."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        os.makedirs(os.path.join(self.root, 'project'))
+        os.makedirs(os.path.join(self.root, 'exports', 'ainime'))
+        self.world_path = os.path.join(self.root, 'exports', 'ainime', 'world.json')
+
+    def run_diff(self, foundation, world):
+        with open(os.path.join(self.root, 'project', 'foundation.md'), 'w', encoding='utf-8', newline='\n') as f:
+            f.write(foundation)
+        with open(self.world_path, 'w', encoding='utf-8') as f:
+            json.dump(world, f)
+        r = subprocess.run([sys.executable, SCRIPT, self.root], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_a_matching_directive_gives_no_finding(self):
+        out = self.run_diff('# F\n\n## Daily Directive\n\nPlan the day.\n', {'dailyPlannerDirective': 'Plan the day.'})
+        self.assertNotIn('dailyPlannerDirective', out)
+
+    def test_a_different_directive_is_a_finding(self):
+        out = self.run_diff('# F\n\n## Daily Directive\n\nPlan the day.\n', {'dailyPlannerDirective': 'Another.'})
+        self.assertIn('-- dailyPlannerDirective --', out)
+
+    def test_a_foundation_without_the_section_gives_no_finding(self):
+        out = self.run_diff('# F\n\n## Community\n\nA blurb.\n', {'dailyPlannerDirective': 'Anything.', 'communityDescription': 'A blurb.'})
+        self.assertNotIn('dailyPlannerDirective', out)
+
+    def test_values_in_both_places_are_compared_by_the_top_level_one(self):
+        world = {'dailyPlannerDirective': 'Plan the day.', 'calendarConfig': {'dailyPlannerDirective': 'Stale nested.'}}
+        out = self.run_diff('# F\n\n## Daily Directive\n\nPlan the day.\n', world)
+        self.assertNotIn('dailyPlannerDirective', out)
+        world = {'dailyPlannerDirective': 'Old top.', 'calendarConfig': {'dailyPlannerDirective': 'Plan the day.'}}
+        out = self.run_diff('# F\n\n## Daily Directive\n\nPlan the day.\n', world)
+        self.assertIn('-- dailyPlannerDirective --', out)
+
+    def test_a_key_only_under_calendar_config_is_reported_as_lacking_the_field(self):
+        world = {'calendarConfig': {'dailyPlannerDirective': 'Plan the day.'}}
+        out = self.run_diff('# F\n\n## Daily Directive\n\nPlan the day.\n', world)
+        self.assertIn('-- dailyPlannerDirective --', out)
+        self.assertIn('world.json: None', out)
+
+
 if __name__ == '__main__':
     unittest.main()

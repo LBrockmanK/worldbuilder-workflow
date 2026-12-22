@@ -55,6 +55,9 @@ def png(path: Path, color, size=(8, 8)):
     Image.new("RGBA", size, color).save(path)
 
 
+SUMMARY_FILLER = " and the rest of a summary that is long enough for the platform to start a game on it, twenty words"  # the export standard needs 20
+
+
 def make_world(root: Path):
     """A world folder: two content versions on the same pictures, three characters' worth of slots."""
     root.mkdir(parents=True)
@@ -69,7 +72,7 @@ def make_world(root: Path):
 
     def world(text):
         return {
-            "worldName": "The World", "worldId": "the_world", "settingSummary": text, "moods": ["a", "b"],
+            "worldName": "The World", "worldId": "the_world", "settingSummary": text + SUMMARY_FILLER, "moods": ["a", "b"],
             "genre": "A test genre.", "authorCredit": "Made by the test author.",
             "characters": [
                 {"name": "Aoife", "cardId": "aoife", "image": "", "spriteSets": [
@@ -2240,7 +2243,7 @@ def test_the_card_shows_the_first_content_versions_text_and_warns_of_a_different
     card, warnings = card_of(world)
     assert len(warnings) == 1 and "settingSummary" in warnings[0] and "gemini" in warnings[0] and "club" in warnings[0]
     assert "club text" in wr.render_readme(wr.load_settings(world), card, [])
-    edit_world(world, "gemini", lambda w: w.update(settingSummary="club text"))
+    edit_world(world, "gemini", lambda w: w.update(settingSummary="club text" + SUMMARY_FILLER))
     assert card_of(world)[1] == []
     edit_world(world, "gemini", lambda w: w.pop("authorCredit"))
     assert len(card_of(world)[1]) == 1 and "authorCredit" in card_of(world)[1][0]

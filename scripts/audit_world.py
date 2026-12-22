@@ -3,7 +3,7 @@
 Usage (run from anywhere; a world folder is given by path):
   python -I scripts/audit_world.py script (--world FOLDER [--game G] | --file PATH) [--segments S S S] [--patterns FILE]
                                      [--config FILE]
-      Runs the eight script checks on FOLDER/<game>/world.json (or any world file with --file), prints each
+      Runs the ten script checks on FOLDER/<game>/world.json (or any world file with --file), prints each
       check as PASS, FAIL or REPORT naming the field and the offending text, and writes the same text as a NEW file
       <world file folder>/audit/<UTC timestamp>-script.txt that opens with the SHA-256 digest of the world file it read.
       Exit status 1 when a check fails. A report is never overwritten; a clashing name is refused.
@@ -35,6 +35,12 @@ Usage (run from anywhere; a world folder is given by path):
           and every trigger the player can see (`hiddenFromPlayer` not true) has a `playerBlurb` with visible text; a hidden one needs none
         8 character starting influence: a `startingInfluence` that is present is a whole number from -50 to 100; a character
           without the key passes
+        9 lore keywords: a keyword whose regular plural (s, es or ies by the word's ending) occurs in the world's text while no
+          keyword of the same entry is that plural; REPORT only. Matching follows the platform: whole words (letters, digits,
+          apostrophes, hyphens), case ignored, a Japanese, Chinese or Korean keyword matches anywhere and gets no plural
+       10 dailyPlannerDirective under calendarConfig: the platform reads the key at the top level only; REPORT only
+      The names check (3) also treats a built-in list of known names (KNOWN_NAMES) as known. A settingSummary of fewer than
+      20 words is refused before any check runs (the required-fields refusal, as for an empty one).
       Waivers: config.json "audit": {"waived_checks": [{"check": 4, "reason": "<one full sentence>"}]} lets the owner
       waive a script check that can fail. The reason is required: one full sentence of at least six words ending in a full
       stop. A waived check still runs and lists every line it finds, but prints as WAIVED (its title carries the reason)
@@ -74,6 +80,9 @@ GOOD_SHADES = {"300", "400"}
 PLATFORM_COLOURS = {f"text-{hue}-{shade}"
                     for hue, shades in json.loads(PLATFORM_COLOURS_FILE.read_text(encoding="utf-8"))["classes"].items()
                     for shade in shades}
+# names check 3 never reports, in every world, beside the world's own audit.known_names (the platform's author credit)
+KNOWN_NAMES = ["CaptainBetty"]
+MIN_SETTING_SUMMARY_WORDS = 20  # the platform's World Builder refuses to start a game on fewer (docs/target-system.md)
 DAYS_PER_SEASON = 14
 DEFAULT_TRIGGER_DAY_LIMIT_YEARS = 3  # a world that sets no audit.trigger_day_limit_years
 TRIGGER_KINDS = ("opening", "world", "quest", "character")
@@ -217,7 +226,7 @@ def known_words(world: dict, audit: dict) -> set:
     for e in world.get("loreEntries", []):
         kw = e.get("keywords", [])
         names += kw if isinstance(kw, list) else [kw]
-    names += audit.get("known_names", [])
+    names += KNOWN_NAMES + list(audit.get("known_names", []))
     cal = world.get("calendarConfig") or {}
     for key in ("seasons", "daysOfWeek", "daySegments"):
         names += cal.get(key, [])
@@ -391,6 +400,73 @@ def check_starting_influence(world: dict) -> Check:
     return c
 
 
+CJK = re.compile("[぀-ヿㇰ-ㇿｦ-ﾟ㐀-䶿一-鿿豈-﫿ᄀ-ᇿ㄰-㆏가-힯]")
+
+
+def keyword_matches(keyword: str, text: str) -> bool:
+    """The platform's lore keyword rule (platform report, 2026-12): a word is a run of letters, digits, apostrophes (straight
+    and typographic) and hyphens; a keyword matches where no word character stands on either side of it, or the text
+    ends; case is ignored; a keyword with a Japanese, Chinese or Korean character matches anywhere. No character inside
+    the keyword has a special meaning."""
+    if not keyword:
+        return False
+    if CJK.search(keyword):
+        return keyword.lower() in text.lower()
+    return re.search(r"(?<![^\W_])(?<!['’-])" + re.escape(keyword) + r"(?![^\W_])(?!['’-])", text, re.IGNORECASE) is not None
+
+
+def plural_of(word: str) -> str:
+    """The plural of a word's last whitespace-separated word, by its ending: s, x, z, ch, sh take "es"; a consonant and "y"
+    become "ies"; every other ending takes "s". Irregular plurals are not formed."""
+    low = word.lower()
+    if low.endswith(("s", "x", "z", "ch", "sh")):
+        return word + "es"
+    if len(low) >= 2 and low.endswith("y") and low[-2].isalpha() and low[-2] not in "aeiou":
+        return word[:-1] + "ies"
+    return word + "s"
+
+
+def check_lore_keywords(world: dict) -> Check:
+    """Report only: a lore keyword whose plural occurs in the world's text while no keyword of the same entry is that plural.
+    Every keyword is read as written, every entry is read, and the keyword lists themselves are not part of the text."""
+    c = Check(9, "lore keywords whose plural form occurs in the text with no matching keyword (report only)", report_only=True)
+    pairs = list(walk(world, skip_keys=("keywords",)))
+    joined = "\n".join(t for _, t in pairs)
+    for i, entry in enumerate(world.get("loreEntries") or []):
+        if not isinstance(entry, dict):
+            continue
+        kws = entry.get("keywords") or []
+        kws = [kws] if isinstance(kws, str) else [k for k in kws if isinstance(k, str)]
+        stated = {k.strip().lower() for k in kws}
+        for kw in kws:
+            kw = kw.strip()
+            if not kw or CJK.search(kw):
+                continue
+            head, _, last = kw.rpartition(" ")
+            plural = (head + " " if head else "") + plural_of(last)
+            if plural.lower() in stated or not keyword_matches(plural, joined):
+                continue
+            where = next(p for p, t in pairs if keyword_matches(plural, t))
+            c.lines.append(f'loreEntries[{entry.get("id") or i}].keywords: "{kw}" has no "{plural}" in the entry, and "{plural}" '
+                           f"occurs in the text (first in {where})")
+    return c
+
+
+def check_directive_placement(world: dict) -> Check:
+    """Report only: the platform reads `dailyPlannerDirective` at the top level; a copy under `calendarConfig` is ignored."""
+    c = Check(10, "dailyPlannerDirective under calendarConfig, where the platform ignores it (report only)", report_only=True)
+    cal = world.get("calendarConfig")
+    if not isinstance(cal, dict) or "dailyPlannerDirective" not in cal:
+        return c
+    if "dailyPlannerDirective" not in world:
+        c.lines.append("calendarConfig.dailyPlannerDirective: the platform reads the key at the top level, and this value is ignored")
+    else:
+        same = world["dailyPlannerDirective"] == cal["dailyPlannerDirective"]
+        c.lines.append("calendarConfig.dailyPlannerDirective: the platform ignores it; the top-level dailyPlannerDirective is in "
+                       "force, and the two values are " + ("the same" if same else "different: they differ"))
+    return c
+
+
 def check_player_text(world: dict) -> Check:
     """Standard 2: every story event carries a `recurrence` (check 5 holds the allowed values), and every event the
     player can see (`hiddenFromPlayer` not true) carries a `playerBlurb` with visible text. A hidden event needs none."""
@@ -468,7 +544,8 @@ def script_checks(world: dict, config: dict, segments=None, patterns=(), game=No
     limit_years = audit.get("trigger_day_limit_years", DEFAULT_TRIGGER_DAY_LIMIT_YEARS)  # a present value is kept as it is, so a bad one is reported
     checks = [check_genre(world, strip_texts(config, game), patterns), check_wording(world, audit), check_names(world, audit),
               check_colours(world, config), check_calendar(world, declared, event_keys, limit_years), check_minor_words(world, audit),
-              check_player_text(world), check_starting_influence(world)]
+              check_player_text(world), check_starting_influence(world), check_lore_keywords(world),
+              check_directive_placement(world)]
     return apply_waivers(checks, audit.get("waived_checks", NO_WAIVERS))
 
 
@@ -513,7 +590,8 @@ STAGE_REQUIRED = ("mode", "spriteFraming", "spriteShape")
 
 
 def require_export_fields(world: dict, label: str, art: dict = None) -> None:
-    """Refuse a world file that lacks what the export standard requires: a non-empty `settingSummary` (every world), and,
+    """Refuse a world file that lacks what the export standard requires: a `settingSummary` of at least
+    MIN_SETTING_SUMMARY_WORDS words (every world), and,
     for a full-body world (the art settings' `sprite_type` "full_body", read from `art`), a `stage` block that sets `mode`,
     `spriteFraming` and `spriteShape`. The refusal names the world file (`label`) and every missing field. The older square
     worlds are not asked for a stage block. Both the release command and the `script` command of this tool call it."""
@@ -522,6 +600,8 @@ def require_export_fields(world: dict, label: str, art: dict = None) -> None:
     summary = world.get("settingSummary")
     if not isinstance(summary, str) or not summary.strip():
         problems.append("settingSummary is empty or missing")
+    elif len(summary.split()) < MIN_SETTING_SUMMARY_WORDS:
+        problems.append(f"settingSummary has {len(summary.split())} words, the platform needs at least {MIN_SETTING_SUMMARY_WORDS}")
     if fullbody_build.is_full_body(art or {}):
         stage = world.get("stage")
         stage = stage if isinstance(stage, dict) else {}
