@@ -68,7 +68,7 @@ The built archive and its record stay out of git: the release command writes the
 
 ### Story triggers and events
 
-- [ ] Every non-recurring trigger has `triggerOnDay` of at most twice the calendar year length. A day past one year is a second-year scene: it is allowed and listed in section 3. The same ceiling applies to lore entries.
+- [ ] Every non-recurring trigger has `triggerOnDay` of at most the world's own limit: three years of calendar length, unless the world's settings file (`config.json`) sets another in `audit.trigger_day_limit_years`. A day past one year is a later-year scene: it is allowed up to the world's limit and listed in section 3. The same ceiling applies to lore entries.
 - [ ] Two non-recurring triggers may share a day. The tone-conflict check in section 3 covers them. The live Fields of Mistria export has four such days, including two arrival-day scenes.
 - [ ] Every trigger declares `recurrence` (`once`, `yearly`, `seasonal`, `weekly` or `interval`), and every `interval` trigger has a positive `recurrenceIntervalDays`. A repeating trigger is one entry whose `triggerOnDay` is its first occurrence, inside the calendar year.
 - [ ] Every trigger has a non-empty `promptInjection`, every trigger the player can see (not `hiddenFromPlayer: true`) has a non-empty `playerBlurb`, a hidden trigger needs none, and no `playerBlurb` gives away a surprise its `promptInjection` holds (standard 2 in `standards.md`).
@@ -83,7 +83,7 @@ The built archive and its record stay out of git: the release command writes the
 - [ ] Every major location has a concept note and a lore entry. The Background NPC guidelines entry is present.
 - [ ] Every lore entry has non-empty `content`, and every entry that fires by keyword (neither `alwaysOn` nor `dice`) has at least one keyword.
 - [ ] `enabled` is explicitly set on every entry.
-- [ ] `availableFromDay` is set on every entry per layer and is at most twice the calendar year length.
+- [ ] `availableFromDay` is set on every entry per layer and is at most the world's own limit: three years of calendar length, unless the world's settings file sets another.
 - [ ] Keywords are specific whole words. The platform matches whole words only, so every form an entry needs (singular and plural) is listed. No multi-word compound keywords that need an unlikely exact match.
 
 ### Locations
@@ -143,10 +143,10 @@ Run after the pre-flight check passes. It finds content that will never reach th
 **Story trigger analysis.**
 
 *Will never fire (CRITICAL):*
-- A non-recurring `triggerOnDay` greater than twice the calendar year length. This is the same ceiling as the pre-flight check.
+- A non-recurring `triggerOnDay` greater than the world's own limit: three years of calendar length, unless the world's settings file sets another. This is the same ceiling as the pre-flight check.
 
 *Listed, not failed:*
-- A non-recurring trigger between one and two calendar years is a second-year scene. List each one so the human sees that it fires only in the second year of play.
+- A non-recurring trigger past the first calendar year and within the world's limit is a later-year scene. List each one with the year of play in which it happens, so the human sees that it fires only then.
 
 *Sequencing concerns (WARNING):*
 - A trigger's `promptInjection` references a character whose `availableFromDay` is after the trigger day. The character is not introduced yet.

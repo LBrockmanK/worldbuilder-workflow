@@ -3,7 +3,7 @@
 Usage (run from anywhere; a world folder is given by path):
   python -I scripts/audit_world.py script (--world FOLDER [--game G] | --file PATH) [--segments S S S] [--patterns FILE]
                                      [--config FILE]
-      Runs the seven script checks on FOLDER/<game>/world.json (or any world file with --file), prints each
+      Runs the eight script checks on FOLDER/<game>/world.json (or any world file with --file), prints each
       check as PASS, FAIL or REPORT naming the field and the offending text, and writes the same text as a NEW file
       <world file folder>/audit/<UTC timestamp>-script.txt that opens with the SHA-256 digest of the world file it read.
       Exit status 1 when a check fails. A report is never overwritten; a clashing name is refused.
@@ -18,8 +18,12 @@ Usage (run from anywhere; a world folder is given by path):
           set is in scripts/platform-colours.json, with its source URL and date), unique across the world's whole cast
         5 calendar: daysPerSeason 14, daySegments exactly the three declared names, the fields that name segments
           (weatherPools per season, locations) keyed by exactly those names, artStyle.background.time_contexts by the names lowercased
-          with spaces as underscores (Blood Day -> blood_day, the form the platform reads), and
-          trigger days at most twice the year length, and every story trigger declaring its "kind" (opening, world, quest or
+          with spaces as underscores (Blood Day -> blood_day, the form the platform reads), calendarConfig.baseYear and
+          startingYear each a whole number when present and equal when both are present, every story trigger's
+          triggerOnDay a whole number of at least 1 and at most the world's limit (config.json "audit":
+          {"trigger_day_limit_years": N}, a whole number of years, 1 or more; default 3; an invalid value is a failing line
+          and skips only the comparison with the upper limit; the year is 14 days times the number of seasons),
+          and every story trigger declaring its "kind" (opening, world, quest or
           character; a character event also needs a justification). The declared names are the game's own "segments" in config.json "games", else
           the world's "segments", or --segments.
         6 minor words about the player: child, children, kid, kids, boy, boys, girl, girls, little one, little brother, little
@@ -29,6 +33,8 @@ Usage (run from anywhere; a world folder is given by path):
           collapsed, a fragment exempts nothing). Sentences break after . ! ? plus any closing quote or bracket, not after Mr. Mrs. Ms. Dr. St.
         7 player text and recurrence (standard 2): every story trigger has a `recurrence` (check 5 holds the allowed values),
           and every trigger the player can see (`hiddenFromPlayer` not true) has a `playerBlurb` with visible text; a hidden one needs none
+        8 character starting influence: a `startingInfluence` that is present is a whole number from -50 to 100; a character
+          without the key passes
       Waivers: config.json "audit": {"waived_checks": [{"check": 4, "reason": "<one full sentence>"}]} lets the owner
       waive a script check that can fail. The reason is required: one full sentence of at least six words ending in a full
       stop. A waived check still runs and lists every line it finds, but prints as WAIVED (its title carries the reason)
@@ -69,6 +75,7 @@ PLATFORM_COLOURS = {f"text-{hue}-{shade}"
                     for hue, shades in json.loads(PLATFORM_COLOURS_FILE.read_text(encoding="utf-8"))["classes"].items()
                     for shade in shades}
 DAYS_PER_SEASON = 14
+DEFAULT_TRIGGER_DAY_LIMIT_YEARS = 3  # a world that sets no audit.trigger_day_limit_years
 TRIGGER_KINDS = ("opening", "world", "quest", "character")
 # The platform's story-trigger recurrence field (ainime-games.com script bundle, 2026-10-21): the editor writes "recurrence" as one of
 # these and "recurring" as true exactly for "yearly"; "interval" also carries "recurrenceIntervalDays".
@@ -277,11 +284,37 @@ def check_colours(world: dict, config: dict = None) -> Check:
     return c
 
 
-def check_calendar(world: dict, segments, event_keys: bool = True) -> Check:
-    c = Check(5, "calendar: 14-day seasons, the three declared segments, coupled keys, trigger days, character-event justifications")
+def is_whole(value) -> bool:
+    """A whole number as JSON holds one: an int, and never true or false."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def check_calendar(world: dict, segments, event_keys: bool = True, limit_years=DEFAULT_TRIGGER_DAY_LIMIT_YEARS) -> Check:
+    """`limit_years` is the world's limit of a story event's day in years, as config.json "audit" sets it (any value, so
+    an invalid one is reported here); a limit that is not a whole number of 1 or more skips only the upper-limit comparison."""
+    c = Check(5, "calendar: 14-day seasons, the three declared segments, coupled keys, year fields, trigger days, character-event justifications")
+    limit_ok = is_whole(limit_years) and limit_years >= 1
+
+    def trigger_days(year):
+        """The setting line and each trigger's day tests; `year` None (no calendar) skips only the upper-limit comparison."""
+        if not limit_ok:
+            c.lines.append(f"audit.trigger_day_limit_years: {limit_years!r} must be a whole number of 1 or more "
+                           "(config.json \"audit\"); the comparison with the upper limit was skipped")
+        for t in world.get("storyTriggers", []):
+            day = t.get("triggerOnDay")
+            where = f'storyTriggers[{t.get("id") or t.get("name")}].triggerOnDay'
+            if not is_whole(day):
+                c.lines.append(f"{where}: {day!r} is not a whole number")
+            elif day < 1:
+                c.lines.append(f"{where}: {day!r} is below 1")
+            elif limit_ok and year is not None and day > limit_years * year:
+                c.lines.append(f"{where}: {day!r} is beyond the world's limit of {limit_years * year} days "
+                               f"({limit_years} year{'s' if limit_years != 1 else ''} of {year} days)")
+
     cal = world.get("calendarConfig")
     if not isinstance(cal, dict):
         c.lines.append("calendarConfig: missing")
+        trigger_days(None)
         return c
     declared = list(segments or [])
     if len(declared) != SEGMENT_COUNT:
@@ -312,12 +345,15 @@ def check_calendar(world: dict, segments, event_keys: bool = True) -> Check:
     keyed("artStyle.background.time_contexts", ((world.get("artStyle") or {}).get("background") or {}).get("time_contexts"),
           [time_context_key(s) for s in declared])  # the platform reads these under the lowercased, underscored name
     keyed("locations", world.get("locations"))
-    year = DAYS_PER_SEASON * len(cal.get("seasons") or [])
+    present = [k for k in ("baseYear", "startingYear") if k in cal]
+    for k in present:
+        if not is_whole(cal[k]):
+            c.lines.append(f"calendarConfig.{k}: {cal[k]!r} is not a whole number")
+    if len(present) == 2 and all(is_whole(cal[k]) for k in present) and cal["baseYear"] != cal["startingYear"]:
+        c.lines.append(f"calendarConfig.startingYear {cal['startingYear']!r} and calendarConfig.baseYear {cal['baseYear']!r} "
+                       "are not equal: the two fields must agree when both are present (a file may carry neither, one, or two equal years)")
+    trigger_days(DAYS_PER_SEASON * len(cal.get("seasons") or []))
     for t in world.get("storyTriggers", []):
-        day = t.get("triggerOnDay")
-        if not isinstance(day, int) or isinstance(day, bool) or day > 2 * year:
-            c.lines.append(f'storyTriggers[{t.get("id") or t.get("name")}].triggerOnDay: {day!r} is beyond twice the '
-                           f"year length ({2 * year})")
         who = t.get("id") or t.get("name")
         rec = t.get("recurrence")
         if rec is not None and rec not in RECURRENCES:
@@ -338,6 +374,20 @@ def check_calendar(world: dict, segments, event_keys: bool = True) -> Check:
         if t.get("kind") == "character" and not (isinstance(just, str) and just.strip()):
             c.lines.append(f'storyTriggers[{who}]: a character event ("kind": "character") '
                            "needs a non-empty \"justification\" saying why it belongs on the calendar")
+    return c
+
+
+def check_starting_influence(world: dict) -> Check:
+    """Every character that carries `startingInfluence` holds a whole number from -50 to 100; a character without it passes."""
+    c = Check(8, "character starting influence: a whole number from -50 to 100")
+    for ch in world.get("characters", []):
+        if not isinstance(ch, dict) or "startingInfluence" not in ch:
+            continue
+        v, where = ch["startingInfluence"], f'characters[{ch.get("name")}].startingInfluence'
+        if not is_whole(v):
+            c.lines.append(f"{where}: {v!r} is not a whole number")
+        elif not -50 <= v <= 100:
+            c.lines.append(f"{where}: {v!r} is outside -50 to 100")
     return c
 
 
@@ -415,8 +465,10 @@ def declared_segments(config: dict, game=None):
 def script_checks(world: dict, config: dict, segments=None, patterns=(), game=None, event_keys: bool = True) -> list:
     audit = config.get("audit") or {}
     declared = segments if segments is not None else declared_segments(config, game)
+    limit_years = audit.get("trigger_day_limit_years", DEFAULT_TRIGGER_DAY_LIMIT_YEARS)  # a present value is kept as it is, so a bad one is reported
     checks = [check_genre(world, strip_texts(config, game), patterns), check_wording(world, audit), check_names(world, audit),
-              check_colours(world, config), check_calendar(world, declared, event_keys), check_minor_words(world, audit), check_player_text(world)]
+              check_colours(world, config), check_calendar(world, declared, event_keys, limit_years), check_minor_words(world, audit),
+              check_player_text(world), check_starting_influence(world)]
     return apply_waivers(checks, audit.get("waived_checks", NO_WAIVERS))
 
 
