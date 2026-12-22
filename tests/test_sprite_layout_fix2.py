@@ -112,7 +112,7 @@ class View(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
-        self.root = Path(t.name)
+        self.root = Path(t.name).resolve()          # the tool names resolved paths; a Windows temp path may hold an 8.3 short name
         self.wdir, self.s = sf.make_world(self.root, exprs=KEYS, locations=True, scale={"source": "x", "proposed": 1.0, "corrected": None})
 
     def doc(self, **more):
