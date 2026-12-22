@@ -293,9 +293,28 @@ def check_calendar(world: dict, segments, event_keys: bool = True, limit_years=D
     """`limit_years` is the world's limit of a story event's day in years, as config.json "audit" sets it (any value, so
     an invalid one is reported here); a limit that is not a whole number of 1 or more skips only the upper-limit comparison."""
     c = Check(5, "calendar: 14-day seasons, the three declared segments, coupled keys, year fields, trigger days, character-event justifications")
+    limit_ok = is_whole(limit_years) and limit_years >= 1
+
+    def trigger_days(year):
+        """The setting line and each trigger's day tests; `year` None (no calendar) skips only the upper-limit comparison."""
+        if not limit_ok:
+            c.lines.append(f"audit.trigger_day_limit_years: {limit_years!r} must be a whole number of 1 or more "
+                           "(config.json \"audit\"); the comparison with the upper limit was skipped")
+        for t in world.get("storyTriggers", []):
+            day = t.get("triggerOnDay")
+            where = f'storyTriggers[{t.get("id") or t.get("name")}].triggerOnDay'
+            if not is_whole(day):
+                c.lines.append(f"{where}: {day!r} is not a whole number")
+            elif day < 1:
+                c.lines.append(f"{where}: {day!r} is below 1")
+            elif limit_ok and year is not None and day > limit_years * year:
+                c.lines.append(f"{where}: {day!r} is beyond the world's limit of {limit_years * year} days "
+                               f"({limit_years} year{'s' if limit_years != 1 else ''} of {year} days)")
+
     cal = world.get("calendarConfig")
     if not isinstance(cal, dict):
         c.lines.append("calendarConfig: missing")
+        trigger_days(None)
         return c
     declared = list(segments or [])
     if len(declared) != SEGMENT_COUNT:
@@ -332,22 +351,9 @@ def check_calendar(world: dict, segments, event_keys: bool = True, limit_years=D
             c.lines.append(f"calendarConfig.{k}: {cal[k]!r} is not a whole number")
     if len(present) == 2 and all(is_whole(cal[k]) for k in present) and cal["baseYear"] != cal["startingYear"]:
         c.lines.append(f"calendarConfig.startingYear {cal['startingYear']!r} and calendarConfig.baseYear {cal['baseYear']!r} "
-                       "differ: a world file carries one year or two equal years")
-    year = DAYS_PER_SEASON * len(cal.get("seasons") or [])
-    limit_ok = is_whole(limit_years) and limit_years >= 1
-    if not limit_ok:
-        c.lines.append(f"audit.trigger_day_limit_years: {limit_years!r} must be a whole number of 1 or more "
-                       "(config.json \"audit\"); the comparison with the upper limit was skipped")
+                       "are not equal: the two fields must agree when both are present (a file may carry neither, one, or two equal years)")
+    trigger_days(DAYS_PER_SEASON * len(cal.get("seasons") or []))
     for t in world.get("storyTriggers", []):
-        day = t.get("triggerOnDay")
-        where = f'storyTriggers[{t.get("id") or t.get("name")}].triggerOnDay'
-        if not is_whole(day):
-            c.lines.append(f"{where}: {day!r} is not a whole number")
-        elif day < 1:
-            c.lines.append(f"{where}: {day!r} is below 1")
-        elif limit_ok and day > limit_years * year:
-            c.lines.append(f"{where}: {day!r} is beyond the world's limit of {limit_years * year} days "
-                           f"({limit_years} year{'s' if limit_years != 1 else ''} of {year} days)")
         who = t.get("id") or t.get("name")
         rec = t.get("recurrence")
         if rec is not None and rec not in RECURRENCES:

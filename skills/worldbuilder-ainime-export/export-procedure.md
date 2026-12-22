@@ -143,7 +143,7 @@ Run after the pre-flight check passes. It finds content that will never reach th
 **Story trigger analysis.**
 
 *Will never fire (CRITICAL):*
-- A non-recurring `triggerOnDay` greater than the world's own limit: three years of calendar length, unless the world's settings file sets another. This is the same limit as the pre-flight check.
+- A non-recurring `triggerOnDay` greater than the world's own limit: three years of calendar length, unless the world's settings file sets another. This is the same ceiling as the pre-flight check.
 
 *Listed, not failed:*
 - A non-recurring trigger past the first calendar year and within the world's limit is a later-year scene. List each one with the year of play in which it happens, so the human sees that it fires only then.

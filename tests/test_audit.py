@@ -365,15 +365,18 @@ class Checks(unittest.TestCase):
         self.assertEqual(audit_world.declared_segments(config, "h"), SEGMENTS)
 
 
-def day_run(day, limit=None, key="trigger_day_limit_years"):
-    """Check 5 of the clean world (a year of 56 days) with one event on `day` and, when `limit` is given, that setting."""
-    w = clean_world_json()
+ABSENT = object()  # the setting is not in the file at all; None means a present JSON null
+
+
+def day_run(day, limit=ABSENT, world=None):
+    """Check 5 of the clean world (a year of 56 days) with one event on `day` and, unless `limit` is ABSENT, that setting."""
+    w = world if world is not None else clean_world_json()
     w["storyTriggers"][0]["triggerOnDay"] = day
-    cfg = {"audit": {key: limit}} if limit is not None else {}
+    cfg = {} if limit is ABSENT else {"audit": {"trigger_day_limit_years": limit}}
     return run(w, cfg)[5]
 
 
-INVALID_LIMITS = (0, -1, 2.5, "3", True, False, "", [])
+INVALID_LIMITS = (0, -1, 2.5, "3", True, False, "", [], None)
 
 
 class TriggerDayLimit(unittest.TestCase):
@@ -399,7 +402,7 @@ class TriggerDayLimit(unittest.TestCase):
 
     def test_day_zero_and_a_negative_day_fail_in_every_world(self):
         for day in (0, -1):
-            for limit in (None, 1, 10):
+            for limit in (ABSENT, 1, 10):
                 c = day_run(day, limit)
                 self.assertEqual(c.status, "FAIL", (day, limit))
                 self.assertIn("triggerOnDay", c.lines[0])
@@ -424,18 +427,59 @@ class TriggerDayLimit(unittest.TestCase):
 
     def test_an_invalid_setting_leaves_the_day_tests_running(self):
         for bad in INVALID_LIMITS:
-            c = run_with_day(0, bad)
+            c = day_run(0, bad)
             self.assertEqual(c.status, "FAIL", bad)
             self.assertTrue(any("below 1" in l for l in c.lines), (bad, c.lines))
             self.assertTrue(any("audit.trigger_day_limit_years" in l for l in c.lines), (bad, c.lines))
-            c = run_with_day("x", bad)
+            c = day_run("x", bad)
             self.assertTrue(any("not a whole number" in l for l in c.lines), (bad, c.lines))
 
+    def test_a_present_null_setting_is_invalid_and_only_an_absent_key_means_three(self):
+        c = day_run(1, None)
+        self.assertEqual(c.status, "FAIL")
+        self.assertTrue(any("audit.trigger_day_limit_years: None" in l for l in c.lines), c.lines)
+        self.assertEqual(day_run(168).status, "PASS")
 
-def run_with_day(day, limit):
-    w = clean_world_json()
-    w["storyTriggers"][0]["triggerOnDay"] = day
-    return run(w, {"audit": {"trigger_day_limit_years": limit}})[5]
+    def test_a_missing_calendar_still_reports_the_setting_and_the_day_lines(self):
+        w = clean_world_json()
+        del w["calendarConfig"]
+        c = day_run(0, 0, w)
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("calendarConfig: missing", c.lines)
+        self.assertTrue(any("audit.trigger_day_limit_years" in l for l in c.lines), c.lines)
+        self.assertTrue(any("triggerOnDay" in l and "below 1" in l for l in c.lines), c.lines)
+        w = clean_world_json()
+        del w["calendarConfig"]
+        c = day_run("x", ABSENT, w)
+        self.assertIn("calendarConfig: missing", c.lines)
+        self.assertTrue(any("triggerOnDay" in l and "not a whole number" in l for l in c.lines), c.lines)
+
+    def test_a_repeating_event_is_held_to_the_same_limit(self):
+        for day, status in ((57, "PASS"), (168, "PASS"), (169, "FAIL")):
+            w = clean_world_json()
+            w["storyTriggers"][0].update({"recurring": True, "recurrence": "yearly"})
+            self.assertEqual(day_run(day, ABSENT, w).status, status, day)
+
+    def test_a_three_season_world_has_a_year_of_42_days(self):
+        for day, status in ((126, "PASS"), (127, "FAIL")):
+            w = clean_world_json()
+            seasons = ["Spring", "Summer", "Autumn"]
+            w["calendarConfig"]["seasons"] = seasons
+            w["calendarConfig"]["weatherPools"] = {s: dict(w["calendarConfig"]["weatherPools"][s]) for s in seasons}
+            c = day_run(day, ABSENT, w)
+            self.assertEqual(c.status, status, (day, c.lines))
+
+    def test_a_waiver_of_check_five_still_lists_each_new_fault(self):
+        w = clean_world_json()
+        w["calendarConfig"].update(baseYear=1400, startingYear=3025)
+        w["storyTriggers"][0]["triggerOnDay"] = 0
+        cfg = {"audit": {"trigger_day_limit_years": 0,
+                         "waived_checks": [{"check": 5, "reason": "The platform reads this calendar as it stands."}]}}
+        c = run(w, cfg)[5]
+        self.assertEqual(c.status, "WAIVED")
+        self.assertTrue(any("calendarConfig.baseYear" in l for l in c.lines), c.lines)
+        self.assertTrue(any("below 1" in l for l in c.lines), c.lines)
+        self.assertTrue(any("audit.trigger_day_limit_years" in l for l in c.lines), c.lines)
 
 
 def influence_run(value=None, present=True):
@@ -505,7 +549,7 @@ class YearFields(unittest.TestCase):
         self.assertIn("calendarConfig.startingYear", c.lines[0])
         self.assertIn("1400", c.lines[0])
         self.assertIn("3025", c.lines[0])
-        self.assertIn("differ", c.lines[0])
+        self.assertIn("must agree when both are present", c.lines[0])
 
 
 class Routes(unittest.TestCase):
