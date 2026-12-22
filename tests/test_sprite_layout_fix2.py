@@ -228,9 +228,12 @@ class View(unittest.TestCase):
             sprite_layout.refuse_game_local(self.wdir, gdir)
         self.assertIn("beside the game", str(cm.exception))
         # the refusal opens with the resolved path: a temporary folder in a short form (RUNNER~1 on a hosted Windows runner) resolves to
-        # its long form; the opening of the refusal is compared whole, so a refusal naming config.json.bak or another file fails
-        opening = f"{(gdir / 'config.json').resolve()} holds the {sprite_layout.BLOCK!r} block beside the game file"
-        self.assertEqual(str(cm.exception)[:len(opening)], opening)
+        # its long form; the whole refusal is compared, so a refusal naming config.json.bak or any other file fails
+        expected = (f"{(gdir / 'config.json').resolve()} holds the {sprite_layout.BLOCK!r} block beside the game file: for a world of "
+                    f"the shared sprite layout the block (and the sprite folder it names) sits in the world folder's config.json "
+                    f"{self.wdir.resolve() / 'config.json'}, so every tool reads one origin. Move the block and the sprite folder to "
+                    f"the world folder")
+        self.assertEqual(str(cm.exception), expected)
 
     def test_f11_a_malformed_characters_value_is_a_named_refusal(self):
         for bad in (None, {}, "x", [None], [3]):
