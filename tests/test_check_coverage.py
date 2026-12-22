@@ -640,6 +640,48 @@ class SheetFolderTests(CheckerCase):
                             for l in self.fails(result)), result.stdout)
 
 
+class WorldFileNameTests(CheckerCase):
+    """The sheet tool's default world sheet is `world.md`; the numbered files `world <n> <topic>.md` are the other form."""
+
+    def test_both_forms_of_world_file_are_recognised_and_ordinary_names_are_not(self):
+        sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+        try:
+            import check_coverage
+        finally:
+            sys.path.pop(0)
+        for name, expected in (('world.md', True), ('world 1 town.md', True), ('world 12 the long topic.md', True),
+                               ('Alice.md', False), ('1001 Alice.md', False), ('worldly.md', False), ('world.md.bak', False),
+                               ('world-notes.md', False)):
+            with self.subTest(name):
+                self.put('reference/sheets/' + name, WORLD_SHEET)
+                sheet = check_coverage.SheetFile(os.path.join(self.root, 'reference', 'sheets', name))
+                self.assertEqual(sheet.is_world, expected)
+                self.assertEqual(sheet.name is None, expected)
+
+    def test_a_folder_with_world_md_and_one_with_numbered_world_files_check_alike(self):
+        self.put('reference/sheets/world 1 town.md', WORLD_TWO)
+        numbered = self.world()
+        os.remove(os.path.join(self.root, 'reference', 'sheets', 'world 1 town.md'))
+        self.put('reference/sheets/world.md', WORLD_TWO)
+        single = self.world()
+        self.assertEqual(numbered.returncode, single.returncode)
+        self.assertEqual([l.replace('world.md', 'WORLD') for l in single.stdout.splitlines()],
+                         [l.replace('world 1 town.md', 'WORLD') for l in numbered.stdout.splitlines()])
+        self.assertTrue(any('Town size' in l and 'world.md' in l for l in self.fails(single)), single.stdout)
+
+    def test_world_md_adds_no_cast_member(self):
+        self.put('reference/sheets/world.md', WORLD_TWO.replace(
+            '| Town size | big | alice-source.md | small |  |', '| Town size | big | a | small | b |'))
+        self.put('notes/Alice.md', alice_note(
+            relationships="- **Bob:** She trusts him.\n- **Nobody:** Hm.")
+            .replace('| Relationships | 1 | claim | bob-source.md | |',
+                     '| Relationships | 1 | claim | bob-source.md | |\n'
+                     '| Relationships | 2 | claim | bob-source.md | |'))
+        result = self.world()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual([l for l in result.stdout.splitlines() if l.startswith('PENDING')], [])
+
+
 class AliasTests(CheckerCase):
     def setUp(self):
         super().setUp()

@@ -1070,5 +1070,152 @@ class BareWorldCommandTests(unittest.TestCase):
             self.assertIn("  FAIL ann: accounting: O0001 is missing from the sheet", p.stdout)
 
 
+# ---------------------------------------------------------------------------------------------- the prose rule
+class ProseTests(Fixture):
+    """In a sheet's Profile, Facts and catalogue sections every non-blank line is a heading, a table row, a bullet, a continuation of a
+    bullet (an indented line directly under a bullet or another continuation) or a paragraph line. A paragraph (a run of paragraph lines)
+    with no extraction id of the paired extraction file fails under `prose:`; the other sections are not read by this rule."""
+
+    PROFILE_END = "(source: raw/alpha/card/1.txt) [P0003]\n"
+    FACTS_END = "(source: raw/alpha/log/4.txt) [F0004]\n"
+    ITEMS_END = "(source: raw/alpha/items/7.txt) [P0002]\n"
+    FESTIVALS_END = "(source: raw/alpha/festivals.txt) [P0001]\n"
+
+    def with_after(self, marker, extra, sheet=SHEET):
+        self.assertIn(marker, sheet)
+        return sheet.replace(marker, marker + extra, 1)
+
+    def prose_fails(self, report):
+        return [f for f in report.fails if f.startswith("prose:")]
+
+    def test_an_uncited_paragraph_fails_in_each_of_the_three_kinds_of_section(self):
+        cases = [("Profile", self.with_after(self.PROFILE_END, "\nA loose paragraph with no id.\n"), "ann"),
+                 ("Facts", self.with_after(self.FACTS_END, "\nA loose paragraph with no id.\n"), "ann"),
+                 ("catalogue", self.with_after(self.ITEMS_END, "\nA loose paragraph with no id.\n", WORLD_SHEET), "world")]
+        for kind, sheet, stem in cases:
+            with self.subTest(kind):
+                r = self.check(sheet=sheet, stem=stem)
+                self.assertEqual(len(self.prose_fails(r)), 1, r.fails)
+                self.assertIn("A loose paragraph", self.prose_fails(r)[0])
+                self.assertEqual(r.fails, self.prose_fails(r))
+                self.assertTrue(r.addrs[0].startswith("line:"), r.addrs)
+
+    def test_a_catalogue_that_is_not_the_last_catalogue_is_read_too(self):
+        r = self.check(sheet=self.with_after(self.FESTIVALS_END, "\nA loose paragraph with no id.\n", WORLD_SHEET), stem="world")
+        self.assertEqual(len(self.prose_fails(r)), 1, r.fails)
+
+    def test_a_paragraph_that_cites_an_extraction_id_passes(self):
+        for kind, marker, sheet, stem in (("Profile", self.PROFILE_END, SHEET, "ann"), ("Facts", self.FACTS_END, SHEET, "ann"),
+                                          ("catalogue", self.ITEMS_END, WORLD_SHEET, "world")):
+            with self.subTest(kind):
+                r = self.check(sheet=self.with_after(marker, "\nShe is the one who is here, as the line above says [F0001].\n", sheet), stem=stem)
+                self.assertEqual(r.fails, [])
+
+    def test_a_paragraph_that_names_an_id_the_extraction_file_does_not_hold_fails(self):
+        r = self.check(sheet=self.with_after(self.FACTS_END, "\nA claim [F0099].\n"))
+        self.assertEqual(len(self.prose_fails(r)), 1, r.fails)
+
+    def test_a_bullet_wrapped_over_two_indented_lines_passes(self):
+        wrapped = ("- 「Over here」 — narration —\n  she is here\n    (source: raw/alpha/log/4.txt)\n  [F0004]\n")
+        s = self.mutated("- 「Over here」 — narration — she is here (source: raw/alpha/log/4.txt) [F0004]\n", wrapped)
+        r = self.check(sheet=s)
+        self.assertEqual(r.fails, [])
+        self.assertEqual(r.counts["F"], (4, 4))
+
+    def test_a_wrapped_profile_bullet_is_read_with_its_continuation(self):
+        wrapped = "- Profile: Birthday: 2 May (5月2日)\n  (source: raw/alpha/card/1.txt) [P0002]\n"
+        s = self.mutated("- Profile: Birthday: 2 May (5月2日) (source: raw/alpha/card/1.txt) [P0002]\n", wrapped)
+        r = self.check(sheet=s)
+        self.assertEqual(r.fails, [])
+        self.assertEqual(r.renderings_passed, 3)
+
+    def test_an_unindented_uncited_line_directly_under_a_bullet_fails_as_a_paragraph(self):
+        s = self.with_after(self.FACTS_END, "this line wraps without an indent\n")
+        r = self.check(sheet=s)
+        self.assertEqual(len(self.prose_fails(r)), 1, r.fails)
+        self.assertIn("this line wraps", self.prose_fails(r)[0])
+
+    def test_an_unindented_line_under_a_bullet_that_cites_an_id_passes(self):
+        s = self.with_after(self.FACTS_END, "this line wraps without an indent [F0004]\n")
+        self.assertEqual(self.check(sheet=s).fails, [])
+
+    def test_an_indented_line_after_a_blank_line_is_a_paragraph_line(self):
+        s = self.with_after(self.FACTS_END, "\n  an indented line after a blank line\n")
+        self.assertEqual(len(self.prose_fails(self.check(sheet=s))), 1)
+
+    def test_an_indented_line_directly_under_a_heading_is_a_paragraph_line(self):
+        s = self.mutated("### Speech\n\n", "### Speech\n  indented under a heading\n\n")
+        self.assertEqual(len(self.prose_fails(self.check(sheet=s))), 1)
+
+    def test_a_run_of_paragraph_lines_is_one_paragraph_cited_by_any_of_its_lines(self):
+        run = "\nline one of a paragraph\nline two of the paragraph\nline three cites an id [F0001]\n"
+        self.assertEqual(self.check(sheet=self.with_after(self.FACTS_END, run)).fails, [])
+        uncited = "\nline one of a paragraph\nline two of the paragraph\nline three of the paragraph\n"
+        r = self.check(sheet=self.with_after(self.FACTS_END, uncited))
+        self.assertEqual(len(self.prose_fails(r)), 1, r.fails)   # one paragraph, one failure
+        self.assertIn("line one of a paragraph", self.prose_fails(r)[0])
+
+    def test_two_paragraphs_separated_by_a_blank_line_are_judged_apart(self):
+        s = self.with_after(self.FACTS_END, "\nthis one cites an id [F0001]\n\nthis one does not\n")
+        r = self.check(sheet=s)
+        self.assertEqual(len(self.prose_fails(r)), 1, r.fails)
+        self.assertIn("this one does not", self.prose_fails(r)[0])
+
+    def test_a_paragraph_in_another_section_is_ignored(self):
+        s = self.with_after("| baker | raw/alpha/log/1.txt | O0001 |\n", "\nA note about the occupations with no id.\n")
+        self.assertEqual(self.check(sheet=s).fails, [])
+        s = self.mutated("## Asset inventory\n\nNone recorded.\n", "## Asset inventory\n\nNone recorded. Some other words with no id.\n")
+        self.assertEqual(self.check(sheet=s).fails, [])
+
+    def test_the_placeholder_line_of_an_empty_section_is_not_a_claim(self):
+        # the driver writes `None recorded.` into a Profile with no rows; the missing ids fail the accounting, but not the prose rule
+        start, end = SHEET.index("- Profile: Home town"), SHEET.index("## Facts")
+        s = SHEET[:start] + "None recorded.\n\n" + SHEET[end:]
+        r = self.check(sheet=s)
+        self.assertEqual(self.prose_fails(r), [])
+        self.assertTrue(any("P0001 is missing" in f for f in r.fails), r.fails)
+
+
+class WorldSetSummaryTests(Fixture):
+    """The summary line counts sheets, not the aggregate report of the world files, and counts a world's OPEN contradictions once."""
+    settings_data = dict(SETTINGS, world_files=[
+        {"name": "world 1 town", "sections": ["Facts", "Festivals", "Items", "Connections", "Contradictions", "Provenance"],
+         "topics": ["The town", "Places", "Customs", "Seasons"], "description": "World facts, part 1."},
+        {"name": "world 2 empty", "sections": ["Facts"], "topics": [], "description": "World facts, part 2."}])
+
+    EXTRACTION = WORLD_EXTRACTION.rstrip("\n").replace(
+        "## Discrepancies\n\nNone recorded.",
+        "## Discrepancies\n\n| Fact | Side A | Source A | Side B | Source B | Batch |\n|---|---|---|---|---|---|\n"
+        "| Town size | 「big」 big | raw/alpha/log/4.txt | 「small」 small | raw/alpha/log/4.txt | sweep 005 |") + "\n"
+    SHEET = WORLD_SHEET.replace(
+        "## Contradictions\n\nNone recorded.",
+        "## Contradictions\n\n| Fact | Side A | Source A | Side B | Source B | Settled reading | Reason | Ids |\n"
+        "|---|---|---|---|---|---|---|---|\n"
+        "| Town size | 「big」 big | raw/alpha/log/4.txt | 「small」 small | raw/alpha/log/4.txt | OPEN | Not settled. | D0001 |")
+
+    def run_tool(self):
+        env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        return subprocess.run([sys.executable, "-X", "utf8", str(SCRIPT), "--world-root", str(self.root)],
+                              capture_output=True, text=True, encoding="utf-8", env=env, cwd=str(self.root))
+
+    def test_two_world_files_with_one_open_contradiction_give_two_sheets_and_one_contradiction(self):
+        self.assertIn("D0001", self.SHEET)
+        self.put("reference/extraction/world.md", self.EXTRACTION)
+        for name, text in cs.split_world(sized(self.SHEET), self.ctx.settings).items():
+            self.put("reference/sheets/%s.md" % name, text)
+        p = self.run_tool()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        lines = p.stdout.splitlines()
+        self.assertEqual(lines[-1], "2 sheet(s) checked, 0 FAIL line(s), 1 open contradiction(s)", p.stdout)
+        self.assertIn("accounting over 2 sheet(s)", p.stdout)
+
+    def test_the_aggregate_report_is_still_printed_with_its_own_line(self):
+        self.put("reference/extraction/world.md", self.EXTRACTION)
+        for name, text in cs.split_world(sized(self.SHEET), self.ctx.settings).items():
+            self.put("reference/sheets/%s.md" % name, text)
+        out = self.run_tool().stdout
+        self.assertEqual(len([l for l in out.splitlines() if l.startswith(("OK ", "HOLD ", "FAIL ")) and ": " in l and " bytes" in l]), 3, out)
+
+
 if __name__ == "__main__":
     unittest.main()
