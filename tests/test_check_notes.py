@@ -180,7 +180,7 @@ class CheckerCase(unittest.TestCase):
         cmd = [sys.executable, SCRIPT, '--world-root', root or self.root,
                *args, *paths]
         r = subprocess.run(cmd, capture_output=True, text=True,
-                           encoding='utf-8')
+                           encoding='utf-8', timeout=60)
         return r.returncode, r.stdout.splitlines()
 
     def check(self, name, text, *args):
@@ -204,7 +204,7 @@ class CharacterChecks(CheckerCase):
     def test_a_complete_character_passes(self):
         code, lines = self.check('Alice', character())
         self.assertClean(code, lines)
-        self.assertIn('1 note(s) checked, 0 failure(s)', lines)
+        self.assertIn('1 note(s) checked, 0 failure(s), 0 skipped', lines)
 
     def test_a_missing_section_fails_and_is_named(self):
         text = character().replace('## Soul\n\n- Kind.\n\n', '')
@@ -385,15 +385,14 @@ class StoryChecks(CheckerCase):
         self.assertClean(*self.check(
             'Arc - A', story(extra='\n### Detail\n\nMore.\n')))
 
-    def test_an_unquoted_up_link_fails_as_frontmatter_and_other_checks_run(self):
+    def test_an_unquoted_up_link_is_read_by_the_fallback(self):
         text = story(up='[direction](../project/direction.md)',
                      extra='\n## Extra\n')
         code, lines = self.check('Arc - A', text)
         self.assertEqual(code, 1)
-        self.assertFails(lines, 'frontmatter does not parse as YAML')
         self.assertFails(lines, 'heading "Extra"')
-        self.assertEqual(
-            [l for l in self.fails(lines) if 'up' in l and 'link' in l], [])
+        self.assertEqual(len(self.fails(lines)), 1, lines)
+        self.assertFalse(any('YAML' in l for l in lines))
 
 
 class EventChecks(CheckerCase):
@@ -661,6 +660,7 @@ class UsageChecks(CheckerCase):
         code, lines = self.check('Ref', text)
         self.assertClean(code, lines)
         self.assertTrue(any(l.startswith('SKIPPED Ref') for l in lines))
+        self.assertIn('0 note(s) checked, 0 failure(s), 1 skipped', lines)
 
     def test_a_missing_note_file_is_a_usage_error(self):
         code, lines = self.run_script([os.path.join(self.root, 'nope.md')])
@@ -679,7 +679,7 @@ class UsageChecks(CheckerCase):
         code, lines = self.run_script([a, b])
         self.assertEqual(code, 1)
         self.assertEqual(len(self.fails(lines)), 1)
-        self.assertIn('2 note(s) checked, 1 failure(s)', lines)
+        self.assertIn('2 note(s) checked, 1 failure(s), 0 skipped', lines)
 
     def test_crlf_notes_are_read(self):
         text = character().replace('\n', '\r\n')
@@ -690,6 +690,338 @@ class UsageChecks(CheckerCase):
                                  'location')
         self.assertEqual(code, 1)
         self.assertFails(lines, 'Form & History')
+
+
+def front_note(front, body='## Scene Effects\n\n- Mood.\n'):
+    return f'---\n{front}\n---\n\n{body}'
+
+
+class FixWaveOne(CheckerCase):
+    # finding 1: a self-referencing YAML alias must not hang the run
+    def test_a_recursive_type_alias_does_not_hang(self):
+        text = front_note('type: &t [*t]')
+        code, lines = self.check('Fest', text, '--type', 'event')
+        self.assertClean(code, lines)
+
+    def test_a_recursive_alias_in_a_parent_note_does_not_hang(self):
+        self.note('Arc - A', front_note('type: &t [*t]\nscope: arc',
+                                        '## Situation\n\nX.\n'))
+        code, lines = self.check(
+            'Int B', story(scope='intention', up='"[a](Arc%20-%20A.md)"'))
+        self.assertFails(lines, 'does not point to an arc')
+
+    # findings 2 and 3: name boundaries and case folding
+    def test_markdown_emphasis_does_not_hide_a_name(self):
+        self.names('Alex')
+        for form in ('_Alex_', '*Alex*', '__Alex__', '**Alex**'):
+            code, lines = self.check(
+                'Fest', event().replace('- Mood.', f'- {form} came.'))
+            self.assertFails(lines, '"Alex"')
+
+    def test_a_digit_next_to_a_name_is_a_longer_word(self):
+        self.names('Alex')
+        self.assertClean(*self.check(
+            'Fest', event().replace('- Mood.', '- Alex2 came.')))
+
+    def test_an_uppercase_expansion_of_a_name_matches(self):
+        self.names('Weiß')
+        code, lines = self.check(
+            'Fest', event().replace('- Mood.', '- WEISS came.'))
+        self.assertFails(lines, '"Weiß"')
+
+    # finding 4: an inline code span is no fence
+    def test_an_inline_code_span_line_is_no_fence(self):
+        self.names('Ann')
+        text = faction().replace(
+            'Notes.', 'Notes.\n\n```text``` is a span.') + '\nAnn.\n'
+        code, lines = self.check('House', text)
+        self.assertFails(lines, '"Ann"', 'Collective Behavior')
+
+    def test_a_tilde_fence_with_a_backtick_info_still_opens(self):
+        text = story(extra='\n~~~ a`b\n## Arc\n~~~\n')
+        self.assertClean(*self.check('Arc - A', text))
+
+    # findings 5, 6, 7: the frontmatter reader
+    def test_a_malformed_unrelated_property_fails_nothing(self):
+        code, lines = self.check('Fest', front_note('type: event\ntitle: A: B'))
+        self.assertClean(code, lines)
+        self.assertFalse(any('YAML' in l for l in lines))
+
+    def test_the_fallback_keeps_a_type_comment(self):
+        text = front_note('type: event # event\ntitle: A: B',
+                          '## What\n\nX.\n')
+        code, lines = self.check('Fest', text)
+        self.assertEqual(code, 1)
+        self.assertFails(lines, 'Scene Effects')
+        self.assertFalse(any(l.startswith('SKIPPED') for l in lines))
+
+    def test_the_fallback_reads_an_empty_aliases_list(self):
+        text = concept().replace('aliases: [Hello, Hi]',
+                                 'aliases: []\ntitle: A: B')
+        code, lines = self.check('Idea', text)
+        self.assertFails(lines, 'property aliases is empty')
+
+    def test_the_fallback_reads_a_block_aliases_list(self):
+        text = concept().replace('aliases: [Hello, Hi]',
+                                 'aliases:\n  - Hello\n  - Hi\ntitle: A: B')
+        self.assertClean(*self.check('Idea', text))
+
+    def test_an_invalid_calendar_date_does_not_abort_the_run(self):
+        code, lines = self.check(
+            'Fest', front_note('type: event\ncreated: 2026-02-29'))
+        self.assertClean(code, lines)
+
+    def test_an_invalid_date_in_a_parent_note_is_survived(self):
+        self.note('Arc - A', story().replace(
+            'type: story', 'type: story\ncreated: 2026-02-29'))
+        self.assertClean(*self.check(
+            'Int B', story(scope='intention', up='"[a](Arc%20-%20A.md)"')))
+
+    def test_an_invalid_date_in_the_foundation_document_is_survived(self):
+        self.write('project/foundation.md',
+                   '---\ncreated: 2026-02-29\n---\n\n## Forbidden player '
+                   'names\n\n- Ann\n')
+        code, lines = self.check('Fest', event().replace('- Mood.', '- Ann.'))
+        self.assertFails(lines, '"Ann"')
+
+    # finding 8: a byte-order mark
+    def test_a_byte_order_mark_is_ignored(self):
+        code, lines = self.check('Fest', '﻿' + event())
+        self.assertClean(code, lines)
+
+    def test_a_byte_order_mark_in_a_parent_note_is_ignored(self):
+        self.note('Arc - A', '﻿' + story())
+        self.assertClean(*self.check(
+            'Int B', story(scope='intention', up='"[a](Arc%20-%20A.md)"')))
+
+    # findings 9, 10, 11: entries
+    def test_a_fenced_example_is_no_body_entry(self):
+        code, lines = self.check('Alice', character(body='```\n- Tall.\n```'))
+        self.assertFails(lines, 'section Body has no entry')
+
+    def test_a_thematic_break_is_no_body_entry(self):
+        code, lines = self.check('Alice', character(body='- - -'))
+        self.assertFails(lines, 'section Body has no entry')
+
+    def test_a_fenced_introduction_does_not_satisfy_story_seeds(self):
+        seeds = '```\n**Introduction** — Sample.\n```'
+        code, lines = self.check('Alice', character(seeds=seeds))
+        self.assertFails(lines, 'no Introduction entry')
+
+    def test_a_plus_bullet_is_a_body_entry(self):
+        self.assertClean(*self.check('Alice', character(body='+ Tall.')))
+
+    def test_other_entry_markers_start_an_introduction(self):
+        for seeds in ('+ Introduction — Text here.',
+                      '__Introduction__ — Text here.',
+                      '  #### Introduction\n\nText here.'):
+            self.assertClean(*self.check('Alice', character(seeds=seeds)))
+
+    def test_a_plus_entry_ends_a_title_only_introduction(self):
+        seeds = '**Introduction**\n+ Other — Text here.'
+        code, lines = self.check('Alice', character(seeds=seeds))
+        self.assertFails(lines, 'no Introduction entry')
+
+    def test_a_comment_is_no_introduction_text(self):
+        for seeds in ('**Introduction**\n<!-- TODO -->',
+                      '**Introduction**\n>',
+                      '**Introduction**\n```\n```',
+                      '**Introduction**\n<!--\nlong\n-->'):
+            code, lines = self.check('Alice', character(seeds=seeds))
+            self.assertFails(lines, 'no Introduction entry')
+
+    def test_an_unclosed_bold_title_is_no_entry(self):
+        code, lines = self.check(
+            'Alice', character(seeds='**Introduction\nSome prose here.'))
+        self.assertFails(lines, 'no Introduction entry')
+
+    def test_a_fenced_block_with_content_is_text(self):
+        seeds = '**Introduction**\n```\nText.\n```'
+        self.assertClean(*self.check('Alice', character(seeds=seeds)))
+
+    # findings 12 and 13: headings
+    def test_a_setext_heading_is_a_second_level_heading(self):
+        code, lines = self.check('Arc - A',
+                                 story(extra='\nArc\n---\n\nText.\n'))
+        self.assertFails(lines, 'heading "Arc"')
+
+    def test_an_underlined_storylines_heading_fails_a_faction(self):
+        code, lines = self.check(
+            'House', faction(extra='\nStorylines\n----------\n\n- X.\n'))
+        self.assertFails(lines, 'heading "Storylines"')
+
+    def test_a_setext_scene_effects_heading_counts(self):
+        text = event(sections='## What\n\nX.\n\nScene Effects\n-------\n\n'
+                              '- M.\n')
+        self.assertClean(*self.check('Fest', text))
+
+    def test_a_setext_form_and_presence_count(self):
+        text = location(sections='Form & History\n---\n\nOld.\n\n'
+                                 'Presence\n---\n\nQuiet.\n')
+        self.assertClean(*self.check('Hill', text))
+
+    def test_an_equals_underline_is_a_level_one_heading(self):
+        text = story(extra='\nTop\n===\n\nText.\n')
+        self.assertClean(*self.check('Arc - A', text))
+
+    def test_a_list_item_above_dashes_is_no_heading(self):
+        text = story(extra='\n- item\n---\n')
+        self.assertClean(*self.check('Arc - A', text))
+
+    def test_a_thematic_break_after_a_blank_line_is_no_heading(self):
+        text = story(extra='\nText.\n\n---\n')
+        self.assertClean(*self.check('Arc - A', text))
+
+    def test_a_setext_heading_ends_the_design_notes_exemption(self):
+        self.names('Ann')
+        text = faction().replace(
+            '## Collective Behavior', 'Collective Behavior\n---') + '\nAnn.\n'
+        code, lines = self.check('House', text)
+        self.assertFails(lines, '"Ann"')
+
+    def test_a_commented_scene_effects_heading_does_not_count(self):
+        text = event(sections='## What\n\nX.\n\n<!--\n## Scene Effects\n-->\n')
+        code, lines = self.check('Fest', text)
+        self.assertFails(lines, 'section Scene Effects is missing')
+
+    def test_a_commented_second_level_heading_is_no_heading(self):
+        text = story(extra='\n<!--\n## Arc\n-->\n')
+        self.assertClean(*self.check('Arc - A', text))
+
+    def test_a_commented_design_notes_heading_hides_nothing(self):
+        text = character(relationships='<!--\n## Design Notes\n-->\n'
+                                       '- Loves {{user}}.')
+        code, lines = self.check('Alice', text)
+        self.assertFails(lines, 'section Relationships', '{{user}}')
+
+    def test_a_name_inside_a_comment_still_fails(self):
+        self.names('Ann')
+        code, lines = self.check(
+            'Fest', event().replace('- Mood.', '<!-- Ann -->'))
+        self.assertFails(lines, '"Ann"')
+
+    def test_a_commented_entry_is_no_body_entry(self):
+        code, lines = self.check('Alice',
+                                 character(body='<!--\n- Tall.\n-->'))
+        self.assertFails(lines, 'section Body has no entry')
+
+    # finding 14: links
+    def test_a_link_with_balanced_parentheses_is_read(self):
+        self.note('Arc (1)', story())
+        self.assertClean(*self.check(
+            'Int B', story(scope='intention', up='"[Old](Arc%20(1).md)"')))
+
+    def test_an_angle_bracket_destination_is_read(self):
+        self.note('Arc - A', story())
+        self.assertClean(*self.check(
+            'Int B', story(scope='intention', up='"[x](<Arc - A.md>)"')))
+
+    def test_a_link_title_is_not_part_of_the_path(self):
+        self.note('Arc - A', story())
+        self.assertClean(*self.check(
+            'Int B', story(scope='intention',
+                           up='"[x](Arc%20-%20A.md \'the arc\')"')))
+
+    def test_an_unbalanced_link_is_no_link(self):
+        code, lines = self.check(
+            'Intro', story(scope='introduction', up='"[x](broken(open.md)"'))
+        self.assertFails(lines, 'up', 'not a link')
+
+    # finding 15: the names list reads structure
+    def test_a_fenced_bullet_in_the_names_section_makes_no_list(self):
+        self.write('project/foundation.md',
+                   '# F\n\n## Forbidden player names\n\n```\n- Ann\n```\n')
+        code, lines = self.check('Fest', event().replace('- Mood.', '- Ann.'))
+        self.assertClean(code, lines)
+        self.assertTrue(any('player-name check not made' in l
+                            for l in lines))
+
+    def test_a_commented_bullet_in_the_names_section_makes_no_list(self):
+        self.write('project/foundation.md',
+                   '# F\n\n## Forbidden player names\n\n<!--\n- Ann\n-->\n')
+        code, lines = self.check('Fest', event().replace('- Mood.', '- Ann.'))
+        self.assertClean(code, lines)
+        self.assertTrue(any('player-name check not made' in l
+                            for l in lines))
+
+    # finding 16: skipped notes
+    def test_a_mistyped_type_is_skipped_and_counted_apart(self):
+        text = '---\nsex: female\n---\n\n# X\n'
+        code, lines = self.check('Fest', text, '--type', 'evnet')
+        self.assertEqual(code, 0)
+        self.assertTrue(any(l.startswith('SKIPPED Fest') for l in lines))
+        self.assertIn('0 note(s) checked, 0 failure(s), 1 skipped', lines)
+
+    def test_both_instruction_texts_resolve_a_skipped_note(self):
+        for rel in (('agents', 'writer.md'), ('skills', 'creative-step.md')):
+            with open(os.path.join(ROOT, *rel), encoding='utf-8') as f:
+                text = ' '.join(f.read().split())
+            self.assertIn('SKIPPED', text)
+            self.assertIn('mistyped `--type`', text)
+
+    # finding 17: argument errors
+    def test_a_missing_waiver_argument_is_an_error_line(self):
+        path = self.note('Alice', character())
+        code, lines = self.run_script([path], '--waive')
+        self.assertEqual(code, 2)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith('ERROR '), lines)
+
+    def test_a_missing_world_root_argument_is_an_error_line(self):
+        r = subprocess.run([sys.executable, SCRIPT, 'x.md'],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(r.stdout.count('ERROR '), 1, r.stdout)
+        self.assertEqual(len(r.stdout.splitlines()), 1)
+
+    # finding 18: duplicates
+    def test_listed_names_equal_after_case_folding_fail_once(self):
+        self.names('Ann', 'ANN')
+        code, lines = self.check(
+            'Fest', event().replace('- Mood.', '- Ann came.'))
+        self.assertEqual(len(self.fails(lines)), 1, lines)
+        self.assertFails(lines, '"Ann"')
+        self.assertIn('1 note(s) checked, 1 failure(s), 0 skipped', lines)
+
+    # finding 19: untested branches
+    def test_an_intention_pointing_at_a_non_story_with_scope_arc_fails(self):
+        self.note('Other', front_note('type: event\nscope: arc'))
+        code, lines = self.check(
+            'Int B', story(scope='intention', up='"[o](Other.md)"'))
+        self.assertFails(lines, 'up', 'does not point to an arc')
+
+    def test_an_empty_description_value_fails(self):
+        code, lines = self.check('Idea',
+                                 concept(description='description: ""'))
+        self.assertFails(lines, 'property description is empty')
+
+    def test_a_title_only_introduction_before_a_heading_is_no_entry(self):
+        seeds = '**Introduction**\n\n### Detail\n\nSome text.'
+        code, lines = self.check('Alice', character(seeds=seeds))
+        self.assertFails(lines, 'no Introduction entry')
+
+    def test_a_multi_note_run_without_a_list_prints_one_note_line(self):
+        a = self.note('Alice', character())
+        b = self.note('Bob', character(name='Bob'))
+        code, lines = self.run_script([a, b])
+        self.assertEqual(sum(l.startswith('NOTE ') for l in lines), 1)
+
+    # finding 20: the repair message
+    def test_the_user_message_does_not_offer_the_player_as_a_swap(self):
+        code, lines = self.check(
+            'Alice', character(relationships='- Loves {{user}}.'))
+        line = next(l for l in self.fails(lines) if 'Relationships' in l)
+        self.assertNotIn('"the player"', line)
+        self.assertIn('remove', line)
+
+    # finding 21: one mapping supplies the waiver names
+    def test_the_waiver_names_come_from_one_mapping(self):
+        sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+        try:
+            import check_notes
+        finally:
+            sys.path.pop(0)
+        self.assertEqual(tuple(check_notes.WAIVER_TYPE), check_notes.WAIVERS)
 
 
 if __name__ == '__main__':

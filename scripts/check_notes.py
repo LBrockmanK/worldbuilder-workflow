@@ -9,9 +9,11 @@ Usage:
 Each NOTE is the path of one note file. The checks of a note follow its
 `type` property (character, story, event, concept, faction or location);
 `--type` names the type of notes that carry no `type` property. A note of
-another type is skipped. A waiver applies to every note of the run, so run
-the script once per set of waivers. The checks that can be waived are
-`introduction`, `scene-effects`, `concept-layer`, `concept-aliases` and
+another type is skipped, and a skipped note is not checked: a SKIPPED entity
+note (for example one given a mistyped `--type`) is to be resolved by the
+caller. A waiver applies to every note of the run, so run the script once per
+set of waivers. The checks that can be waived are `introduction`,
+`scene-effects`, `concept-layer`, `concept-aliases` and
 `concept-description`.
 
 The checks read no meaning: whether the entries are good stays with the
@@ -22,7 +24,8 @@ list gets the other checks and one NOTE line.
 Output: `FAIL <note>: <message>` per fault, `WAIVED <note>: <check>` per
 waived check that applies to the note, `SKIPPED <note>: ...`, at most one
 `NOTE player-name check not made: ...`, and a last line
-`<n> note(s) checked, <n> failure(s)`.
+`<n> note(s) checked, <n> failure(s), <n> skipped` (checked excludes
+skipped).
 
 Exit code: 0 no FAIL line, 1 any FAIL line, 2 usage or configuration error
 (one `ERROR <message>` line, nothing checked). Standard library plus
@@ -41,11 +44,10 @@ import check_coverage as cc  # noqa: E402
 import yaml  # noqa: E402
 
 TYPES = ('character', 'story', 'event', 'concept', 'faction', 'location')
-WAIVERS = ('introduction', 'scene-effects', 'concept-layer',
-           'concept-aliases', 'concept-description')
 WAIVER_TYPE = {'introduction': 'character', 'scene-effects': 'event',
                'concept-layer': 'concept', 'concept-aliases': 'concept',
                'concept-description': 'concept'}
+WAIVERS = tuple(WAIVER_TYPE)
 STORY_SECTIONS = ('Design Notes', 'Situation', 'Story Possibilities')
 SCOPES = ('arc', 'intention', 'introduction')
 LAYERS = ('surface', 'mid', 'deep')
@@ -54,8 +56,15 @@ NAMES_SECTION = 'Forbidden player names'
 
 HEADING = re.compile(r'^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$')
 FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
-LINK = re.compile(r'^\[[^\]]*\]\(([^)]*)\)$')
+SETEXT = re.compile(r'^ {0,3}(=+|-+)[ \t]*$')
+THEMATIC = re.compile(r'^ {0,3}([-*_])([ \t]*\1){2,}[ \t]*$')
+LIST_START = re.compile(r'^ {0,3}([-*+]|\d{1,9}[.)])([ \t]|$)')
+BULLET = re.compile(r'[-*+][ \t]+\S')
+BOLD_START = re.compile(r'(\*\*|__)(?=\S).*?\1')
+KEY = re.compile(r'([A-Za-z_][\w-]*):(?:[ \t]|$)')
 SEPARATORS = ' \t—–-:'
+NOT_ALNUM_BEFORE, NOT_ALNUM_AFTER = r'(?<![^\W_])', r'(?![^\W_])'
+MAX_UNWRAP = 8
 
 
 class UsageError(Exception):
@@ -64,83 +73,187 @@ class UsageError(Exception):
 
 # -- reading a note -------------------------------------------------------
 
+def read_lines(path):
+    """The lines of a file, without a leading byte-order mark."""
+    text = cc.read(path)
+    if text.startswith('\ufeff'):
+        text = text[1:]
+    return text.split('\n')
+
+
+_MISSING = object()
+
+
+def parse_properties(block_lines):
+    """The properties of a frontmatter block: the whole block read as YAML,
+    or, when that fails for any reason, each top-level property read on its
+    own, keeping raw text for a property that does not parse."""
+    try:
+        front = yaml.safe_load('\n'.join(block_lines))
+        if front is None:
+            return {}
+        if isinstance(front, dict):
+            return front
+    except Exception:
+        pass
+    chunks = []
+    for line in block_lines:
+        m = KEY.match(line)
+        if m:
+            chunks.append((m.group(1), [line]))
+        elif chunks:
+            chunks[-1][1].append(line)
+    front = {}
+    for key, chunk in chunks:
+        value = _MISSING
+        try:
+            parsed = yaml.safe_load('\n'.join(chunk))
+            if isinstance(parsed, dict) and key in parsed:
+                value = parsed[key]
+        except Exception:
+            pass
+        if value is _MISSING:
+            value = chunk[0][len(key) + 1:].strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
+                value = value[1:-1]
+        front[key] = value
+    return front
+
+
 def split_frontmatter(lines):
-    """Return (front, error, end): the properties, a parse error message or
-    None, and the index of the closing line of the block (-1 when there is
-    no block)."""
+    """Return (front, end): the properties, and the index of the closing line
+    of the block (-1 when there is no block)."""
     if not lines or lines[0].rstrip() != '---':
-        return {}, None, -1
+        return {}, -1
     end = next((i for i in range(1, len(lines))
                 if lines[i].rstrip() == '---'), None)
     if end is None:
-        return {}, None, -1
-    block = '\n'.join(lines[1:end])
-    try:
-        front = yaml.safe_load(block)
-        if front is None:
-            front = {}
-        if not isinstance(front, dict):
-            raise yaml.YAMLError('the block is not a mapping')
-        return front, None, end
-    except yaml.YAMLError as err:
-        message = (str(err).strip().splitlines() or ['unreadable'])[0]
-    front = {}
-    for line in lines[1:end]:
-        m = re.match(r'([A-Za-z_][\w-]*):[ \t]*(.*?)[ \t]*$', line)
-        if not m:
-            continue
-        value = m.group(2)
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
-            value = value[1:-1]
-        front[m.group(1)] = value
-    return front, message, end
+        return {}, -1
+    return parse_properties(lines[1:end]), end
 
 
-def headings(lines, start):
-    """The headings outside fenced code blocks, from line `start` on, as
-    (index, level, title)."""
-    found, fence = [], None
-    for i in range(start, len(lines)):
+def fence_open(line):
+    """The fence marker that `line` opens, or None. A backtick fence whose
+    info text holds a backtick is an inline code span, not a fence."""
+    m = FENCE.match(line)
+    if not m:
+        return None
+    if m.group(1)[0] == '`' and '`' in line[m.end():]:
+        return None
+    return m.group(1)
+
+
+def scan(lines, start):
+    """Classify the lines from `start` on. Returns (kind, vis, heads): per
+    line its kind ('front', 'text', 'code', 'fence', 'comment' or 'head'),
+    its visible text (the line without HTML comments; None for lines that are
+    not text or code), and the headings as (first line, level, title, last
+    line), ATX and setext, outside fences and comments."""
+    n = len(lines)
+    kind, vis = ['front'] * n, [None] * n
+    fence, comment = None, False
+    for i in range(start, n):
         line = lines[i]
-        m = FENCE.match(line)
         if fence is not None:
+            m = FENCE.match(line)
             if (m and m.group(1)[0] == fence[0]
                     and len(m.group(1)) >= len(fence)
                     and not line.strip().strip(fence[0])):
                 fence = None
+                kind[i] = 'fence'
+            else:
+                kind[i], vis[i] = 'code', line
             continue
-        if m:
-            fence = m.group(1)
+        if comment:
+            kind[i] = 'comment'
+            end = line.find('-->')
+            if end < 0:
+                continue
+            comment = False
+            line = line[end + 3:]
+            if not line.strip():
+                continue
+        opened = fence_open(line)
+        if opened:
+            fence, kind[i] = opened, 'fence'
             continue
-        h = HEADING.match(line)
+        text = line
+        while True:
+            s = text.find('<!--')
+            if s < 0:
+                break
+            e = text.find('-->', s + 4)
+            if e < 0:
+                text, comment = text[:s], True
+                break
+            text = text[:s] + text[e + 3:]
+        if text != line and not text.strip():
+            kind[i] = 'comment'
+        else:
+            kind[i], vis[i] = 'text', text
+    heads, para, para_ok = [], None, False
+    for i in range(start, n):
+        if kind[i] in ('fence', 'code'):
+            para = None
+            continue
+        if kind[i] != 'text':
+            continue
+        text = vis[i]
+        if not text.strip():
+            para = None
+            continue
+        h = HEADING.match(text)
         if h:
             title = re.sub(r'(^|[ \t]+)#+[ \t]*$', '', h.group(2) or '').strip()
-            found.append((i, len(h.group(1)), title))
-    return found
+            heads.append((i, len(h.group(1)), title, i))
+            kind[i] = 'head'
+            para = None
+            continue
+        if para is not None and para_ok and SETEXT.match(text):
+            title = ' '.join(vis[j].strip() for j in range(para, i)
+                             if kind[j] == 'text')
+            level = 1 if text.strip()[0] == '=' else 2
+            heads.append((para, level, title, i))
+            for j in range(para, i + 1):
+                if kind[j] == 'text':
+                    kind[j] = 'head'
+            para = None
+            continue
+        if THEMATIC.match(text):
+            para = None
+            continue
+        if para is None:
+            para = i
+            para_ok = not (LIST_START.match(text) or text.startswith('>')
+                           or text.startswith('    ')
+                           or text.startswith('\t'))
+    return kind, vis, heads
 
 
 class Section:
-    def __init__(self, title, start, end, lines):
+    def __init__(self, title, start, last, end, lines):
         self.title, self.start, self.end = title, start, end
-        self.lines = lines[start + 1:end]
+        self.first = last + 1
+        self.lines = lines[self.first:end]
 
 
 class Note:
     def __init__(self, path):
         self.path = path
         self.name = os.path.splitext(os.path.basename(path))[0]
-        self.lines = cc.read(path).split('\n')
-        self.front, self.front_error, self.front_end = split_frontmatter(
-            self.lines)
-        self.headings = headings(self.lines, self.front_end + 1)
+        self.lines = read_lines(path)
+        self.front, self.front_end = split_frontmatter(self.lines)
+        self.kind, self.vis, self.headings = scan(self.lines,
+                                                  self.front_end + 1)
+        self.head_at = {h[0]: h for h in self.headings}
         self.sections = {}
         top = [h for h in self.headings if h[1] <= 2]
-        for n, (idx, level, title) in enumerate(top):
+        for n, (idx, level, title, last) in enumerate(top):
             if level != 2:
                 continue
             end = top[n + 1][0] if n + 1 < len(top) else len(self.lines)
             self.sections.setdefault(title, []).append(
-                Section(title, idx, end, self.lines))
+                Section(title, idx, last, end, self.lines))
         self.top = top
 
     def prop(self, key):
@@ -153,7 +266,7 @@ class Note:
         if i <= self.front_end:
             return 'frontmatter'
         title = None
-        for idx, level, text in self.top:
+        for idx, level, text, last in self.top:
             if idx > i:
                 break
             title = text
@@ -161,11 +274,86 @@ class Note:
 
 
 def type_name(value):
-    while isinstance(value, list) and value:
-        value = value[0]
+    for _ in range(MAX_UNWRAP):
+        if isinstance(value, list) and value:
+            value = value[0]
+        else:
+            break
     if value is None or isinstance(value, (list, dict)):
         return ''
     return str(value).strip('[]\'" \t')
+
+
+# -- entries ----------------------------------------------------------------
+
+def entry_start(note, i, block):
+    """Whether line `i` starts an entry: a bullet (`-`, `*` or `+`), and in a
+    block section a bold title line or a `####` heading."""
+    kind = note.kind[i]
+    if kind == 'head':
+        return block and note.head_at.get(i, (0, 0))[1] == 4
+    if kind != 'text':
+        return False
+    text = note.vis[i]
+    if THEMATIC.match(text):
+        return False
+    if BULLET.match(text):
+        return True
+    return bool(block and BOLD_START.match(text))
+
+
+def entries(note, section, block):
+    """The entries of a section as lists of line indexes."""
+    found, cur = [], None
+    for i in range(section.first, section.end):
+        if entry_start(note, i, block):
+            cur = [i]
+            found.append(cur)
+        elif note.kind[i] == 'head':
+            cur = None
+        elif cur is not None:
+            cur.append(i)
+    return found
+
+
+def has_entry(note, title):
+    block = title in cc.BLOCK_SECTIONS
+    return any(entries(note, s, block) for s in note.sections[title])
+
+
+def entry_text(note, entry):
+    """(title, holds) of an entry: its title, and whether it holds text."""
+    first = entry[0]
+    if note.kind[first] == 'head':
+        title, after = note.head_at[first][2], ''
+    else:
+        body = re.sub(r'^[-*+][ \t]+', '', note.vis[first])
+        b = re.match(r'(\*\*|__)(.*?)\1(.*)$', body)
+        if b and b.group(2).strip():
+            title, after = b.group(2), b.group(3)
+        else:
+            m = re.search(r'\s[—–-]\s|—|–|:', body)
+            title = body[:m.start()] if m else body
+            after = body[m.end():] if m else ''
+    holds = bool(after.strip(SEPARATORS + '*_'))
+    for j in entry[1:]:
+        if note.kind[j] not in ('text', 'code'):
+            continue
+        s = note.vis[j].strip()
+        if (s and not re.fullmatch(r'[-*+]', s)
+                and not re.fullmatch(r'(>[ \t]*)+', s)
+                and not THEMATIC.match(s)):
+            holds = True
+    return title.strip(), holds
+
+
+def has_introduction(note):
+    for s in note.sections.get('Story Seeds', []):
+        for entry in entries(note, s, True):
+            title, holds = entry_text(note, entry)
+            if holds and re.match(r'(?i)introduction(?![^\W_])', title):
+                return True
+    return False
 
 
 # -- the checks -------------------------------------------------------------
@@ -178,57 +366,18 @@ class Result:
         self.fails.append(message)
 
 
-def has_entry(note, title):
-    return any(cc.split_entries(title, s.lines) for s in note.sections[title])
-
-
 def literal_user(note, result):
     for title in ('Background', 'Body', 'Soul', 'Relationships'):
         for s in note.sections.get(title, []):
-            hit = next((s.start + 2 + k for k, line in enumerate(s.lines)
+            hit = next((s.first + k + 1 for k, line in enumerate(s.lines)
                         if '{{user}}' in line), None)
             if hit is not None:
                 result.fail(f'section {title} holds the literal text '
-                            f'{{{{user}}}} (line {hit}); write "the player" '
-                            'in stage directions, and keep {{user}} to '
-                            'Voice / Dialogue')
-
-
-def entry_text(entry):
-    """(title, text) of an entry: its title, and whether it holds text."""
-    first, rest = entry[0], []
-    for line in entry[1:]:
-        if HEADING.match(line):
-            break
-        rest.append(line)
-    h = re.match(r'#### +(.*?)(?:[ \t]+#+)?[ \t]*$', first)
-    if h:
-        title, after = h.group(1), ''
-    else:
-        body = re.sub(r'^[-*]\s+', '', first)
-        b = re.match(r'\*\*(.*?)(?:\*\*|$)(.*)$', body)
-        if b:
-            title, after = b.group(1), b.group(2)
-        else:
-            m = re.search(r'\s[—–-]\s|—|–|:', body)
-            title = body[:m.start()] if m else body
-            after = body[m.end():] if m else ''
-    holds = bool(after.strip(SEPARATORS + '*'))
-    for line in rest:
-        s = line.strip()
-        if (s and not re.fullmatch(r'[-*+]', s)
-                and not re.fullmatch(r'(-{3,}|\*{3,}|_{3,})', s)):
-            holds = True
-    return title.strip(), holds
-
-
-def has_introduction(note):
-    for s in note.sections.get('Story Seeds', []):
-        for entry in cc.split_entries('Story Seeds', s.lines):
-            title, holds = entry_text(entry)
-            if holds and re.match(r'(?i)introduction(?![^\W_])', title):
-                return True
-    return False
+                            f'{{{{user}}}} (line {hit}); remove the '
+                            'reference to the player from this section, and '
+                            'keep {{user}} to Voice / Dialogue; the '
+                            'character format says how the section refers '
+                            'to the player')
 
 
 def check_character(note, result, waive):
@@ -247,14 +396,80 @@ def check_character(note, result, waive):
     literal_user(note, result)
 
 
+def parse_link(value):
+    """The destination of a whole inline Markdown link `[label](dest "title")`
+    given as `value`, or None when `value` is not exactly one such link."""
+    s = value.strip()
+    if not s.startswith('['):
+        return None
+    i, depth = 1, 1
+    while i < len(s) and depth:
+        c = s[i]
+        if c == '\\':
+            i += 2
+            continue
+        if c == '[':
+            depth += 1
+        elif c == ']':
+            depth -= 1
+        i += 1
+    if depth or i >= len(s) or s[i] != '(':
+        return None
+    i += 1
+    while i < len(s) and s[i] in ' \t\n':
+        i += 1
+    if i < len(s) and s[i] == '<':
+        j = i + 1
+        while j < len(s) and s[j] not in '>\n':
+            j += 2 if s[j] == '\\' else 1
+        if j >= len(s) or s[j] != '>':
+            return None
+        dest, i = s[i + 1:j], j + 1
+    else:
+        j, depth = i, 0
+        while j < len(s):
+            c = s[j]
+            if c == '\\':
+                j += 2
+                continue
+            if c in ' \t\n':
+                break
+            if c == '(':
+                depth += 1
+            elif c == ')':
+                if depth == 0:
+                    break
+                depth -= 1
+            j += 1
+        if depth:
+            return None
+        dest, i = s[i:j], j
+    while i < len(s) and s[i] in ' \t\n':
+        i += 1
+    if i < len(s) and s[i] in '"\'(':
+        close = ')' if s[i] == '(' else s[i]
+        j = i + 1
+        while j < len(s) and s[j] != close:
+            j += 2 if s[j] == '\\' else 1
+        if j >= len(s):
+            return None
+        i = j + 1
+        while i < len(s) and s[i] in ' \t\n':
+            i += 1
+    if i != len(s) - 1 or s[i] != ')':
+        return None
+    return dest
+
+
 def link_target(note, value):
     """The absolute path a Markdown link value points to, or None."""
     if not isinstance(value, str):
         return None
-    m = LINK.match(value.strip())
-    if not m:
+    dest = parse_link(value)
+    if dest is None:
         return None
-    target = unquote(m.group(1).split('#')[0].strip())
+    dest = re.sub(r'\\([!-/:-@\[-`{-~])', r'\1', dest)
+    target = unquote(dest.split('#')[0])
     return os.path.normpath(os.path.join(os.path.dirname(
         os.path.abspath(note.path)), target))
 
@@ -287,14 +502,14 @@ def check_story(note, result, root):
                         f'({os.path.basename(target)})')
         else:
             try:
-                front = split_frontmatter(cc.read(target).split('\n'))[0]
+                front = split_frontmatter(read_lines(target))[0]
             except (OSError, UnicodeDecodeError):
                 front = {}
             if (type_name(front.get('type')) != 'story'
                     or str(front.get('scope')) != 'arc'):
                 result.fail('property up does not point to an arc '
                             f'({os.path.basename(target)})')
-    for idx, level, title in note.top:
+    for idx, level, title, last in note.top:
         if level == 2 and title not in STORY_SECTIONS:
             result.fail(f'second-level heading "{title}" is not allowed; a '
                         'story note holds Design Notes, Situation and Story '
@@ -326,8 +541,8 @@ def check_concept(note, result, waive):
     if 'concept-aliases' in waive:
         result.waived.append('concept-aliases')
     else:
-        entries = aliases if isinstance(aliases, list) else [aliases]
-        if not any(v is not None and str(v).strip(' ') for v in entries):
+        entries_ = aliases if isinstance(aliases, list) else [aliases]
+        if not any(v is not None and str(v).strip(' ') for v in entries_):
             result.fail('property aliases is empty')
     if 'concept-description' in waive:
         result.waived.append('concept-description')
@@ -336,7 +551,7 @@ def check_concept(note, result, waive):
 
 
 def check_faction(note, result):
-    for idx, level, title in note.headings:
+    for idx, level, title, last in note.headings:
         if title.casefold() == 'storylines':
             result.fail(f'heading "{title}" (line {idx + 1}) is a '
                         'violation; storylines belong in story notes')
@@ -352,12 +567,14 @@ def check_names(note, result, names):
     skip = set()
     for s in note.sections.get('Design Notes', []):
         skip.update(range(s.start, s.end))
+    patterns = [(name, re.compile(NOT_ALNUM_BEFORE + re.escape(
+        name.casefold()) + NOT_ALNUM_AFTER)) for name in names]
     for i, line in enumerate(note.lines):
         if i in skip:
             continue
-        for name in names:
-            pattern = rf'(?<!\w){re.escape(name)}(?!\w)'
-            for _ in re.finditer(pattern, line, re.IGNORECASE):
+        folded = line.casefold()
+        for name, pattern in patterns:
+            for _ in pattern.finditer(folded):
                 result.fail(f'forbidden player name "{name}" in '
                             f'{note.where(i)} (line {i + 1}); write '
                             '{{user}} in dialogue and "the player" '
@@ -374,11 +591,14 @@ def load_names(root):
     if not found:
         return [], (f'{NAMES_FILE.replace(os.sep, "/")} has no section '
                     f'"## {NAMES_SECTION}"')
-    names = []
+    names, seen = [], set()
     for s in found:
-        for line in s.lines:
-            m = re.match(r'\s*[-*+]\s+(\S.*?)\s*$', line)
-            if m:
+        for i in range(s.first, s.end):
+            if doc.kind[i] != 'text':
+                continue
+            m = re.match(r'[ \t]*[-*+][ \t]+(\S.*?)\s*$', doc.vis[i])
+            if m and m.group(1).casefold() not in seen:
+                seen.add(m.group(1).casefold())
                 names.append(m.group(1))
     if not names:
         return [], f'the section "## {NAMES_SECTION}" lists no name'
@@ -387,9 +607,6 @@ def load_names(root):
 
 def check_note(note, note_type, root, waive, names):
     result = Result(note)
-    if note.front_error:
-        result.fail('frontmatter does not parse as YAML '
-                    f'({note.front_error})')
     if note_type == 'character':
         check_character(note, result, waive)
     elif note_type == 'story':
@@ -425,34 +642,41 @@ def run(args):
                              '--type')
         notes.append((note, note_type))
     names, reason = load_names(args.world_root)
-    out, fails = [], 0
+    out, fails, checked, skipped = [], 0, 0, 0
     if reason:
         out.append(f'NOTE player-name check not made: {reason}')
     for note, note_type in notes:
         if note_type not in TYPES:
             out.append(f'SKIPPED {note.name}: type {note_type} has no '
                        'checks')
+            skipped += 1
             continue
         result = check_note(note, note_type, args.world_root, args.waive,
                             names)
+        checked += 1
         out += [f'FAIL {note.name}: {m}' for m in result.fails]
-        out += [f'WAIVED {note.name}: {w}' for w in result.waived
-                if WAIVER_TYPE[w] == note_type]
+        out += [f'WAIVED {note.name}: {w}' for w in result.waived]
         fails += len(result.fails)
-    out.append(f'{len(notes)} note(s) checked, {fails} failure(s)')
+    out.append(f'{checked} note(s) checked, {fails} failure(s), '
+               f'{skipped} skipped')
     return out, fails
 
 
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise UsageError(' '.join(message.split()))
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8')
+    parser = Parser(description=__doc__.split('\n')[0])
     parser.add_argument('--world-root', required=True)
     parser.add_argument('--type')
     parser.add_argument('--waive', action='append', default=[])
     parser.add_argument('notes', nargs='+')
-    args = parser.parse_args(argv)
-    if hasattr(sys.stdout, 'reconfigure'):
-        sys.stdout.reconfigure(encoding='utf-8')
     try:
+        args = parser.parse_args(argv)
         out, fails = run(args)
     except UsageError as err:
         print(f'ERROR {err}')

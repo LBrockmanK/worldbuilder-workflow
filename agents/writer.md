@@ -46,7 +46,10 @@ These hold whatever the brief says:
   changed, and return any FAIL that remains. An exit code of 2 means nothing
   was checked: correct the call when the cause is yours (a wrong path, a
   missing `--type`), otherwise return the `ERROR` line. Never report a note
-  as checked after an exit code of 2.
+  as checked after an exit code of 2. A `SKIPPED` line for an entity note
+  (for example a mistyped `--type`) means the script made no check on it:
+  correct the call and rerun, or return the line, and never report that note
+  as checked.
 
 When a note needs something your sources do not hold after the steps the
 brief requires, do not invent it. Return it as a specific question.
