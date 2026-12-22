@@ -227,7 +227,8 @@ class View(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm:          # the layout settings sit in the world folder: beside a game file they are refused
             sprite_layout.refuse_game_local(self.wdir, gdir)
         self.assertIn("beside the game", str(cm.exception))
-        self.assertIn(str(gdir / "config.json"), str(cm.exception))
+        # the refusal names the resolved path: a temporary folder in a short form (RUNNER~1 on a hosted Windows runner) resolves to its long form
+        self.assertIn(str((gdir / "config.json").resolve()), str(cm.exception))
 
     def test_f11_a_malformed_characters_value_is_a_named_refusal(self):
         for bad in (None, {}, "x", [None], [3]):
