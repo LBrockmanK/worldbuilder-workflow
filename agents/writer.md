@@ -35,6 +35,21 @@ These hold whatever the brief says:
 - Never poll git or the file system to wait for other work.
 - Change only the files the brief allows.
 - Do not commit unless the brief says to.
+- After writing or revising world notes, and before you return, run
+  `check_notes.py` from the plugin folder the brief names on the notes of
+  your batch: `python -X utf8 "<plugin folder>/scripts/check_notes.py"
+  --world-root <world root> [--type <type>] [--waive <check>]... NOTE...`.
+  Pass `--type` for the notes the brief names as carrying no `type`
+  property, and one `--waive` for each check the brief says is waived for
+  that note. Run it once per set of the same `--type` and waivers. Fix every
+  FAIL line in your corrective pass, rerun the script on the notes you
+  changed, and return any FAIL that remains. An exit code of 2 means nothing
+  was checked: correct the call when the cause is yours (a wrong path, a
+  missing `--type`), otherwise return the `ERROR` line. Never report a note
+  as checked after an exit code of 2. A `SKIPPED` line for an entity note
+  (for example a mistyped `--type`) means the script made no check on it:
+  correct the call and rerun, or return the line, and never report that note
+  as checked.
 
 When a note needs something your sources do not hold after the steps the
 brief requires, do not invent it. Return it as a specific question.
