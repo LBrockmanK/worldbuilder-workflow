@@ -59,9 +59,16 @@ FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 SETEXT = re.compile(r'^ {0,3}(=+|-+)[ \t]*$')
 THEMATIC = re.compile(r'^ {0,3}([-*_])([ \t]*\1){2,}[ \t]*$')
 LIST_START = re.compile(r'^ {0,3}([-*+]|\d{1,9}[.)])([ \t]|$)')
-BULLET = re.compile(r'[-*+][ \t]+\S')
-BOLD_START = re.compile(r'(\*\*|__)(?=\S).*?\1')
-KEY = re.compile(r'([A-Za-z_][\w-]*):(?:[ \t]|$)')
+BULLET = re.compile(r'^ {0,3}[-*+][ \t]+\S')
+BOLD_START = re.compile(r'^ {0,3}(\*\*|__)(?=\S).*?\1')
+ENTRY_MARKER = re.compile(r'^ {0,3}(?:[-*+][ \t]+)?')
+# A top-level property line at column zero: a bare, double-quoted or
+# single-quoted key, or a plain key with spaces.
+KEY = re.compile(r'(?:([A-Za-z_][\w-]*)|"((?:[^"\\]|\\.)+)"'
+                 r'|\'((?:[^\']|\'\')+)\'|((?![-?:#\[\]{},&*!|>%@`\s"\'])'
+                 r'[^:#]*?))[ \t]*:(?:[ \t]|$)')
+LIST_ITEM_FENCE = re.compile(
+    r'^( *)(?:([-*+]|\d{1,9}[.)])([ \t]+))?(`{3,}|~{3,})')
 SEPARATORS = ' \t—–-:'
 NOT_ALNUM_BEFORE, NOT_ALNUM_AFTER = r'(?<![^\W_])', r'(?![^\W_])'
 MAX_UNWRAP = 8
@@ -100,11 +107,12 @@ def parse_properties(block_lines):
     for line in block_lines:
         m = KEY.match(line)
         if m:
-            chunks.append((m.group(1), [line]))
+            key = next(g for g in m.groups() if g is not None)
+            chunks.append((key, [line], m.end()))
         elif chunks:
             chunks[-1][1].append(line)
     front = {}
-    for key, chunk in chunks:
+    for key, chunk, after in chunks:
         value = _MISSING
         try:
             parsed = yaml.safe_load('\n'.join(chunk))
@@ -113,7 +121,7 @@ def parse_properties(block_lines):
         except Exception:
             pass
         if value is _MISSING:
-            value = chunk[0][len(key) + 1:].strip()
+            value = chunk[0][after:].strip()
             if len(value) >= 2 and value[0] == value[-1] and value[0] in '"\'':
                 value = value[1:-1]
         front[key] = value
@@ -132,15 +140,67 @@ def split_frontmatter(lines):
     return parse_properties(lines[1:end]), end
 
 
-def fence_open(line):
-    """The fence marker that `line` opens, or None. A backtick fence whose
-    info text holds a backtick is an inline code span, not a fence."""
-    m = FENCE.match(line)
+def fence_open(line, in_list=False):
+    """(marker, widest closing indent) of the fence that `line` opens, or
+    None. A fence may follow a list marker, and inside a list item it may be
+    indented further; its closing line may then be indented to match. A
+    backtick fence whose info text holds a backtick is an inline code span,
+    not a fence."""
+    m = LIST_ITEM_FENCE.match(line)
     if not m:
         return None
-    if m.group(1)[0] == '`' and '`' in line[m.end():]:
+    lead = len(m.group(1))
+    if lead > 3 and not in_list:
         return None
-    return m.group(1)
+    if m.group(4)[0] == '`' and '`' in line[m.end():]:
+        return None
+    if m.group(2) or lead > 3:
+        return m.group(4), m.start(4) + 3
+    return m.group(4), 3
+
+
+def comment_open(text):
+    """The index of the first `<!--` in `text` outside an inline code span,
+    or -1."""
+    runs = [m.span() for m in re.finditer(r'`+', text)]
+    spans, k = [], 0
+    while k < len(runs):
+        length = runs[k][1] - runs[k][0]
+        close = next((c for c in range(k + 1, len(runs))
+                      if runs[c][1] - runs[c][0] == length), None)
+        if close is None:
+            k += 1
+            continue
+        spans.append((runs[k][0], runs[close][1]))
+        k = close + 1
+    pos = text.find('<!--')
+    while pos >= 0:
+        if not any(a <= pos < b for a, b in spans):
+            return pos
+        pos = text.find('<!--', pos + 1)
+    return -1
+
+
+def fence_closes(line, fence):
+    """Whether `line` closes the open fence (marker, widest indent)."""
+    marker, widest = fence
+    stripped = line.lstrip(' ')
+    return (len(line) - len(stripped) <= widest
+            and stripped.startswith(marker[0] * len(marker))
+            and not stripped.strip().strip(marker[0]))
+
+
+def in_list_after(line, in_list, prev_blank):
+    """Whether the list item context goes on after non-blank `line`: a list
+    line starts or continues it; a heading, a thematic break or a text line
+    at column zero after a blank line ends it."""
+    if THEMATIC.match(line) or HEADING.match(line):
+        return False
+    if LIST_START.match(line):
+        return True
+    if prev_blank and not line.startswith((' ', '\t')):
+        return False
+    return in_list
 
 
 def scan(lines, start):
@@ -152,13 +212,11 @@ def scan(lines, start):
     n = len(lines)
     kind, vis = ['front'] * n, [None] * n
     fence, comment = None, False
+    in_list, prev_blank = False, False
     for i in range(start, n):
         line = lines[i]
         if fence is not None:
-            m = FENCE.match(line)
-            if (m and m.group(1)[0] == fence[0]
-                    and len(m.group(1)) >= len(fence)
-                    and not line.strip().strip(fence[0])):
+            if fence_closes(line, fence):
                 fence = None
                 kind[i] = 'fence'
             else:
@@ -173,13 +231,20 @@ def scan(lines, start):
             line = line[end + 3:]
             if not line.strip():
                 continue
-        opened = fence_open(line)
+        opened = fence_open(line, in_list)
         if opened:
             fence, kind[i] = opened, 'fence'
+            in_list = in_list_after(line, in_list, prev_blank)
+            prev_blank = False
             continue
+        if line.strip():
+            in_list = in_list_after(line, in_list, prev_blank)
+            prev_blank = False
+        else:
+            prev_blank = True
         text = line
         while True:
-            s = text.find('<!--')
+            s = comment_open(text)
             if s < 0:
                 break
             e = text.find('-->', s + 4)
@@ -193,7 +258,7 @@ def scan(lines, start):
             kind[i], vis[i] = 'text', text
     heads, para, para_ok = [], None, False
     for i in range(start, n):
-        if kind[i] in ('fence', 'code'):
+        if kind[i] in ('fence', 'code', 'comment'):
             para = None
             continue
         if kind[i] != 'text':
@@ -202,14 +267,17 @@ def scan(lines, start):
         if not text.strip():
             para = None
             continue
-        h = HEADING.match(text)
+        # a block starts only where the original line itself starts it:
+        # removing a comment never makes a heading or an underline
+        h = HEADING.match(text) if HEADING.match(lines[i]) else None
         if h:
             title = re.sub(r'(^|[ \t]+)#+[ \t]*$', '', h.group(2) or '').strip()
             heads.append((i, len(h.group(1)), title, i))
             kind[i] = 'head'
             para = None
             continue
-        if para is not None and para_ok and SETEXT.match(text):
+        if (para is not None and para_ok and SETEXT.match(text)
+                and SETEXT.match(lines[i])):
             title = ' '.join(vis[j].strip() for j in range(para, i)
                              if kind[j] == 'text')
             level = 1 if text.strip()[0] == '=' else 2
@@ -222,11 +290,16 @@ def scan(lines, start):
         if THEMATIC.match(text):
             para = None
             continue
-        if para is None:
+        listed = LIST_START.match(text)
+        interrupts = listed and re.match(r' *([-*+]|1[.)])', text)
+        if para is None or interrupts:
+            # a list line interrupts a paragraph; an indented line outside a
+            # paragraph is code and starts none
+            if (para is None and not listed
+                    and text.startswith(('    ', '\t'))):
+                continue
             para = i
-            para_ok = not (LIST_START.match(text) or text.startswith('>')
-                           or text.startswith('    ')
-                           or text.startswith('\t'))
+            para_ok = not (listed or text.startswith('>'))
     return kind, vis, heads
 
 
@@ -327,7 +400,7 @@ def entry_text(note, entry):
     if note.kind[first] == 'head':
         title, after = note.head_at[first][2], ''
     else:
-        body = re.sub(r'^[-*+][ \t]+', '', note.vis[first])
+        body = ENTRY_MARKER.sub('', note.vis[first], count=1)
         b = re.match(r'(\*\*|__)(.*?)\1(.*)$', body)
         if b and b.group(2).strip():
             title, after = b.group(2), b.group(3)
@@ -593,13 +666,26 @@ def load_names(root):
                     f'"## {NAMES_SECTION}"')
     names, seen = [], set()
     for s in found:
+        in_list, prev_blank = False, False
         for i in range(s.first, s.end):
             if doc.kind[i] != 'text':
                 continue
-            m = re.match(r'[ \t]*[-*+][ \t]+(\S.*?)\s*$', doc.vis[i])
-            if m and m.group(1).casefold() not in seen:
-                seen.add(m.group(1).casefold())
-                names.append(m.group(1))
+            text = doc.vis[i].expandtabs(4)
+            if not text.strip():
+                prev_blank = True
+                continue
+            if THEMATIC.match(text):
+                in_list, prev_blank = False, False
+                continue
+            m = re.match(r'( *)[-*+][ \t]+(\S.*?)\s*$', text)
+            if m and (len(m.group(1)) <= 3 or in_list):
+                in_list = True
+                if m.group(2).casefold() not in seen:
+                    seen.add(m.group(2).casefold())
+                    names.append(m.group(2))
+            elif prev_blank and not text.startswith(' '):
+                in_list = False
+            prev_blank = False
     if not names:
         return [], f'the section "## {NAMES_SECTION}" lists no name'
     return names, None

@@ -962,10 +962,15 @@ class FixWaveOne(CheckerCase):
     # finding 17: argument errors
     def test_a_missing_waiver_argument_is_an_error_line(self):
         path = self.note('Alice', character())
-        code, lines = self.run_script([path], '--waive')
-        self.assertEqual(code, 2)
+        r = subprocess.run([sys.executable, SCRIPT, '--world-root',
+                            self.root, path, '--waive'],
+                           capture_output=True, text=True, encoding='utf-8',
+                           timeout=60)
+        lines = r.stdout.splitlines()
+        self.assertEqual(r.returncode, 2)
         self.assertEqual(len(lines), 1, lines)
         self.assertTrue(lines[0].startswith('ERROR '), lines)
+        self.assertIn('expected one argument', lines[0])
 
     def test_a_missing_world_root_argument_is_an_error_line(self):
         r = subprocess.run([sys.executable, SCRIPT, 'x.md'],
@@ -1016,12 +1021,167 @@ class FixWaveOne(CheckerCase):
 
     # finding 21: one mapping supplies the waiver names
     def test_the_waiver_names_come_from_one_mapping(self):
+        saved = sys.path[:]
         sys.path.insert(0, os.path.join(ROOT, 'scripts'))
         try:
             import check_notes
         finally:
-            sys.path.pop(0)
+            sys.path[:] = saved
         self.assertEqual(tuple(check_notes.WAIVER_TYPE), check_notes.WAIVERS)
+
+    def test_the_waiver_test_leaves_sys_path_as_it_found_it(self):
+        before = sys.path[:]
+        self.test_the_waiver_names_come_from_one_mapping()
+        self.assertEqual(sys.path, before)
+
+
+FOUNDATION = '# F\n\n## Forbidden player names\n\n{body}'
+DESIGN_FACTION = ('---\ntype: faction\n---\n\n## Design Notes\n\n{design}\n'
+                  '## Collective Behavior\n\n{rest}')
+
+
+class FixWaveTwo(CheckerCase):
+    def foundation(self, body):
+        self.write('project/foundation.md', FOUNDATION.format(body=body))
+
+    # R5.F1
+    def test_a_comment_opener_in_a_code_span_hides_no_heading(self):
+        self.names('Ann')
+        text = DESIGN_FACTION.format(design='Use `<!--` to mark edits.\n',
+                                     rest='Ann visited.\n')
+        code, lines = self.check('Clan', text)
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    # R5.F2
+    def test_removing_a_comment_never_makes_a_heading(self):
+        self.names('Ann')
+        text = faction('\n<!-- TODO --> ## Design Notes\n\nAnn visited.\n')
+        code, lines = self.check('Clan', text)
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    def test_a_comment_in_front_of_a_heading_gives_no_section(self):
+        sections = '## What Happens\n\n<!-- x --> ## Scene Effects\n\n- Mood.\n'
+        code, lines = self.check('Fest', event(sections))
+        self.assertFails(lines, 'section Scene Effects is missing')
+
+    def test_a_comment_closing_line_makes_no_heading(self):
+        self.names('Ann')
+        text = faction('\n<!--\nx\n--> ## Design Notes\n\nAnn visited.\n')
+        code, lines = self.check('Clan', text)
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    # R5.F3
+    def test_a_comment_block_ends_the_paragraph_before_a_setext_heading(self):
+        self.names('Ann')
+        text = ('---\ntype: faction\n---\n\n## Design Notes\n\n- Draft.\n'
+                '<!-- TODO -->\nCollective Behavior\n---\n\nAnn visited.\n')
+        code, lines = self.check('Clan', text)
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    def test_a_comment_block_between_title_and_underline_is_no_heading(self):
+        sections = 'Scene Effects\n<!-- c -->\n---\n\nText.\n'
+        code, lines = self.check('Fest', event(sections))
+        self.assertFails(lines, 'section Scene Effects is missing')
+
+    # R5.F4
+    def test_a_fence_after_a_list_marker_opens_a_fence(self):
+        self.names('Ann')
+        text = DESIGN_FACTION.format(
+            design='- ```\n  example\n  ```\n', rest='Ann visited.\n')
+        code, lines = self.check('Clan', text)
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    def test_a_fence_after_a_list_marker_in_the_name_list(self):
+        self.foundation('- ```\n  - Bob\n  ```\n- Ann\n')
+        code, lines = self.check('Fest', event().replace('- Mood.',
+                                                         '- Ann came.'))
+        self.assertFails(lines, 'forbidden player name "Ann"')
+        code, lines = self.check('Fest2', event().replace('- Mood.',
+                                                          '- Bob came.'))
+        self.assertClean(code, lines)
+
+    # R5.F5
+    def test_a_list_interrupts_the_paragraph_in_the_name_list(self):
+        self.foundation('Names to avoid:\n- Ann\n---\n')
+        code, lines = self.check('Fest', event().replace('- Mood.',
+                                                         '- Ann came.'))
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    def test_an_indented_code_block_is_no_paragraph_for_a_setext_heading(self):
+        self.names('Ann')
+        text = ('---\ntype: faction\n---\n\n## Design Notes\n\n    code\n'
+                'Collective Behavior\n---\n\nAnn visited.\n')
+        code, lines = self.check('Clan', text)
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    # R5.F6
+    def test_an_unrelated_quoted_key_is_its_own_property(self):
+        text = ('---\ntype: event # event\n"created": 2026-02-29\n---\n\n'
+                '## Design Notes\n\nNotes.\n')
+        code, lines = self.check('Fest', text)
+        self.assertFails(lines, 'section Scene Effects is missing')
+
+    def test_a_failed_key_does_not_turn_an_empty_list_into_text(self):
+        text = ('---\ntype: concept\nlayer: surface\naliases: []\n'
+                'created on: 2026-02-29\ndescription: "x"\n---\n\n'
+                '## Design Notes\n\nNotes.\n')
+        code, lines = self.check('Idea', text)
+        self.assertFails(lines, 'property aliases is empty')
+
+    # R5.F7
+    def test_an_indented_plus_bullet_is_an_entry(self):
+        code, lines = self.check('Alice', character(body='  + Tall.'))
+        self.assertClean(code, lines)
+
+    def test_an_indented_bold_introduction_counts(self):
+        for seeds in ('  __Introduction__ — Text.',
+                      '  + Introduction — Text.'):
+            code, lines = self.check('Alice', character(seeds=seeds))
+            self.assertClean(code, lines)
+
+    def test_an_indented_marker_ends_a_title_only_introduction(self):
+        seeds = '**Introduction**\n\n  + Other — Text.'
+        code, lines = self.check('Alice', character(seeds=seeds))
+        self.assertFails(lines, 'no Introduction entry')
+
+    # R5.F13
+    def test_a_separator_line_is_no_name(self):
+        self.foundation('- - -\n')
+        code, lines = self.check('Fest', event())
+        self.assertTrue(any('lists no name' in l for l in lines), lines)
+
+    def test_an_indented_code_example_is_no_name(self):
+        self.foundation('    - Ann\n')
+        code, lines = self.check('Fest', event().replace('- Mood.',
+                                                          '- Ann came.'))
+        self.assertTrue(any('lists no name' in l for l in lines), lines)
+        self.assertClean(code, lines)
+
+    def test_code_inside_a_list_item_is_no_name(self):
+        self.foundation('- Bob\n    ```\n    - Ann\n    ```\n')
+        code, lines = self.check('Fest', event().replace('- Mood.',
+                                                          '- Ann came.'))
+        self.assertClean(code, lines)
+        code, lines = self.check('Fest2', event().replace('- Mood.',
+                                                          '- Bob came.'))
+        self.assertFails(lines, 'forbidden player name "Bob"')
+
+    def test_a_nested_bullet_in_a_list_item_is_a_name(self):
+        self.foundation('- Bob\n    - Ann\n')
+        code, lines = self.check('Fest', event().replace('- Mood.',
+                                                         '- Ann came.'))
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    # R5.F15
+    def test_a_trailing_waiver_option_without_value_is_the_waiver_error(self):
+        path = self.note('Alice', character())
+        cmd = [sys.executable, SCRIPT, '--world-root', self.root, path,
+               '--waive']
+        r = subprocess.run(cmd, capture_output=True, text=True,
+                           encoding='utf-8', timeout=60)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('--waive', r.stdout)
+        self.assertIn('expected one argument', r.stdout)
 
 
 if __name__ == '__main__':
