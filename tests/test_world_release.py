@@ -3607,6 +3607,204 @@ def test_a_world_with_no_style_reference_is_unchanged(world):
     assert "style_reference" not in {e["kind"] for e in manifest["bundledAssets"]}
 
 
+# ------------------------------------------------------------------ the picture kinds of criterion 5
+#
+# Evidence (2026-12-22): the newest platform exports of Aegis Academy (20261209T194709) and Voruun (20261208T1745)
+# hold manifest kinds character_sprite, location, main_menu_background and main_menu_thumbnail only, and no
+# style_reference, cutouts, mood referenceImage, persona, quick slot or second location set. So only two of the
+# kinds criterion 5 lists are established, both by docs/target-system.md:
+#   style references:    field artStyle.<portion>.style_reference, manifest kind `style_reference` (Art Style fields)
+#   version sprite sets: a sprite set with `versionOf` and its own baseImage and expressions, which are sprite
+#                        pictures (the sprite sets table); the Aegis Academy export holds 60 such sets
+# Sprite cut-outs and mood reference images have a field in the target document but no manifest kind; persona,
+# quick-slot and location-set pictures have neither. Nothing is built for those kinds.
+
+def add_version_set(world, content="club"):
+    p = world / content / "world.json"
+    w = json.loads(p.read_text(encoding="utf-8"))
+    png(world / "art/v/aoife_full.png", (50, 60, 70, 255))
+    png(world / "art/v/aoife_full_happy.png", (51, 61, 71, 255))
+    w["characters"][0]["spriteSets"].append(
+        {"name": "default--full", "versionOf": "default", "baseImage": "art/v/aoife_full.png",
+         "expressions": {"neutral": "art/v/aoife_full.png", "happy": "art/v/aoife_full_happy.png"}})
+    p.write_text(json.dumps(w, indent=2), encoding="utf-8")
+
+
+def established_kinds_world(world):
+    add_style_references(world)
+    add_version_set(world)
+    git(world, "add", "club")
+    git(world, "commit", "-q", "-m", "style and version set")
+
+
+def test_a_packed_build_packs_a_style_reference_and_a_version_set_and_every_reference_resolves(world):
+    established_kinds_world(world)
+    out = wr.build_release(world, "club", "packed", "v1")
+    manifest, w, _, files = read_archive(out)
+    by_id = {e["id"]: e for e in manifest["bundledAssets"]}
+    version = next(s for s in w["characters"][0]["spriteSets"] if s["name"] == "default--full")
+    assert version["versionOf"] == "default"
+    for ref in (version["baseImage"], version["expressions"]["happy"], w["artStyle"]["sprite"]["style_reference"]):
+        assert ref.startswith(wr.PREFIX) and ref[len(wr.PREFIX):] in by_id
+        assert files[by_id[ref[len(wr.PREFIX):]]["path"]][:4] == b"RIFF"
+    assert by_id[version["expressions"]["happy"][len(wr.PREFIX):]]["kind"] == "character_sprite"
+    assert by_id[w["artStyle"]["sprite"]["style_reference"][len(wr.PREFIX):]]["kind"] == "style_reference"
+    assert manifest["missingAssets"] == 0
+    assert wr.check_release_archive(out, "packed", BASE) == []
+
+
+def test_a_linked_build_links_the_version_set_and_packs_the_style_reference(world, hub):
+    established_kinds_world(world)
+    published_world(world, hub)
+    out = wr.build_release(world, "club", "linked", "v1")
+    manifest, w, _, _ = read_archive(out)
+    version = next(s for s in w["characters"][0]["spriteSets"] if s["name"] == "default--full")
+    assert version["expressions"]["happy"] == BASE + "sprites/aoife/default--full/happy.png"
+    assert version["baseImage"] == BASE + "sprites/aoife/default--full/neutral.png"
+    assert [e["kind"] for e in manifest["bundledAssets"]] == ["style_reference"] * 3
+    assert all(w["artStyle"][p]["style_reference"].startswith(wr.PREFIX) for p in STYLE_PORTIONS)
+    assert wr.check_release_archive(out, "linked", BASE) == []
+
+
+def test_a_picture_path_in_an_unknown_field_is_refused_by_name_in_both_builds(world, hub):
+    p = world / "club" / "world.json"
+    w = json.loads(p.read_text(encoding="utf-8"))
+    w["personas"] = [{"name": "Wanderer", "portrait": "art/n/aoife.png"}]   # a field no export or document shows
+    p.write_text(json.dumps(w, indent=2), encoding="utf-8")
+    with pytest.raises(wr.ReleaseError, match=r"personas\.0\.portrait"):
+        wr.build_release(world, "club", "packed", "v1")
+    with pytest.raises(wr.ReleaseError, match=r"personas\.0\.portrait"):
+        wr.picture_slots(wr.load_world(world, wr.load_settings(world), "club"), world)
+
+
+def test_text_that_mentions_a_picture_file_name_is_shipped_unchanged_in_both_builds(world, hub):
+    sentence = "The file art/n/aoife.png is her portrait, and art/menu_bg.png is the menu."
+    p = world / "club" / "world.json"
+    w = json.loads(p.read_text(encoding="utf-8"))
+    w["introText"] = sentence
+    p.write_text(json.dumps(w, indent=2), encoding="utf-8")
+    git(world, "add", "club")
+    git(world, "commit", "-q", "-m", "intro")
+    published_world(world, hub)
+    for mode in ("packed", "linked"):
+        out = wr.build_release(world, "club", mode, "v1")
+        _, shipped, _, _ = read_archive(out)
+        assert shipped["introText"] == sentence
+        assert wr.check_release_archive(out, mode, BASE) == []
+
+
+def test_a_mood_reference_image_in_the_link_form_is_shipped_unchanged(world, hub):
+    p = world / "club" / "world.json"
+    w = json.loads(p.read_text(encoding="utf-8"))
+    w["moods"] = [{"name": "aoife_theme", "category": "character_theme", "referenceImage": "character:Aoife"}]
+    p.write_text(json.dumps(w, indent=2), encoding="utf-8")
+    git(world, "add", "club")
+    git(world, "commit", "-q", "-m", "mood")
+    published_world(world, hub)
+    for mode in ("packed", "linked"):
+        _, shipped, _, _ = read_archive(wr.build_release(world, "club", mode, "v1"))
+        assert shipped["moods"][0]["referenceImage"] == "character:Aoife"
+
+
+# ------------------------------------------------------------------ the size limit of a packed build
+
+def packed_size(world, tag):
+    return wr.build_release(world, "club", "packed", tag).stat().st_size
+
+
+def test_the_limit_is_ten_billion_bytes_in_one_constant():
+    assert wr.PACKED_SIZE_LIMIT == 10_000_000_000
+
+
+def test_a_packed_build_over_the_limit_is_refused_before_anything_is_written(world, monkeypatch):
+    monkeypatch.setattr(wr, "PACKED_SIZE_LIMIT", 2_000)
+    written = []
+    real = wr.write_archive
+    monkeypatch.setattr(wr, "write_archive", lambda *a, **k: written.append(a) or real(*a, **k))
+    with pytest.raises(wr.ReleaseError) as caught:
+        wr.build_release(world, "club", "packed", "v1")
+    message = str(caught.value)
+    assert not written
+    assert "2,000" in message and "--pictures linked" in message and "MB" in message
+    assert not list((world / "exports" / "releases" / "v1").glob("*.sbworld"))
+    assert not list((world / "exports" / "releases" / "v1").glob("*.record.json"))
+
+
+def test_an_archive_over_the_limit_after_writing_is_removed_and_refused(world, monkeypatch):
+    size = packed_size(world, "v1")
+    # the staged members add up to less than the archive file (zip headers), so a limit one byte under the file
+    # size passes the check before writing and fails the one after it
+    monkeypatch.setattr(wr, "PACKED_SIZE_LIMIT", size - 1)
+    with pytest.raises(wr.ReleaseError) as caught:
+        wr.build_release(world, "club", "packed", "v2")
+    message = str(caught.value)
+    assert f"{size:,}" in message and f"{size - 1:,}" in message and "--pictures linked" in message
+    assert not list((world / "exports" / "releases" / "v2").glob("*"))
+
+
+def test_a_build_of_exactly_the_limit_passes(world, monkeypatch):
+    size = packed_size(world, "v1")
+    monkeypatch.setattr(wr, "PACKED_SIZE_LIMIT", size)
+    out = wr.build_release(world, "club", "packed", "v2")
+    assert out.stat().st_size == size
+
+
+def test_a_linked_build_of_the_same_world_is_not_refused(world, hub, monkeypatch):
+    published_world(world, hub)
+    monkeypatch.setattr(wr, "PACKED_SIZE_LIMIT", 2_000)
+    with pytest.raises(wr.ReleaseError, match="--pictures linked"):
+        wr.build_release(world, "club", "packed", "v1")
+    out = wr.build_release(world, "club", "linked", "v1")
+    assert out.is_file()
+
+
+# ------------------------------------------------------------------ the fan-work notice of the dataset card
+
+FAN_NOTICE = ("This is an unofficial fan work of {p}. It is not affiliated with the rights holders of {p}. "
+              "Its characters belong to their owners.")
+
+
+def write_config(world, release):
+    (world / "config.json").write_text(json.dumps({"release": release}), encoding="utf-8")
+
+
+def card_text(world):
+    settings = wr.load_settings(world)
+    card, _ = wr.load_card(world, settings)
+    return wr.render_readme(settings, card, [])
+
+
+def test_a_world_with_fan_work_of_gets_the_notice_in_its_card(world):
+    write_config(world, {"fan_work_of": "Example Quest"})
+    assert FAN_NOTICE.format(p="Example Quest") in card_text(world)
+    assert wr.fan_work_notice("Example Quest") == FAN_NOTICE.format(p="Example Quest")
+
+
+def test_a_world_without_the_setting_gets_no_notice(world):
+    assert "fan work" not in card_text(world)
+    write_config(world, {})
+    assert "fan work" not in card_text(world)
+
+
+def test_an_unknown_key_in_the_release_block_is_refused_by_name(world):
+    write_config(world, {"fan_work": "Example Quest"})
+    with pytest.raises(wr.ReleaseError, match="fan_work"):
+        card_text(world)
+
+
+@pytest.mark.parametrize("bad", ["", "   ", "Two\nlines", "Two\rlines", None, 5, ["Example Quest"]])
+def test_an_empty_or_multi_line_fan_work_of_is_refused(world, bad):
+    write_config(world, {"fan_work_of": bad})
+    with pytest.raises(wr.ReleaseError, match="fan_work_of"):
+        card_text(world)
+
+
+def test_a_release_block_that_is_not_an_object_is_refused(world):
+    write_config(world, ["fan_work_of"])
+    with pytest.raises(wr.ReleaseError, match="release"):
+        card_text(world)
+
+
 # ---- the archive writer (moved from the archive tool; the release command is the only builder of the format)
 
 W1, W2, W3 = ("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222",

@@ -238,3 +238,32 @@ def test_prune_apply_removes_its_lock_when_done(tmp_path):
     assert not (fx / "manifest.json.prune-lock").exists()
 
 
+def test_prune_in_place_keeps_a_style_reference_asset_and_removes_an_unreferenced_one(tmp_path):
+    # Layout shape: what `extract` writes. Manifest kind `style_reference` and the field
+    # `artStyle.<portion>.style_reference` are shown by docs/target-system.md (the Art Style fields).
+    style_id, loose_id = A1, A2
+    fx = tmp_path / "fx"
+    (fx / "assets").mkdir(parents=True)
+    for aid in (style_id, loose_id):
+        (fx / "assets" / f"{aid}.webp").write_bytes(b"webp-" + aid.encode())
+    world = {"characters": [], "moods": [],
+             "artStyle": {"sprite": {"style_prefix": "x", "style_reference": f"asset://sandboxWorldAssets/{style_id}"}}}
+    manifest = {
+        "format": "sandbox-world", "worldName": "T", "exportedAt": "2026-12-22T10:00:00.000Z",
+        "counts": {"characters": 0, "moods": 0, "bundledAudio": 0, "bundledAssets": 2}, "bundledMusic": [],
+        "bundledAssets": [{"id": style_id, "path": f"assets/{style_id}.webp", "mime": "image/webp", "kind": "style_reference"},
+                          {"id": loose_id, "path": f"assets/{loose_id}.webp", "mime": "image/webp", "kind": "character_sprite"}],
+        "missingAssets": 0}
+    (fx / "world.json").write_text(json.dumps(world, indent=2), encoding="utf-8", newline="\n")
+    (fx / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8", newline="\n")
+
+    assert tool.main(prune_args(fx, "--apply", "--in-place")) == 0
+
+    kept = json.loads((fx / "manifest.json").read_text(encoding="utf-8"))
+    assert [(a["id"], a["kind"]) for a in kept["bundledAssets"]] == [(style_id, "style_reference")]
+    assert (fx / "assets" / f"{style_id}.webp").is_file()
+    assert not (fx / "assets" / f"{loose_id}.webp").exists()
+    after = json.loads((fx / "world.json").read_text(encoding="utf-8"))
+    assert after["artStyle"]["sprite"]["style_reference"] == f"asset://sandboxWorldAssets/{style_id}"
+
+

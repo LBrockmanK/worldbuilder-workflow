@@ -103,6 +103,10 @@ After the picture fields are rewritten, `build` asserts that the shipped file di
 
 **A field that already holds an asset reference** is left unchanged, and the manifest's `missingAssets` counts each such reference that has no packed file.
 
+**The size limit.** A packed build larger than 10,000,000,000 bytes is refused, with the size, the limit and the advice to build with `--pictures linked`. The command refuses before it writes when the staged members already add up to more than the limit, and removes an archive that came out larger than the limit. A file of exactly the limit passes. A linked build is not limited.
+
+**A fan work.** A world whose `config.json` holds `"release": {"fan_work_of": "<property>"}` gets this notice on its card, after the longer description: "This is an unofficial fan work of <property>. It is not affiliated with the rights holders of <property>. Its characters belong to their owners." The value is one non-empty line. The `release` block takes no other key, and `readme` and `publish` refuse one, naming it. A world without the setting gets no notice.
+
 ---
 
 ## Limits
