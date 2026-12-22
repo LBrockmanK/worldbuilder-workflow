@@ -326,15 +326,6 @@ class Checks(unittest.TestCase):
         self.assertEqual(run(w, event_keys=False)[7].status, "FAIL")
         self.assertEqual(run(clean_world_json(), event_keys=False)[7].status, "PASS")
 
-    def test_trigger_day_beyond_twice_the_year_fails(self):
-        w = clean_world_json()
-        w["storyTriggers"][0]["triggerOnDay"] = 112
-        self.assertEqual(run(w)[5].status, "PASS")  # 4 seasons x 14 = 56, twice is 112
-        w["storyTriggers"][0]["triggerOnDay"] = 113
-        c = run(w)[5]
-        self.assertEqual(c.status, "FAIL")
-        self.assertIn("evt_market", c.lines[0])
-
     def test_world_declaring_no_three_segments_fails(self):
         c = {x.number: x for x in audit_world.script_checks(clean_world_json(), {})}[5]
         self.assertEqual(c.status, "FAIL")
@@ -372,6 +363,199 @@ class Checks(unittest.TestCase):
         self.assertEqual({c.number: c for c in audit_world.script_checks(w, config)}[5].status, "FAIL")
         self.assertEqual(audit_world.declared_segments(config, "g"), own)
         self.assertEqual(audit_world.declared_segments(config, "h"), SEGMENTS)
+
+
+def day_run(day, limit=None, key="trigger_day_limit_years"):
+    """Check 5 of the clean world (a year of 56 days) with one event on `day` and, when `limit` is given, that setting."""
+    w = clean_world_json()
+    w["storyTriggers"][0]["triggerOnDay"] = day
+    cfg = {"audit": {key: limit}} if limit is not None else {}
+    return run(w, cfg)[5]
+
+
+INVALID_LIMITS = (0, -1, 2.5, "3", True, False, "", [])
+
+
+class TriggerDayLimit(unittest.TestCase):
+    def test_with_no_setting_the_limit_is_three_years(self):
+        self.assertEqual(day_run(1).status, "PASS")
+        self.assertEqual(day_run(168).status, "PASS")
+        c = day_run(169)
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("evt_market", c.lines[0])
+        self.assertIn("triggerOnDay", c.lines[0])
+        self.assertIn("169", c.lines[0])
+        self.assertIn("168", c.lines[0])
+        self.assertIn("3 years", c.lines[0])
+
+    def test_a_world_sets_its_own_limit_in_years(self):
+        self.assertEqual(day_run(56, 1).status, "PASS")
+        c = day_run(57, 1)
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("56", c.lines[0])
+        self.assertIn("1 year", c.lines[0])
+        self.assertEqual(day_run(560, 10).status, "PASS")
+        self.assertEqual(day_run(561, 10).status, "FAIL")
+
+    def test_day_zero_and_a_negative_day_fail_in_every_world(self):
+        for day in (0, -1):
+            for limit in (None, 1, 10):
+                c = day_run(day, limit)
+                self.assertEqual(c.status, "FAIL", (day, limit))
+                self.assertIn("triggerOnDay", c.lines[0])
+                self.assertIn("below 1", c.lines[0])
+
+    def test_a_day_that_is_not_a_whole_number_still_fails(self):
+        for day in ("3", 3.5, True, None):
+            c = day_run(day)
+            self.assertEqual(c.status, "FAIL", day)
+            self.assertIn("not a whole number", c.lines[0])
+
+    def test_an_invalid_setting_fails_naming_the_setting_and_never_falls_back(self):
+        for bad in INVALID_LIMITS:
+            w = clean_world_json()
+            w["storyTriggers"][0]["triggerOnDay"] = 1000  # would fail at the default limit of 3 years; no comparison runs
+            c = run(w, {"audit": {"trigger_day_limit_years": bad}})[5]
+            self.assertEqual(c.status, "FAIL", bad)
+            self.assertEqual(len(c.lines), 1, (bad, c.lines))
+            self.assertIn("audit.trigger_day_limit_years", c.lines[0])
+            self.assertIn(repr(bad), c.lines[0])
+            self.assertIn("whole number of 1 or more", c.lines[0])
+
+    def test_an_invalid_setting_leaves_the_day_tests_running(self):
+        for bad in INVALID_LIMITS:
+            c = run_with_day(0, bad)
+            self.assertEqual(c.status, "FAIL", bad)
+            self.assertTrue(any("below 1" in l for l in c.lines), (bad, c.lines))
+            self.assertTrue(any("audit.trigger_day_limit_years" in l for l in c.lines), (bad, c.lines))
+            c = run_with_day("x", bad)
+            self.assertTrue(any("not a whole number" in l for l in c.lines), (bad, c.lines))
+
+
+def run_with_day(day, limit):
+    w = clean_world_json()
+    w["storyTriggers"][0]["triggerOnDay"] = day
+    return run(w, {"audit": {"trigger_day_limit_years": limit}})[5]
+
+
+def influence_run(value=None, present=True):
+    w = clean_world_json()
+    if present:
+        w["characters"][0]["startingInfluence"] = value
+    return run(w)[8]
+
+
+class StartingInfluence(unittest.TestCase):
+    def test_absent_and_in_range_values_pass(self):
+        self.assertEqual(influence_run(present=False).status, "PASS")
+        for v in (-50, 0, 100, 37):
+            self.assertEqual(influence_run(v).status, "PASS", v)
+
+    def test_a_whole_number_outside_the_range_fails_naming_the_character_field_and_range(self):
+        for v in (-51, 101):
+            c = influence_run(v)
+            self.assertEqual(c.status, "FAIL", v)
+            self.assertIn("characters[Aa].startingInfluence", c.lines[0])
+            self.assertIn(str(v), c.lines[0])
+            self.assertIn("outside -50 to 100", c.lines[0])
+
+    def test_a_value_that_is_not_a_whole_number_fails(self):
+        for v in ("Auto", 2.5, True, False, "", None):
+            c = influence_run(v)
+            self.assertEqual(c.status, "FAIL", v)
+            self.assertIn("characters[Aa].startingInfluence", c.lines[0])
+            self.assertIn(repr(v), c.lines[0])
+            self.assertIn("not a whole number", c.lines[0])
+
+    def test_a_waiver_of_check_eight_turns_the_failure_into_a_waived_check(self):
+        w = clean_world_json()
+        w["characters"][0]["startingInfluence"] = 101
+        cfg = {"audit": {"waived_checks": [{"check": 8, "reason": "The platform reads this influence as it stands."}]}}
+        c = run(w, cfg)[8]
+        self.assertEqual(c.status, "WAIVED")
+        self.assertTrue(c.lines)
+        self.assertEqual(audit_world.failures(audit_world.script_checks(w, {"segments": SEGMENTS, **cfg})), [])
+
+
+def year_run(**fields):
+    w = clean_world_json()
+    w["calendarConfig"].update(fields)
+    return run(w)[5]
+
+
+class YearFields(unittest.TestCase):
+    def test_neither_one_alone_or_two_equal_fields_pass(self):
+        for fields in ({}, {"baseYear": 1400}, {"startingYear": 1400}, {"baseYear": 1400, "startingYear": 1400}):
+            self.assertEqual(year_run(**fields).status, "PASS", fields)
+
+    def test_a_present_field_that_is_not_a_whole_number_fails_naming_the_field(self):
+        for name in ("baseYear", "startingYear"):
+            for bad in (2.5, "1400", True, False, None, ""):
+                c = year_run(**{name: bad})
+                self.assertEqual(c.status, "FAIL", (name, bad))
+                self.assertIn(f"calendarConfig.{name}", c.lines[0])
+                self.assertIn(repr(bad), c.lines[0])
+                self.assertIn("not a whole number", c.lines[0])
+
+    def test_two_whole_numbers_that_differ_fail_naming_both_fields(self):
+        c = year_run(baseYear=1400, startingYear=3025)
+        self.assertEqual(c.status, "FAIL")
+        self.assertEqual(len(c.lines), 1)
+        self.assertIn("calendarConfig.baseYear", c.lines[0])
+        self.assertIn("calendarConfig.startingYear", c.lines[0])
+        self.assertIn("1400", c.lines[0])
+        self.assertIn("3025", c.lines[0])
+        self.assertIn("differ", c.lines[0])
+
+
+class Routes(unittest.TestCase):
+    """A new failure stops every route the audit script's checks run on."""
+
+    def faulty(self):
+        w = clean_world_json()
+        w["characters"][0]["startingInfluence"] = 101
+        return w
+
+    def test_the_script_command_exits_with_status_one(self):
+        import subprocess, sys
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "world.json").write_text(json.dumps(self.faulty()), encoding="utf-8")
+            (Path(d) / "config.json").write_text(json.dumps({"segments": SEGMENTS}), encoding="utf-8")
+            p = subprocess.run([sys.executable, "-I", str(Path(audit_world.__file__)), "script", "--file", str(Path(d) / "world.json")],
+                               capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("FAIL 8", p.stdout)
+        self.assertIn("startingInfluence", p.stdout)
+
+    def test_the_build_check_reports_the_audit_as_failed(self):
+        import build_world
+        lines, ok = build_world.audit_lines(self.faulty(), {"segments": SEGMENTS})
+        self.assertFalse(ok)
+        self.assertTrue(any(l.startswith("FAIL 8") for l in lines), lines)
+
+    def test_the_release_audit_gate_refuses_the_build(self):
+        import world_release
+        with tempfile.TemporaryDirectory() as d:
+            data = json.dumps(self.faulty()).encode("utf-8")
+            with self.assertRaises(world_release.ReleaseError) as cm:
+                world_release.audit_gate(Path(d), data, {"segments": SEGMENTS}, "g", "label", self.at())
+        self.assertIn("check 8", str(cm.exception))
+        self.assertIn("startingInfluence", str(cm.exception))
+
+    def test_the_release_audit_of_the_shipped_file_without_the_event_keys_refuses_it_too(self):
+        import world_release
+        w = self.faulty()
+        for t in w["storyTriggers"]:
+            t.pop("kind", None)  # the build strips the audit-only event keys
+        with tempfile.TemporaryDirectory() as d:
+            data = json.dumps(w).encode("utf-8")
+            with self.assertRaises(world_release.ReleaseError) as cm:
+                world_release.audit_shipped(Path(d), data, {"segments": SEGMENTS}, "g", "label", self.at())
+        self.assertIn("check 8", str(cm.exception))
+        self.assertNotIn("kind", str(cm.exception))
+
+    def at(self):
+        return datetime(2026, 10, 21, 12, 0, 1, tzinfo=timezone.utc)
 
 
 class Waivers(unittest.TestCase):
