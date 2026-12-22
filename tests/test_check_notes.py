@@ -928,21 +928,23 @@ class FixWaveOne(CheckerCase):
         self.assertFails(lines, 'up', 'not a link')
 
     # finding 15: the names list reads structure
-    def test_a_fenced_bullet_in_the_names_section_makes_no_list(self):
+    # fail-closed (fix wave 3): a bullet the structural reader drops is
+    # still a name, because the raw section scan keeps it
+    def test_a_fenced_bullet_in_the_names_section_is_still_a_name(self):
         self.write('project/foundation.md',
                    '# F\n\n## Forbidden player names\n\n```\n- Ann\n```\n')
         code, lines = self.check('Fest', event().replace('- Mood.', '- Ann.'))
-        self.assertClean(code, lines)
-        self.assertTrue(any('player-name check not made' in l
-                            for l in lines))
+        self.assertFails(lines, 'forbidden player name "Ann"')
+        self.assertFalse(any('player-name check not made' in l
+                             for l in lines))
 
-    def test_a_commented_bullet_in_the_names_section_makes_no_list(self):
+    def test_a_commented_bullet_in_the_names_section_is_still_a_name(self):
         self.write('project/foundation.md',
                    '# F\n\n## Forbidden player names\n\n<!--\n- Ann\n-->\n')
         code, lines = self.check('Fest', event().replace('- Mood.', '- Ann.'))
-        self.assertClean(code, lines)
-        self.assertTrue(any('player-name check not made' in l
-                            for l in lines))
+        self.assertFails(lines, 'forbidden player name "Ann"')
+        self.assertFalse(any('player-name check not made' in l
+                             for l in lines))
 
     # finding 16: skipped notes
     def test_a_mistyped_type_is_skipped_and_counted_apart(self):
@@ -960,18 +962,6 @@ class FixWaveOne(CheckerCase):
             self.assertIn('mistyped `--type`', text)
 
     # finding 17: argument errors
-    def test_a_missing_waiver_argument_is_an_error_line(self):
-        path = self.note('Alice', character())
-        r = subprocess.run([sys.executable, SCRIPT, '--world-root',
-                            self.root, path, '--waive'],
-                           capture_output=True, text=True, encoding='utf-8',
-                           timeout=60)
-        lines = r.stdout.splitlines()
-        self.assertEqual(r.returncode, 2)
-        self.assertEqual(len(lines), 1, lines)
-        self.assertTrue(lines[0].startswith('ERROR '), lines)
-        self.assertIn('expected one argument', lines[0])
-
     def test_a_missing_world_root_argument_is_an_error_line(self):
         r = subprocess.run([sys.executable, SCRIPT, 'x.md'],
                            capture_output=True, text=True, timeout=60)
@@ -1021,18 +1011,15 @@ class FixWaveOne(CheckerCase):
 
     # finding 21: one mapping supplies the waiver names
     def test_the_waiver_names_come_from_one_mapping(self):
-        saved = sys.path[:]
-        sys.path.insert(0, os.path.join(ROOT, 'scripts'))
-        try:
-            import check_notes
-        finally:
-            sys.path[:] = saved
-        self.assertEqual(tuple(check_notes.WAIVER_TYPE), check_notes.WAIVERS)
-
-    def test_the_waiver_test_leaves_sys_path_as_it_found_it(self):
-        before = sys.path[:]
-        self.test_the_waiver_names_come_from_one_mapping()
-        self.assertEqual(sys.path, before)
+        # a fresh interpreter: the import cannot touch this process's
+        # sys.path or module cache, whatever ran before in the suite
+        code = ('import sys; sys.path.insert(0, sys.argv[1]); '
+                'import check_notes as c; '
+                'assert tuple(c.WAIVER_TYPE) == c.WAIVERS')
+        r = subprocess.run([sys.executable, '-c', code,
+                            os.path.join(ROOT, 'scripts')],
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 FOUNDATION = '# F\n\n## Forbidden player names\n\n{body}'
@@ -1096,9 +1083,10 @@ class FixWaveTwo(CheckerCase):
         code, lines = self.check('Fest', event().replace('- Mood.',
                                                          '- Ann came.'))
         self.assertFails(lines, 'forbidden player name "Ann"')
+        # fail-closed: the bullet inside the fence is a name as well
         code, lines = self.check('Fest2', event().replace('- Mood.',
                                                           '- Bob came.'))
-        self.assertClean(code, lines)
+        self.assertFails(lines, 'forbidden player name "Bob"')
 
     # R5.F5
     def test_a_list_interrupts_the_paragraph_in_the_name_list(self):
@@ -1150,21 +1138,14 @@ class FixWaveTwo(CheckerCase):
         code, lines = self.check('Fest', event())
         self.assertTrue(any('lists no name' in l for l in lines), lines)
 
-    def test_an_indented_code_example_is_no_name(self):
-        self.foundation('    - Ann\n')
-        code, lines = self.check('Fest', event().replace('- Mood.',
-                                                          '- Ann came.'))
-        self.assertTrue(any('lists no name' in l for l in lines), lines)
-        self.assertClean(code, lines)
-
-    def test_code_inside_a_list_item_is_no_name(self):
+    def test_code_inside_a_list_item_is_a_name_too(self):
+        # fail-closed: the example's name is enforced, and the false fail is
+        # one visible edit of the list
         self.foundation('- Bob\n    ```\n    - Ann\n    ```\n')
-        code, lines = self.check('Fest', event().replace('- Mood.',
-                                                          '- Ann came.'))
-        self.assertClean(code, lines)
-        code, lines = self.check('Fest2', event().replace('- Mood.',
-                                                          '- Bob came.'))
-        self.assertFails(lines, 'forbidden player name "Bob"')
+        for name in ('Ann', 'Bob'):
+            code, lines = self.check(
+                name, event().replace('- Mood.', f'- {name} came.'))
+            self.assertFails(lines, f'forbidden player name "{name}"')
 
     def test_a_nested_bullet_in_a_list_item_is_a_name(self):
         self.foundation('- Bob\n    - Ann\n')
@@ -1179,9 +1160,151 @@ class FixWaveTwo(CheckerCase):
                '--waive']
         r = subprocess.run(cmd, capture_output=True, text=True,
                            encoding='utf-8', timeout=60)
+        lines = r.stdout.splitlines()
         self.assertEqual(r.returncode, 2)
-        self.assertIn('--waive', r.stdout)
-        self.assertIn('expected one argument', r.stdout)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith('ERROR '), lines)
+        self.assertIn('--waive', lines[0])
+        self.assertIn('expected one argument', lines[0])
+
+
+FACTION_HEAD = '---\ntype: faction\n---\n\n'
+
+
+class FixWaveThree(CheckerCase):
+    """Fail-closed reading: a misread may add a visible false FAIL and never
+    lets a fault through."""
+
+    def foundation(self, body):
+        self.write('project/foundation.md', FOUNDATION.format(body=body))
+
+    def with_ann(self, name='Fest'):
+        return self.check(name, event().replace('- Mood.', '- Ann came.'))
+
+    # R6.F1
+    def test_an_unclosed_list_fence_in_design_notes_exempts_no_later_section(
+            self):
+        self.names('Ann')
+        text = (FACTION_HEAD + '## Design Notes\n\n- ```text\n    example\n\n'
+                '## Collective Behavior\n\nAnn visited.\n')
+        code, lines = self.check('Clan', text)
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    def test_an_unclosed_list_fence_in_the_names_list_drops_no_name(self):
+        self.foundation('- Bob\n\n- ```text\n  example\n\n- Ann\n')
+        code, lines = self.with_ann()
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    # R6.F2
+    def test_a_closing_fence_indented_deeper_in_a_list_drops_no_name(self):
+        self.foundation('- Bob\n\n  ```\n  example\n    ```\n- Ann\n')
+        code, lines = self.with_ann()
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    def test_a_tab_indented_closing_fence_closes_the_fence(self):
+        sections = ('## What Happens\n\n- ```\n\texample\n\t```\n\n'
+                    '## Scene Effects\n\n- Mood.\n')
+        code, lines = self.check('Fest', event(sections))
+        self.assertClean(code, lines)
+
+    # R6.F3
+    def test_a_comment_before_a_setext_title_makes_no_design_notes(self):
+        self.names('Ann')
+        text = (FACTION_HEAD + '<!-- TODO --> Design Notes\n---\n\n'
+                'Ann visited.\n')
+        code, lines = self.check('Clan', text)
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    def test_a_comment_before_a_setext_title_makes_no_scene_effects(self):
+        sections = '<!-- TODO --> Scene Effects\n---\n\nText.\n'
+        code, lines = self.check('Fest', event(sections))
+        self.assertFails(lines, 'section Scene Effects is missing')
+
+    def test_a_list_then_a_commented_heading_then_a_setext_heading(self):
+        self.names('Ann')
+        text = (FACTION_HEAD + '## Design Notes\n\n- Draft.\n'
+                '<!-- TODO --> ## Detail\nCollective Behavior\n---\n\n'
+                'Ann visited.\n')
+        code, lines = self.check('Clan', text)
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    # R6.F4
+    def test_a_nested_bullet_under_an_ordered_item_is_a_name(self):
+        self.foundation('1. Source names\n    - Ann\n- Bob\n')
+        code, lines = self.with_ann()
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    # R6.F5
+    def test_a_break_inside_a_list_item_drops_no_name(self):
+        self.foundation('- Bob\n\n  ---\n    - Ann\n')
+        code, lines = self.with_ann()
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    def test_an_indented_spaced_break_is_no_name(self):
+        self.foundation('- Bob\n\n    - - -\n')
+        text = event().replace('- Mood.', '- - -\n- Mood.')
+        code, lines = self.check('Fest', text)
+        self.assertClean(code, lines)
+
+    # R6.F6
+    def test_an_escaped_backtick_does_not_open_a_code_span(self):
+        self.names('Ann')
+        text = (FACTION_HEAD + '## Design Notes\n\nA literal \\` and '
+                '`<!--` here.\n\n## Collective Behavior\n\nAnn visited.\n')
+        code, lines = self.check('Clan', text)
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    # R6.F7
+    def test_a_space_tab_indented_example_starts_no_design_notes_title(self):
+        self.names('Ann')
+        text = (FACTION_HEAD + '## Design Notes\n\nNotes.\n\n'
+                '## Collective Behavior\n\n \tDesign Notes\n---\n\n'
+                'Ann visited.\n')
+        code, lines = self.check('Clan', text)
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    def test_a_space_tab_indented_example_is_not_part_of_a_title(self):
+        sections = ('## What Happens\n\n \texample\nScene Effects\n---\n\n'
+                    'Text.\n')
+        code, lines = self.check('Fest', event(sections))
+        self.assertClean(code, lines)
+
+    # R6.F8
+    def test_a_key_with_an_internal_colon_is_its_own_property(self):
+        text = ('---\ntype: concept\nlayer: surface\naliases: []\n'
+                'source:created: 2026-02-29\ndescription: "x"\n---\n\n'
+                '## Design Notes\n\nNotes.\n')
+        code, lines = self.check('Idea', text)
+        self.assertFails(lines, 'property aliases is empty')
+
+    def test_a_key_with_an_internal_hash_is_its_own_property(self):
+        text = ('---\ntype: event # event\ndate#1: 2026-02-29\n---\n\n'
+                '## Design Notes\n\nNotes.\n')
+        code, lines = self.check('Fest', text)
+        self.assertFails(lines, 'section Scene Effects is missing')
+
+    # R6.F9
+    def test_a_comment_before_a_bullet_makes_no_body_entry(self):
+        code, lines = self.check(
+            'Alice', character(body='<!-- draft --> - Tall.'))
+        self.assertFails(lines, 'section Body has no entry')
+
+    def test_a_comment_before_a_bold_introduction_makes_no_entry(self):
+        seeds = '<!-- draft --> **Introduction** — Text.'
+        code, lines = self.check('Alice', character(seeds=seeds))
+        self.assertFails(lines, 'no Introduction entry')
+
+    # R6.F10 is rejected: the pin shows the intended behaviour
+    def test_an_indented_example_in_the_names_list_enforces_its_name(self):
+        self.foundation('- Bob\n\n      - Ann\n')
+        code, lines = self.with_ann()
+        self.assertFails(lines, 'forbidden player name "Ann"')
+
+    def test_a_list_marker_line_alone_in_the_section_is_a_name(self):
+        self.foundation('    - Ann\n')
+        code, lines = self.with_ann()
+        self.assertFails(lines, 'forbidden player name "Ann"')
+        self.assertFalse(any('lists no name' in l for l in lines), lines)
 
 
 if __name__ == '__main__':

@@ -55,7 +55,6 @@ NAMES_FILE = os.path.join('project', 'foundation.md')
 NAMES_SECTION = 'Forbidden player names'
 
 HEADING = re.compile(r'^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$')
-FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
 SETEXT = re.compile(r'^ {0,3}(=+|-+)[ \t]*$')
 THEMATIC = re.compile(r'^ {0,3}([-*_])([ \t]*\1){2,}[ \t]*$')
 LIST_START = re.compile(r'^ {0,3}([-*+]|\d{1,9}[.)])([ \t]|$)')
@@ -66,7 +65,17 @@ ENTRY_MARKER = re.compile(r'^ {0,3}(?:[-*+][ \t]+)?')
 # single-quoted key, or a plain key with spaces.
 KEY = re.compile(r'(?:([A-Za-z_][\w-]*)|"((?:[^"\\]|\\.)+)"'
                  r'|\'((?:[^\']|\'\')+)\'|((?![-?:#\[\]{},&*!|>%@`\s"\'])'
-                 r'[^:#]*?))[ \t]*:(?:[ \t]|$)')
+                 # a plain key: a colon only before a non-space, a hash only
+                 # after a non-space, as YAML reads it
+                 r'(?:[^\s:#]|[ \t](?![ \t]*#)|:(?=\S)|#)*?))'
+                 r'[ \t]*:(?:[ \t]|$)')
+# the raw reading of the fail-closed checks: no fence or comment handling
+RAW_DESIGN = re.compile(r'^ {0,3}##[ \t]+Design Notes[ \t]*(?:#+[ \t]*)?$')
+RAW_NAMES = re.compile(r'^ {0,3}##[ \t]+Forbidden player names'
+                       r'[ \t]*(?:#+[ \t]*)?$')
+RAW_HEAD12 = re.compile(r'^ {0,3}#{1,2}(?:[ \t]|$)')
+RAW_LIST_LINE = re.compile(r'^[ \t]*[-*+][ \t]+(\S.*?)[ \t]*$')
+ANY_THEMATIC = re.compile(r'^[ \t]*([-*_])([ \t]*\1){2,}[ \t]*$')
 LIST_ITEM_FENCE = re.compile(
     r'^( *)(?:([-*+]|\d{1,9}[.)])([ \t]+))?(`{3,}|~{3,})')
 SEPARATORS = ' \t—–-:'
@@ -155,14 +164,23 @@ def fence_open(line, in_list=False):
     if m.group(4)[0] == '`' and '`' in line[m.end():]:
         return None
     if m.group(2) or lead > 3:
-        return m.group(4), m.start(4) + 3
+        return m.group(4), len(line[:m.start(4)].expandtabs(4)) + 3
+    if in_list:
+        return m.group(4), lead + 3
     return m.group(4), 3
 
 
 def comment_open(text):
     """The index of the first `<!--` in `text` outside an inline code span,
     or -1."""
-    runs = [m.span() for m in re.finditer(r'`+', text)]
+    runs = []
+    for m in re.finditer(r'`+', text):
+        a = m.start()
+        slashes = len(text[:a]) - len(text[:a].rstrip('\\'))
+        if slashes % 2:
+            a += 1  # an escaped backtick is a literal one, no delimiter
+        if a < m.end():
+            runs.append((a, m.end()))
     spans, k = [], 0
     while k < len(runs):
         length = runs[k][1] - runs[k][0]
@@ -184,10 +202,16 @@ def comment_open(text):
 def fence_closes(line, fence):
     """Whether `line` closes the open fence (marker, widest indent)."""
     marker, widest = fence
-    stripped = line.lstrip(' ')
-    return (len(line) - len(stripped) <= widest
+    stripped = line.lstrip(' \t')
+    indent = len(line[:len(line) - len(stripped)].expandtabs(4))
+    return (indent <= widest
             and stripped.startswith(marker[0] * len(marker))
             and not stripped.strip().strip(marker[0]))
+
+
+def indent_cols(line):
+    """The columns of leading white space, tabs counted to stops of four."""
+    return len(line[:len(line) - len(line.lstrip(' \t'))].expandtabs(4))
 
 
 def in_list_after(line, in_list, prev_blank):
@@ -276,8 +300,11 @@ def scan(lines, start):
             kind[i] = 'head'
             para = None
             continue
+        # a setext title is never text left by removing a comment
         if (para is not None and para_ok and SETEXT.match(text)
-                and SETEXT.match(lines[i])):
+                and SETEXT.match(lines[i])
+                and all(vis[j] == lines[j] for j in range(para, i)
+                        if kind[j] == 'text')):
             title = ' '.join(vis[j].strip() for j in range(para, i)
                              if kind[j] == 'text')
             level = 1 if text.strip()[0] == '=' else 2
@@ -296,7 +323,7 @@ def scan(lines, start):
             # a list line interrupts a paragraph; an indented line outside a
             # paragraph is code and starts none
             if (para is None and not listed
-                    and text.startswith(('    ', '\t'))):
+                    and indent_cols(lines[i]) >= 4):
                 continue
             para = i
             para_ok = not (listed or text.startswith('>'))
@@ -367,7 +394,9 @@ def entry_start(note, i, block):
         return block and note.head_at.get(i, (0, 0))[1] == 4
     if kind != 'text':
         return False
-    text = note.vis[i]
+    # an entry starts only where the original line itself starts it: text
+    # left by removing a comment never makes a marker
+    text = note.lines[i]
     if THEMATIC.match(text):
         return False
     if BULLET.match(text):
@@ -636,10 +665,30 @@ def check_location(note, result):
             result.fail(f'section {title} is missing')
 
 
+def raw_section(lines, start):
+    """The line indexes of every raw section whose heading line matches
+    `start`: from that heading line to the next line that looks like a first-
+    or second-level ATX heading or a setext underline. No fence or comment is
+    read, so a misread of the structure cannot move the boundary."""
+    found, inside = set(), False
+    for i, line in enumerate(lines):
+        if inside and (RAW_HEAD12.match(line) or (
+                SETEXT.match(line) and i > 0 and lines[i - 1].strip())):
+            inside = False
+        if not inside and start.match(line):
+            inside = True
+        if inside:
+            found.add(i)
+    return found
+
+
 def check_names(note, result, names):
-    skip = set()
+    # a line is exempt only when the structural reader and the raw scan both
+    # place it in Design Notes
+    structural = set()
     for s in note.sections.get('Design Notes', []):
-        skip.update(range(s.start, s.end))
+        structural.update(range(s.start, s.end))
+    skip = structural & raw_section(note.lines, RAW_DESIGN)
     patterns = [(name, re.compile(NOT_ALNUM_BEFORE + re.escape(
         name.casefold()) + NOT_ALNUM_AFTER)) for name in names]
     for i, line in enumerate(note.lines):
@@ -660,11 +709,19 @@ def load_names(root):
     if not os.path.isfile(path):
         return [], f'{NAMES_FILE.replace(os.sep, "/")} does not exist'
     doc = Note(path)
-    found = doc.sections.get(NAMES_SECTION)
-    if not found:
+    found = doc.sections.get(NAMES_SECTION, [])
+    raw = raw_section(doc.lines, RAW_NAMES)
+    if not found and not raw:
         return [], (f'{NAMES_FILE.replace(os.sep, "/")} has no section '
                     f'"## {NAMES_SECTION}"')
     names, seen = [], set()
+    # the raw list-marker lines of the section are names too, so that a
+    # misread of a fence, a comment or a list never drops one
+    raw_names = []
+    for i in sorted(raw):
+        m = RAW_LIST_LINE.match(doc.lines[i])
+        if m and not ANY_THEMATIC.match(doc.lines[i]):
+            raw_names.append(m.group(1))
     for s in found:
         in_list, prev_blank = False, False
         for i in range(s.first, s.end):
@@ -677,6 +734,8 @@ def load_names(root):
             if THEMATIC.match(text):
                 in_list, prev_blank = False, False
                 continue
+            if ANY_THEMATIC.match(text):
+                continue
             m = re.match(r'( *)[-*+][ \t]+(\S.*?)\s*$', text)
             if m and (len(m.group(1)) <= 3 or in_list):
                 in_list = True
@@ -686,6 +745,10 @@ def load_names(root):
             elif prev_blank and not text.startswith(' '):
                 in_list = False
             prev_blank = False
+    for name in raw_names:
+        if name.casefold() not in seen:
+            seen.add(name.casefold())
+            names.append(name)
     if not names:
         return [], f'the section "## {NAMES_SECTION}" lists no name'
     return names, None
