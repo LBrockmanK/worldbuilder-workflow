@@ -874,6 +874,9 @@ def split_sections(text):
     return keys, sections
 
 
+_LIST_ITEM = re.compile(r"(?:[-*+]|\d+[.)])[ \t]+")
+
+
 def sheet_lines(body):
     """[(line number, kind, text)] of the non-blank lines of a section the prose rule reads (Profile, Facts, a catalogue). The kind is
     `heading` (a `#` line), `table` (a `|` row), `bullet` (a `- ` line), or `paragraph`. An indented line that directly follows a bullet
@@ -892,8 +895,9 @@ def sheet_lines(body):
         elif stripped.startswith("|"):
             out.append((no, "table", line))
             open_kind = None
-        elif line.startswith("- "):
-            out.append((no, "bullet", line.rstrip()))
+        elif _LIST_ITEM.match(line):
+            # every Markdown list item is a bullet (`-`, `*`, `+`, `1.`, `1)`); it is read in the `- ` form the line checks expect
+            out.append((no, "bullet", "- " + _LIST_ITEM.sub("", line, count=1).rstrip()))
             open_kind = "bullet"
         elif open_kind == "bullet" and line[0] in " \t":
             n, kind, text = out[-1]

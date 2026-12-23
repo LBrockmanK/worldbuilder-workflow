@@ -1135,6 +1135,29 @@ class ProseTests(Fixture):
         self.assertEqual(len(self.prose_fails(r)), 1, r.fails)
         self.assertIn("this line wraps", self.prose_fails(r)[0])
 
+    def test_star_plus_and_numbered_items_are_bullets_that_need_a_citation(self):
+        item = "narration — she is here (source: raw/alpha/log/4.txt) [F0004]"
+        for marker in ("*", "+", "1.", "1)"):
+            with self.subTest(marker):
+                s = self.mutated("- 「Over here」 — " + item, marker + " 「Over here」 — " + item)
+                self.assertEqual(self.check(sheet=s).fails, [])
+                wrapped = self.mutated("- 「Over here」 — " + item,
+                                       marker + " 「Over here」 — narration —\n   she is here (source: raw/alpha/log/4.txt)\n   [F0004]")
+                self.assertEqual(self.check(sheet=wrapped).fails, [])
+
+    def test_an_uncited_numbered_or_star_item_fails_as_an_uncited_bullet_not_as_prose(self):
+        for marker in ("*", "1."):
+            with self.subTest(marker):
+                s = self.mutated("- 「Over here」 — narration — she is here (source: raw/alpha/log/4.txt) [F0004]",
+                                 marker + " 「Over here」 — narration — she is here")
+                r = self.check(sheet=s)
+                self.assertEqual(self.prose_fails(r), [])
+                self.assertFails(r, "has no id list as its last item")
+
+    def test_bold_text_at_the_start_of_a_line_is_a_paragraph_not_a_bullet(self):
+        s = self.with_after(self.FACTS_END, "\n**Bold** words with no id\n")
+        self.assertEqual(len(self.prose_fails(self.check(sheet=s))), 1)
+
     def test_an_unindented_line_under_a_bullet_that_cites_an_id_passes(self):
         s = self.with_after(self.FACTS_END, "this line wraps without an indent [F0004]\n")
         self.assertEqual(self.check(sheet=s).fails, [])
