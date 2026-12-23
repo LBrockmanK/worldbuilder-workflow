@@ -790,6 +790,49 @@ class KeywordMatcher(unittest.TestCase):
         self.assertFalse(audit_world.keyword_matches("a.b", "see axb here"))
 
 
+class KeywordMatcherEdges(unittest.TestCase):
+    def test_other_numeric_characters_are_boundaries(self):  # R10.F6
+        self.assertTrue(audit_world.keyword_matches("dragons", "½dragons"))
+        self.assertFalse(audit_world.keyword_matches("dragons", "7dragons"))
+
+    def test_supplementary_han_and_halfwidth_hangul_match_anywhere(self):  # R10.F9
+        self.assertTrue(audit_world.keyword_matches("\U00020bb7", "a\U00020bb7b"))
+        self.assertTrue(audit_world.keyword_matches("ﾡ", "aﾡb"))
+        self.assertTrue(audit_world.keyword_matches("ힰ", "aힰb"))
+
+
+class LoreKeywordEdges(unittest.TestCase):
+    def check(self, *entries):
+        return run(lore_world(*entries))[9]
+
+    def test_keywords_are_read_as_written_without_trimming(self):  # R10.F4
+        c = self.check((["dragon", "dragons "], "Two dragons sleep."))
+        self.assertEqual(c.status, "REPORT")
+
+    def test_the_plural_changes_the_last_word_and_keeps_trailing_characters(self):  # R10.F5
+        c = self.check((["(city)"], "The (cities) burn."))
+        self.assertEqual(c.status, "REPORT")
+        self.assertIn('"(cities)"', c.lines[0])
+        c = self.check((["city!"], "The cities! burn."))
+        self.assertEqual(c.status, "REPORT")
+        self.assertIn('"cities!"', c.lines[0])
+
+    def test_a_fraction_before_the_plural_is_a_boundary(self):  # R10.F6
+        self.assertEqual(self.check((["dragon"], "½dragons")).status, "REPORT")
+
+    def test_no_match_is_made_across_a_field_boundary(self):  # R10.F8
+        w = {"first": "sea", "second": "dragons", "loreEntries": [{"id": "x", "keywords": ["sea\ndragon"]}]}
+        c = audit_world.check_lore_keywords(w)
+        self.assertEqual((c.status, c.lines), ("PASS", []))
+
+    def test_a_cjk_looking_supplementary_keyword_gets_no_plural(self):  # R10.F9
+        self.assertEqual(self.check((["\U00020bb7dragon"], "\U00020bb7dragons")).status, "PASS")
+
+    def test_listed_plural_is_compared_under_the_matchers_case_rule(self):  # R10.F10
+        c = self.check((["city", "CİTİES"], "CİTİES"))
+        self.assertEqual((c.status, c.lines), ("PASS", []))
+
+
 class PluralForms(unittest.TestCase):
     def test_one_plural_per_word_by_its_ending(self):
         for word, plural in [("dragon", "dragons"), ("city", "cities"), ("box", "boxes"), ("bus", "buses"), ("quiz", "quizes"),

@@ -400,7 +400,27 @@ def check_starting_influence(world: dict) -> Check:
     return c
 
 
-CJK = re.compile("[぀-ヿㇰ-ㇿｦ-ﾟ㐀-䶿一-鿿豈-﫿ᄀ-ᇿ㄰-㆏가-힯]")
+CJK = re.compile("[぀-ヿㇰ-ㇿｦ-ﾟ㐀-䶿一-鿿豈-﫿ᄀ-ᇿ㄰-㆏가-힯"
+                 "\U00020000-\U0002FA1F\ua960-\ua97f\ud7b0-\ud7ff\uffa0-\uffdc]")
+# A word character: a letter, a decimal digit, an apostrophe (straight or typographic) or a hyphen. Other numeric
+# characters (fractions, superscripts) are not word characters.
+def _is_word_char(ch: str) -> bool:
+    return ch.isalpha() or ch.isdecimal() or ch in "'’-"
+
+
+def _word_runs(text: str):
+    """The (start, end) of every run of word characters in the text."""
+    runs, start = [], None
+    for i, ch in enumerate(text):
+        if _is_word_char(ch):
+            if start is None:
+                start = i
+        elif start is not None:
+            runs.append((start, i))
+            start = None
+    if start is not None:
+        runs.append((start, len(text)))
+    return runs
 
 
 def keyword_matches(keyword: str, text: str) -> bool:
@@ -412,7 +432,10 @@ def keyword_matches(keyword: str, text: str) -> bool:
         return False
     if CJK.search(keyword):
         return keyword.lower() in text.lower()
-    return re.search(r"(?<![^\W_])(?<!['’-])" + re.escape(keyword) + r"(?![^\W_])(?!['’-])", text, re.IGNORECASE) is not None
+    for m in re.finditer(re.escape(keyword), text, re.IGNORECASE):
+        if (m.start() == 0 or not _is_word_char(text[m.start() - 1])) and (m.end() == len(text) or not _is_word_char(text[m.end()])):
+            return True
+    return False
 
 
 def plural_of(word: str) -> str:
@@ -431,22 +454,24 @@ def check_lore_keywords(world: dict) -> Check:
     Every keyword is read as written, every entry is read, and the keyword lists themselves are not part of the text."""
     c = Check(9, "lore keywords whose plural form occurs in the text with no matching keyword (report only)", report_only=True)
     pairs = list(walk(world, skip_keys=("keywords",)))
-    joined = "\n".join(t for _, t in pairs)
     for i, entry in enumerate(world.get("loreEntries") or []):
         if not isinstance(entry, dict):
             continue
         kws = entry.get("keywords") or []
         kws = [kws] if isinstance(kws, str) else [k for k in kws if isinstance(k, str)]
-        stated = {k.strip().lower() for k in kws}
         for kw in kws:
-            kw = kw.strip()
             if not kw or CJK.search(kw):
                 continue
-            head, _, last = kw.rpartition(" ")
-            plural = (head + " " if head else "") + plural_of(last)
-            if plural.lower() in stated or not keyword_matches(plural, joined):
+            runs = _word_runs(kw)
+            if not runs:
                 continue
-            where = next(p for p, t in pairs if keyword_matches(plural, t))
+            start, end = runs[-1]
+            plural = kw[:start] + plural_of(kw[start:end]) + kw[end:]
+            if any(re.fullmatch(re.escape(plural), k, re.IGNORECASE) for k in kws):
+                continue
+            where = next((p for p, t in pairs if keyword_matches(plural, t)), None)
+            if where is None:
+                continue
             c.lines.append(f'loreEntries[{entry.get("id") or i}].keywords: "{kw}" has no "{plural}" in the entry, and "{plural}" '
                            f"occurs in the text (first in {where})")
     return c
