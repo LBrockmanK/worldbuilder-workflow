@@ -874,12 +874,13 @@ def split_sections(text):
     return keys, sections
 
 
-_LIST_ITEM = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])[ \t]+")
+_LIST_ITEM = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])(?:[ \t]+|$)")
 
 
 def _is_table_row(stripped):
     """A line is a table row when it starts and ends with a pipe and holds at least two cells; any other pipe-led line is prose."""
-    return len(stripped) > 1 and stripped.startswith("|") and stripped.endswith("|") and len(split_row(stripped)) >= 2
+    closing = stripped.endswith("|") and not stripped.endswith("\\|")   # an escaped pipe is cell content, not a delimiter
+    return len(stripped) > 1 and stripped.startswith("|") and closing and len(split_row(stripped)) >= 2
 
 
 def sheet_lines(body):

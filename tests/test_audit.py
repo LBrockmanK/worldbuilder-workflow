@@ -801,6 +801,27 @@ class KeywordMatcherEdges(unittest.TestCase):
         self.assertTrue(audit_world.keyword_matches("ힰ", "aힰb"))
 
 
+class KeywordMatcherRound11(unittest.TestCase):
+    def test_a_rejected_occurrence_does_not_hide_an_overlapping_valid_one(self):   # R11.F1
+        self.assertTrue(audit_world.keyword_matches("red red", "infrared red red"))
+        self.assertTrue(audit_world.keyword_matches("dragons dragons", "seadragons dragons dragons"))
+        self.assertFalse(audit_world.keyword_matches("red red", "infrared redred"))
+
+    def test_plane_three_han_and_kana_supplement_match_anywhere(self):   # R11.F4
+        for ch in ("\U00030000", "\U00031350", "\U000323af", "\U0001b001", "\U0001aff0", "\U0001b16f"):
+            self.assertTrue(audit_world.keyword_matches(ch, "a" + ch + "b"), hex(ord(ch)))
+
+    def test_the_audit_lists_the_plural_of_a_plain_keyword_that_follows_plane_three_han_no_more(self):   # R11.F4
+        w = lore_world((["\U00030000dragon"], "\U00030000dragons"))
+        self.assertEqual(run(w)[9].status, "PASS")
+        w = lore_world((["\U0001b001dragon"], "\U0001b001dragons"))
+        self.assertEqual(run(w)[9].status, "PASS")
+
+    def test_the_audit_finds_the_second_overlapping_occurrence(self):   # R11.F1
+        w = lore_world((["dragons dragon"], "seadragons dragons dragons"))
+        self.assertEqual(run(w)[9].status, "REPORT")
+
+
 class LoreKeywordEdges(unittest.TestCase):
     def check(self, *entries):
         return run(lore_world(*entries))[9]

@@ -401,7 +401,7 @@ def check_starting_influence(world: dict) -> Check:
 
 
 CJK = re.compile("[぀-ヿㇰ-ㇿｦ-ﾟ㐀-䶿一-鿿豈-﫿ᄀ-ᇿ㄰-㆏가-힯"
-                 "\U00020000-\U0002FA1F\ua960-\ua97f\ud7b0-\ud7ff\uffa0-\uffdc]")
+                 "\U00020000-\U0002FA1F\U00030000-\U000323AF\U0001AFF0-\U0001B16F\ua960-\ua97f\ud7b0-\ud7ff\uffa0-\uffdc]")
 # A word character: a letter, a decimal digit, an apostrophe (straight or typographic) or a hyphen. Other numeric
 # characters (fractions, superscripts) are not word characters.
 def _is_word_char(ch: str) -> bool:
@@ -432,10 +432,14 @@ def keyword_matches(keyword: str, text: str) -> bool:
         return False
     if CJK.search(keyword):
         return keyword.lower() in text.lower()
-    for m in re.finditer(re.escape(keyword), text, re.IGNORECASE):
+    pattern, pos = re.compile(re.escape(keyword), re.IGNORECASE), 0
+    while True:
+        m = pattern.search(text, pos)
+        if m is None:
+            return False
         if (m.start() == 0 or not _is_word_char(text[m.start() - 1])) and (m.end() == len(text) or not _is_word_char(text[m.end()])):
             return True
-    return False
+        pos = m.start() + 1   # resume one character after a rejected occurrence's start: it may overlap a valid one
 
 
 def plural_of(word: str) -> str:
