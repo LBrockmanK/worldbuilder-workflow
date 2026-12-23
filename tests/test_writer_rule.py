@@ -81,11 +81,20 @@ def test_creative_step_opening_agrees_with_the_new_section():
     assert 'planning of world notes written in bulk' in text
 
 
-def test_planning_section_holds_the_seven_statements_in_order():
-    raw = last_section(read('skills', 'creative-step.md'),
-                       'Planning world notes written in bulk')
-    # one unit per statement: the opening paragraph, then each list item; the keys of a statement
-    # must all stand in the same unit, so a position in one bullet and an effort in another fails
+DISPATCH_DECLARATION = 'writer dispatches declare the `world-writer` position at medium effort'
+
+
+def planning_section():
+    return last_section(read('skills', 'creative-step.md'),
+                        'Planning world notes written in bulk')
+
+
+def check_planning_section(raw):
+    """Assert the seven statements of the planning section, in order (the one checker for the real text and the mutations).
+
+    One unit per statement: the opening paragraph, then each list item. The keys of a statement must all stand in
+    the same unit, and the dispatch statement must hold the affirmative declaration itself (whitespace normalised)
+    and name no other effort."""
     units = [flat(unit) for unit in re.split(r'\n(?=- )', raw.strip())]
     statements = [
         ('does not change the creative step',),
@@ -94,7 +103,7 @@ def test_planning_section_holds_the_seven_statements_in_order():
         ('belongs to a character', 'her arcs', 'her events',
          'latest-arriving character'),
         ('lore, location, group or concept note', 'own writer dispatch'),
-        ('`world-writer`', 'medium effort'),
+        (DISPATCH_DECLARATION + '.',),
         ('fix wave', 'goes back to the writer that wrote the note'),
     ]
     position = 0
@@ -102,14 +111,28 @@ def test_planning_section_holds_the_seven_statements_in_order():
         hits = [i for i in range(position, len(units)) if all(key in units[i] for key in keys)]
         assert hits, 'statement missing, out of order or split over two items: ' + keys[0]
         position = hits[0]
+        if keys[0].startswith(DISPATCH_DECLARATION):
+            assert not re.search(r'\b(?!medium\b)\w+ effort', units[position]), 'another effort is named: ' + units[position]
+
+
+def test_planning_section_holds_the_seven_statements_in_order():
+    check_planning_section(planning_section())
 
 
 def test_planning_statement_mutations_are_caught():
-    """The check rejects a high-effort dispatch statement with `medium effort` left in the fix-wave item."""
-    units = ['- writer dispatches declare the `world-writer` position at high effort.',
-             '- a fix wave goes back to the writer that wrote the note, at medium effort.']
-    keys = ('`world-writer`', 'medium effort')
-    assert not [i for i in range(len(units)) if all(key in units[i] for key in keys)]
+    raw = planning_section()
+    flatted = flat(raw)
+    assert 'at medium effort.' in flatted
+    for replacement in ('at high effort. Reserve medium effort for proofreading.',
+                        'at high effort instead of medium effort.',
+                        'at high effort.'):
+        mutated = re.sub(r'at\s+medium\s+effort\.', replacement, raw, count=1)
+        assert mutated != raw
+        try:
+            check_planning_section(mutated)
+        except AssertionError:
+            continue
+        raise AssertionError('mutation accepted: ' + replacement)
 
 
 def test_planning_section_names_no_model():

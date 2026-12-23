@@ -3487,6 +3487,7 @@ def test_the_plugin_version_paragraph_holds_exactly_one_commit_hash_and_the_step
 # ------------------------------------------------------------------ style reference pictures
 
 STYLE_PORTIONS = ("background", "sprite", "vnScene")
+STYLE_COLOURS = {"background": (230, 30, 30, 255), "sprite": (30, 230, 30, 255), "vnScene": (30, 30, 230, 255)}   # far apart (R11.F7)
 
 
 def add_style_references(world, content="club", portions=STYLE_PORTIONS, edit=None):
@@ -3495,7 +3496,7 @@ def add_style_references(world, content="club", portions=STYLE_PORTIONS, edit=No
     w = json.loads(p.read_text(encoding="utf-8"))
     w["artStyle"] = {}
     for i, portion in enumerate(portions):
-        png(world / f"art/style/{portion}.png", (20 + i, 30, 40, 255))
+        png(world / f"art/style/{portion}.png", STYLE_COLOURS[portion])
         w["artStyle"][portion] = {"style_prefix": "x", "style_reference": f"art/style/{portion}.png"}
     if edit:
         edit(w)
@@ -3666,7 +3667,7 @@ def test_a_packed_build_packs_a_style_reference_and_a_version_set_and_every_refe
     version = next(s for s in w["characters"][0]["spriteSets"] if s["name"] == "default--full")
     assert version["versionOf"] == "default"
     expected = [(version["baseImage"], VERSION_NEUTRAL), (version["expressions"]["neutral"], VERSION_NEUTRAL),   # R10.F14
-                (version["expressions"]["happy"], VERSION_HAPPY), (w["artStyle"]["sprite"]["style_reference"], (21, 30, 40, 255))]
+                (version["expressions"]["happy"], VERSION_HAPPY), ] + [(w["artStyle"][p]["style_reference"], STYLE_COLOURS[p]) for p in STYLE_PORTIONS]   # R11.F7
     for ref, colour in expected:
         assert ref.startswith(wr.PREFIX) and ref[len(wr.PREFIX):] in by_id
         assert files[by_id[ref[len(wr.PREFIX):]]["path"]][:4] == b"RIFF"
@@ -3686,6 +3687,11 @@ def test_a_linked_build_links_the_version_set_and_packs_the_style_reference(worl
     assert version["expressions"]["happy"] == BASE + "sprites/aoife/default--full/happy.png"
     assert version["baseImage"] == BASE + "sprites/aoife/default--full/neutral.png"
     assert version["expressions"]["neutral"] == BASE + "sprites/aoife/default--full/neutral.png"   # R10.F14
+    for address, source in ((version["baseImage"], "art/v/aoife_full.png"),   # R11.F6: the served bytes are the fixture pictures
+                            (version["expressions"]["neutral"], "art/v/aoife_full.png"),
+                            (version["expressions"]["happy"], "art/v/aoife_full_happy.png")):
+        assert address.startswith(BASE)
+        assert hub.newest("pictures/" + address[len(BASE):]) == (world / source).read_bytes()
     assert [e["kind"] for e in manifest["bundledAssets"]] == ["style_reference"] * 3
     assert all(w["artStyle"][p]["style_reference"].startswith(wr.PREFIX) for p in STYLE_PORTIONS)
     assert wr.check_release_archive(out, "linked", BASE) == []
@@ -3835,6 +3841,14 @@ def test_a_config_root_that_is_not_an_object_is_refused_by_name(world, root):   
     (world / "config.json").write_text(json.dumps(root), encoding="utf-8")
     with pytest.raises(wr.ReleaseError, match="config.json"):
         card_text(world)
+
+
+@pytest.mark.parametrize("root", [[], ["release"], None])
+@pytest.mark.parametrize("mode", ["packed", "linked"])
+def test_the_build_entry_point_refuses_a_config_root_that_is_not_an_object(world, root, mode):   # R11.F5
+    (world / "config.json").write_text(json.dumps(root), encoding="utf-8")
+    with pytest.raises(wr.ReleaseError, match="config.json"):
+        wr.build_release(world, "club", mode, "v1")
 
 
 def test_a_present_release_block_of_null_is_refused(world):   # R10.F12

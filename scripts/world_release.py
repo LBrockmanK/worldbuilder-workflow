@@ -354,9 +354,7 @@ def read_release_settings(world_dir: Path, game_dir: Path) -> dict:
     """The optional `release` block of the world's config.json (the same file the audit reads): {"fan_work_of": text
     or None}. The block is closed: a key other than fan_work_of is refused by name, so a misspelling cannot drop the
     notice from a release without a sign. `fan_work_of` is one non-empty line naming the source property."""
-    config = read_config(world_dir, game_dir)
-    if not isinstance(config, dict):
-        raise ReleaseError("config.json must hold one JSON object at its top level")
+    config = read_config(world_dir, game_dir)   # refuses a root that is no object
     out = {"fan_work_of": None}
     if "release" not in config:
         return out
@@ -1359,7 +1357,10 @@ def read_config(world_dir: Path, game_dir: Path) -> dict:
     for folder in (Path(world_dir), Path(game_dir)):
         path = folder / "config.json"
         if path.is_file():
-            return json.loads(path.read_text(encoding="utf-8"))
+            config = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(config, dict):
+                raise ReleaseError(f"{path.name} must hold one JSON object at its top level")
+            return config
     return {}
 
 
