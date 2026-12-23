@@ -1199,6 +1199,45 @@ class ProseTests(Fixture):
         self.assertTrue(any("P0001 is missing" in f for f in r.fails), r.fails)
 
 
+class ProseEdgeTests(Fixture):
+    """Review round 10: the quotation check reads wrapped bullets whole; a list item is a bullet at any indent; a pipe-led line
+    is a table row only with two cells between pipes; the placeholder stands only alone in its section."""
+
+    FACTS_END = ProseTests.FACTS_END
+    with_after = ProseTests.with_after
+    prose_fails = ProseTests.prose_fails
+
+    def test_a_quotation_split_over_a_continuation_is_checked(self):   # R10.F1
+        s = self.mutated("(北町) (source: raw/alpha/card/1.txt) [P0001]",
+                         "(北町) 「made up\n  words zzz」 (source: raw/alpha/card/1.txt) [P0001]")
+        self.assertFails(self.check(sheet=s), "quote:", "made up")
+
+    def test_the_same_quotation_on_one_line_fails_once(self):   # R10.F1
+        s = self.mutated("(北町) (source: raw/alpha/card/1.txt) [P0001]",
+                         "(北町) 「made up words zzz」 (source: raw/alpha/card/1.txt) [P0001]")
+        self.assertEqual(len([f for f in self.check(sheet=s).fails if f.startswith("quote:")]), 1)
+
+    def test_an_indented_list_item_after_an_uncited_line_is_a_bullet_not_a_citation(self):   # R10.F2
+        for marker in ("-", "*", "1."):
+            with self.subTest(marker):
+                s = self.with_after(self.FACTS_END, "\nan uncited paragraph line\n  %s b [F0001]\n" % marker)
+                r = self.check(sheet=s)
+                self.assertEqual(len(self.prose_fails(r)), 1, r.fails)
+                self.assertIn("an uncited paragraph line", self.prose_fails(r)[0])
+
+    def test_a_pipe_led_line_that_is_no_table_row_is_a_paragraph_line(self):   # R10.F3
+        for line in ("| This is a claim without an id.", "| a | b", "|"):
+            with self.subTest(line):
+                s = self.with_after(self.FACTS_END, "\n%s\n" % line)
+                self.assertEqual(len(self.prose_fails(self.check(sheet=s))), 1)
+
+    def test_the_placeholder_after_other_content_of_its_section_fails(self):   # R10.F16
+        s = self.with_after(self.FACTS_END, "\nNone recorded.\n")
+        r = self.check(sheet=s)
+        self.assertEqual(len(self.prose_fails(r)), 1, r.fails)
+        self.assertIn("None recorded.", self.prose_fails(r)[0])
+
+
 class WorldSetSummaryTests(Fixture):
     """The summary line counts sheets, not the aggregate report of the world files, and counts a world's OPEN contradictions once."""
     settings_data = dict(SETTINGS, world_files=[
@@ -1231,6 +1270,16 @@ class WorldSetSummaryTests(Fixture):
         lines = p.stdout.splitlines()
         self.assertEqual(lines[-1], "2 sheet(s) checked, 0 FAIL line(s), 1 open contradiction(s)", p.stdout)
         self.assertIn("accounting over 2 sheet(s)", p.stdout)
+
+    def test_a_filtered_run_keeps_the_worlds_open_contradiction_in_the_summary(self):   # R10.F11
+        self.put("reference/extraction/world.md", self.EXTRACTION)
+        for name, text in cs.split_world(sized(self.SHEET), self.ctx.settings).items():
+            self.put("reference/sheets/%s.md" % name, text)
+        env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        p = subprocess.run([sys.executable, "-X", "utf8", str(SCRIPT), "--world-root", str(self.root),
+                            str(self.root / "reference" / "sheets" / "world 2 empty.md")],
+                           capture_output=True, text=True, encoding="utf-8", env=env, cwd=str(self.root))
+        self.assertEqual(p.stdout.splitlines()[-1], "1 sheet(s) checked, 0 FAIL line(s), 1 open contradiction(s)", p.stdout)
 
     def test_the_aggregate_report_is_still_printed_with_its_own_line(self):
         self.put("reference/extraction/world.md", self.EXTRACTION)

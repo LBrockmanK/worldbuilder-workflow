@@ -874,7 +874,12 @@ def split_sections(text):
     return keys, sections
 
 
-_LIST_ITEM = re.compile(r"(?:[-*+]|\d+[.)])[ \t]+")
+_LIST_ITEM = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])[ \t]+")
+
+
+def _is_table_row(stripped):
+    """A line is a table row when it starts and ends with a pipe and holds at least two cells; any other pipe-led line is prose."""
+    return len(stripped) > 1 and stripped.startswith("|") and stripped.endswith("|") and len(split_row(stripped)) >= 2
 
 
 def sheet_lines(body):
@@ -892,7 +897,7 @@ def sheet_lines(body):
         if re.match(r"#{1,6}\s", line):
             out.append((no, "heading", line))
             open_kind = None
-        elif stripped.startswith("|"):
+        elif _is_table_row(stripped):
             out.append((no, "table", line))
             open_kind = None
         elif _LIST_ITEM.match(line):
@@ -914,9 +919,10 @@ def sheet_lines(body):
 _PLACEHOLDER = "None recorded."   # what the sheet driver writes into a Profile or catalogue that has no rows: it states no fact
 
 
-def check_paragraph(r, no, text, by_id):
-    """A paragraph of a Profile, Facts or catalogue section must cite an id of the paired extraction file."""
-    if text == _PLACEHOLDER or any(i in by_id for i in re.findall(r"\b[PFOCD]\d{4}\b", text)):
+def check_paragraph(r, no, text, by_id, alone=False):
+    """A paragraph of a Profile, Facts or catalogue section must cite an id of the paired extraction file. The placeholder
+    passes only as the one content line of its section (`alone`)."""
+    if (alone and text == _PLACEHOLDER) or any(i in by_id for i in re.findall(r"\b[PFOCD]\d{4}\b", text)):
         return
     r.fail("prose: line %d: the paragraph cites no extraction id (%s)" % (no, text[:60]), "line:%d" % no)
 
@@ -991,7 +997,14 @@ def check_sheet(path, ctx):
         r.fail("shape: the sections are not these, in this order: %s (found: %s)" % (", ".join(expected_sections), ", ".join(found) or "none"))
     # (c) every quote of the sheet is in the extraction file
     norm_lines = [cq.norm(l) for l in ex.lines]
-    for lno, tline in enumerate(text.splitlines(), 1):
+    titles = profile_titles(settings)
+    read_nos = {no for title, body in sections if title in titles or title == "Facts" for no, _ in body}
+    # the sections the prose rule reads are checked a bullet at a time, its wrapped lines joined; every other line as it stands
+    quote_lines = [(n, l) for n, l in enumerate(text.splitlines(), 1) if n not in read_nos]
+    for title, body in sections:
+        if title in titles or title == "Facts":
+            quote_lines.extend((n, l) for n, _, l in sheet_lines(body))
+    for lno, tline in quote_lines:
         for q in cq.QUOTE.findall(tline):
             nq = cq.norm(q)
             if nq and not any(nq in l for l in norm_lines):
@@ -1001,15 +1014,15 @@ def check_sheet(path, ctx):
         topics = part[1]
     else:
         topics = settings.world_topics if world else settings.character_topics
-    titles = profile_titles(settings)
     for title, body in sections:
         table = title in COLUMNS
         header_seen = False
         topic = None
         reads = title in titles or title == "Facts"   # the sections the prose rule reads
-        for no, kind, line in (sheet_lines(body) if reads else [(n, None, l) for n, l in body]):
+        logical = sheet_lines(body) if reads else [(n, None, l) for n, l in body]
+        for no, kind, line in logical:
             if kind == "paragraph":
-                check_paragraph(r, no, line, by_id)
+                check_paragraph(r, no, line, by_id, alone=len(logical) == 1)
                 continue
             if title == "Facts" and line.startswith("### "):
                 topic = line[4:].strip()
@@ -1395,7 +1408,13 @@ def main(argv=None):
     sheets = [r for r in reports if not r.aggregate]   # the aggregate world report is no sheet, and holds its files' contradictions again
     if totals:
         print("accounting over %d sheet(s): %s" % (len(sheets), "; ".join("%s %d of %d" % (k, v[0], v[1]) for k, v in sorted(totals.items()))))
-    print("%d sheet(s) checked, %d FAIL line(s), %d open contradiction(s)" % (len(sheets), bad, sum(r.holds for r in sheets)))
+    # the aggregate world report counts the whole world's OPEN contradictions once; with it present, the world files' own holds
+    # stay out of the sum, so a run that names only some of the files keeps them
+    if any(r.aggregate for r in reports):
+        holds = sum(r.holds for r in reports if r.aggregate) + sum(r.holds for r in sheets if r.name not in ctx.parts)
+    else:
+        holds = sum(r.holds for r in sheets)
+    print("%d sheet(s) checked, %d FAIL line(s), %d open contradiction(s)" % (len(sheets), bad, holds))
     return 1 if bad else 0
 
 
