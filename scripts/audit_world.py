@@ -400,8 +400,19 @@ def check_starting_influence(world: dict) -> Check:
     return c
 
 
-CJK = re.compile("[぀-ヿㇰ-ㇿｦ-ﾟ㐀-䶿一-鿿豈-﫿ᄀ-ᇿ㄰-㆏가-힯"
-                 "\U00020000-\U0002FA1F\U00030000-\U000323AF\U0001AFF0-\U0001B16F\ua960-\ua97f\ud7b0-\ud7ff\uffa0-\uffdc]")
+_CJK_NAMES = ("CJK UNIFIED IDEOGRAPH", "CJK COMPATIBILITY IDEOGRAPH", "HIRAGANA", "KATAKANA", "HANGUL",
+              "HALFWIDTH KATAKANA", "HALFWIDTH HANGUL")
+
+
+@functools.lru_cache(maxsize=None)
+def _is_cjk_char(ch: str) -> bool:
+    """A Japanese, Chinese or Korean character: its Unicode name, read from the running Python's Unicode database (so new
+    ideograph blocks count as the database learns them), starts with an ideograph, kana or Hangul name; halfwidth forms included."""
+    return unicodedata.name(ch, "").startswith(_CJK_NAMES)
+
+
+def has_cjk(text: str) -> bool:
+    return any(_is_cjk_char(ch) for ch in text)
 # A word character: a letter, a decimal digit, an apostrophe (straight or typographic) or a hyphen. Other numeric
 # characters (fractions, superscripts) are not word characters.
 def _is_word_char(ch: str) -> bool:
@@ -430,7 +441,7 @@ def keyword_matches(keyword: str, text: str) -> bool:
     the keyword has a special meaning."""
     if not keyword:
         return False
-    if CJK.search(keyword):
+    if has_cjk(keyword):
         return keyword.lower() in text.lower()
     pattern, pos = re.compile(re.escape(keyword), re.IGNORECASE), 0
     while True:
@@ -464,7 +475,7 @@ def check_lore_keywords(world: dict) -> Check:
         kws = entry.get("keywords") or []
         kws = [kws] if isinstance(kws, str) else [k for k in kws if isinstance(k, str)]
         for kw in kws:
-            if not kw or CJK.search(kw):
+            if not kw or has_cjk(kw):
                 continue
             runs = _word_runs(kw)
             if not runs:

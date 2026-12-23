@@ -93,8 +93,8 @@ def check_planning_section(raw):
     """Assert the seven statements of the planning section, in order (the one checker for the real text and the mutations).
 
     One unit per statement: the opening paragraph, then each list item. The keys of a statement must all stand in
-    the same unit, and the dispatch statement must hold the affirmative declaration itself (whitespace normalised)
-    and name no other effort."""
+    the same unit, and exactly one list item may state an effort: the dispatch declaration, as a whole item
+    (whitespace normalised)."""
     units = [flat(unit) for unit in re.split(r'\n(?=- )', raw.strip())]
     statements = [
         ('does not change the creative step',),
@@ -111,12 +111,21 @@ def check_planning_section(raw):
         hits = [i for i in range(position, len(units)) if all(key in units[i] for key in keys)]
         assert hits, 'statement missing, out of order or split over two items: ' + keys[0]
         position = hits[0]
-        if keys[0].startswith(DISPATCH_DECLARATION):
-            assert not re.search(r'\b(?!medium\b)\w+ effort', units[position]), 'another effort is named: ' + units[position]
+    # R12.F3: exactly one list item states an effort, and that item is the declaration, whole (whitespace normalised)
+    effort_units = [u.strip() for u in units if 'effort' in u]
+    assert effort_units == ['- ' + DISPATCH_DECLARATION + '.'], 'the dispatch declaration is not the one whole effort item: ' + repr(effort_units)
 
 
 def test_planning_section_holds_the_seven_statements_in_order():
     check_planning_section(planning_section())
+
+
+def assert_rejected(mutated, label):
+    try:
+        check_planning_section(mutated)
+    except AssertionError:
+        return
+    raise AssertionError('mutation accepted: ' + label)
 
 
 def test_planning_statement_mutations_are_caught():
@@ -128,11 +137,15 @@ def test_planning_statement_mutations_are_caught():
                         'at high effort.'):
         mutated = re.sub(r'at\s+medium\s+effort\.', replacement, raw, count=1)
         assert mutated != raw
-        try:
-            check_planning_section(mutated)
-        except AssertionError:
-            continue
-        raise AssertionError('mutation accepted: ' + replacement)
+        assert_rejected(mutated, replacement)
+    # R12.F3: the reviewer's two counterexamples
+    second_item = raw.rstrip() + '\n- For character notes, writer dispatches declare the `world-writer` position at high effort.\n'
+    assert_rejected(second_item, 'a second declaration at high effort')
+    prefixed = re.sub(r'- Writer dispatches declare the `world-writer` position at\s+medium\s+effort\.',
+                      '- It is no longer true that writer dispatches declare the `world-writer` position at medium effort. Use high instead.',
+                      raw, count=1)
+    assert prefixed != raw
+    assert_rejected(prefixed, 'a negated declaration')
 
 
 def test_planning_section_names_no_model():

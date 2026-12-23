@@ -1235,7 +1235,7 @@ class ProseEdgeTests(Fixture):
         s = self.with_after(self.FACTS_END, "\n  +\n    A separate claim\nunrelated paragraph [F0001]\n")
         self.assertTrue(self.check(sheet=s).fails)
         lines = cs.sheet_lines([(1, "  +"), (2, "    A separate claim")])
-        self.assertEqual([(k, " ".join(t.split())) for _, k, t in lines], [("bullet", "- A separate claim")])
+        self.assertEqual([(k, t) for _, k, t in lines], [("bullet", "- A separate claim")])   # R12.F4: one space, no normalisation
 
     def test_a_row_ending_in_an_escaped_pipe_is_not_a_table_row(self):   # R11.F3
         s = self.with_after(self.FACTS_END, "\n| first | an uncited claim \\|\n")

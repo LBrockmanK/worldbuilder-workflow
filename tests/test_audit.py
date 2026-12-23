@@ -2,7 +2,7 @@
 own strip strings and a patterns file are flagged; names missing from a mood or a year context are reported; the
 config's audit block silences a false positive; a segment mismatch names both lists; reports are new timestamped
 files that open with the world file's digest. Temporary folders only."""
-import json, tempfile, unittest
+import json, tempfile, unicodedata, unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -808,7 +808,7 @@ class KeywordMatcherRound11(unittest.TestCase):
         self.assertFalse(audit_world.keyword_matches("red red", "infrared redred"))
 
     def test_plane_three_han_and_kana_supplement_match_anywhere(self):   # R11.F4
-        for ch in ("\U00030000", "\U00031350", "\U000323af", "\U0001b001", "\U0001aff0", "\U0001b16f"):
+        for ch in ("\U00030000", "\U00031350", "\U000323af", "\U0001b001", "\U0001aff0", "\U0001b167"):   # R12.F1: U+1B167 is the last assigned small kana; the class now follows assignment
             self.assertTrue(audit_world.keyword_matches(ch, "a" + ch + "b"), hex(ord(ch)))
 
     def test_the_audit_lists_the_plural_of_a_plain_keyword_that_follows_plane_three_han_no_more(self):   # R11.F4
@@ -816,6 +816,21 @@ class KeywordMatcherRound11(unittest.TestCase):
         self.assertEqual(run(w)[9].status, "PASS")
         w = lore_world((["\U0001b001dragon"], "\U0001b001dragons"))
         self.assertEqual(run(w)[9].status, "PASS")
+
+    EXTENSION_J = "\U000323b0"   # CJK Extension J, Unicode 17
+
+    @unittest.skipUnless(unicodedata.name("\U000323b0", ""), "this Python's Unicode database (%s) predates Unicode 17 and does not know U+323B0" % unicodedata.unidata_version)
+    def test_extension_j_han_matches_anywhere_and_gets_no_plural(self):   # R12.F1
+        ch = self.EXTENSION_J
+        self.assertTrue(audit_world.keyword_matches(ch, "a" + ch + "b"))
+        w = lore_world(([ch + "dragon"], ch + "dragons"))
+        self.assertEqual(run(w)[9].status, "PASS")
+
+    def test_the_class_is_read_from_the_unicode_database_and_covers_halfwidth_forms(self):   # R12.F1
+        for ch in ("あ", "ア", "一", "豈", "한", "ｦ", "ﾟ", "ﾡ", "ￜ", "\U00020bb7", "\U0001b001"):
+            self.assertTrue(audit_world.has_cjk(ch), hex(ord(ch)))
+        for ch in ("a", "Z", "5", "-", "é", "Ж"):
+            self.assertFalse(audit_world.has_cjk(ch), hex(ord(ch)))
 
     def test_the_audit_finds_the_second_overlapping_occurrence(self):   # R11.F1
         w = lore_world((["dragons dragon"], "seadragons dragons dragons"))

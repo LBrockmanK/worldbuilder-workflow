@@ -907,7 +907,7 @@ def sheet_lines(body):
             open_kind = "bullet"
         elif open_kind == "bullet" and line[0] in " \t":
             n, kind, text = out[-1]
-            out[-1] = (n, kind, text + " " + stripped)
+            out[-1] = (n, kind, text.rstrip() + " " + stripped)   # an empty marker's "- " loses its trailing space
         elif open_kind == "paragraph":
             n, kind, text = out[-1]
             out[-1] = (n, kind, text + " " + stripped)

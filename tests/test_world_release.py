@@ -3487,7 +3487,7 @@ def test_the_plugin_version_paragraph_holds_exactly_one_commit_hash_and_the_step
 # ------------------------------------------------------------------ style reference pictures
 
 STYLE_PORTIONS = ("background", "sprite", "vnScene")
-STYLE_COLOURS = {"background": (230, 30, 30, 255), "sprite": (30, 230, 30, 255), "vnScene": (30, 30, 230, 255)}   # far apart (R11.F7)
+STYLE_COLOURS = {"background": (230, 230, 30, 255), "sprite": (30, 230, 230, 255), "vnScene": (230, 30, 230, 255)}   # yellow, cyan, magenta: far from each other and from every version picture (R12.F2)
 
 
 def add_style_references(world, content="club", portions=STYLE_PORTIONS, edit=None):
@@ -3495,7 +3495,7 @@ def add_style_references(world, content="club", portions=STYLE_PORTIONS, edit=No
     p = world / content / "world.json"
     w = json.loads(p.read_text(encoding="utf-8"))
     w["artStyle"] = {}
-    for i, portion in enumerate(portions):
+    for portion in portions:
         png(world / f"art/style/{portion}.png", STYLE_COLOURS[portion])
         w["artStyle"][portion] = {"style_prefix": "x", "style_reference": f"art/style/{portion}.png"}
     if edit:
