@@ -64,7 +64,10 @@ write, for a move the record file too, and commits nothing. The Hub validates th
 a card that is already current is left alone. `card` fields: art_model (text, required), description (text),
 attributions (a list of one-line texts), license ({"id": ...} or {"name": ..., "link": ...}) and versions (a content
 version name to one line of text; an entry for every content version when there are two or more). A missing
-required field, a wrong shape or an unknown key refuses the write.
+required field, a wrong shape or an unknown key refuses the write. A world whose config.json holds
+{"release": {"fan_work_of": "<property>"}} gets an unofficial-fan-work notice on its card; no other key is allowed in
+that block. A packed build larger than PACKED_SIZE_LIMIT (10,000,000,000 bytes) is refused, and a linked build is the
+way to release such a world.
 
 `pictures` commits each added or replaced picture to <pictures prefix>/<address> in a Hugging Face dataset repository
 (at most 500 files per commit) and records it in published/pictures.json (address, SHA-256, size, upload time), tracked
@@ -86,7 +89,7 @@ or renames a picture address; a replaced file keeps its older versions in the re
 of earlier releases stay on the host. `tag-source`
 keeps its GitHub login check: the active login must own the source repository.
 `build` is the only builder of the archive format. Before anything is written it refuses a world file that lacks the
-export standard's required fields (a non-empty settingSummary; for a full-body world the stage block's mode,
+export standard's required fields (a settingSummary of at least 20 words; for a full-body world the stage block's mode,
 spriteFraming and spriteShape), that is stale against the art settings' locations block (it names what differs; the
 fix is to rebuild the world file with the world builder), or that does not pass both parts of the audit as it ships:
 the script audit (a check the settings waive with a recorded reason passes) and a model read of the world file whose
@@ -148,6 +151,7 @@ KINDS = ("sprite", "location", "menu")
 STYLE_PORTIONS = ("background", "sprite", "vnScene")  # the artStyle portions that take a style reference picture
 ASSET_KIND = {"sprite": "character_sprite", "location": "location"}
 DEFAULT_WEBP_QUALITY = 90
+PACKED_SIZE_LIMIT = 10_000_000_000   # bytes; a packed build above this is refused (the platform's import limit)
 COMPONENT = re.compile(r"^[A-Za-z0-9._-]+$")
 REPOSITORY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$")
 TAG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -343,6 +347,35 @@ def _check_license(value) -> dict:
     raise ReleaseError(f'{what} must be exactly {{"id": ...}} or exactly {{"name": ..., "link": ...}}')
 
 
+RELEASE_BLOCK_KEYS = ("fan_work_of",)
+
+
+def read_release_settings(world_dir: Path, game_dir: Path) -> dict:
+    """The optional `release` block of the world's config.json (the same file the audit reads): {"fan_work_of": text
+    or None}. The block is closed: a key other than fan_work_of is refused by name, so a misspelling cannot drop the
+    notice from a release without a sign. `fan_work_of` is one non-empty line naming the source property."""
+    config = read_config(world_dir, game_dir)   # refuses a root that is no object
+    out = {"fan_work_of": None}
+    if "release" not in config:
+        return out
+    block = config["release"]
+    if not isinstance(block, dict):
+        raise ReleaseError('the "release" block of config.json must be an object')
+    unknown = sorted(set(block) - set(RELEASE_BLOCK_KEYS))
+    if unknown:
+        raise ReleaseError(f"release in config.json holds the unknown key {unknown[0]!r}; "
+                           f"the keys are {list(RELEASE_BLOCK_KEYS)}")
+    if "fan_work_of" in block:
+        out["fan_work_of"] = _card_text(block["fan_work_of"], "release.fan_work_of in config.json", one_line=True)
+    return out
+
+
+def fan_work_notice(property_name: str) -> str:
+    """The notice a fan work's dataset card carries."""
+    return (f"This is an unofficial fan work of {property_name}. It is not affiliated with the rights holders of "
+            f"{property_name}. Its characters belong to their owners.")
+
+
 def load_card(world_dir: Path, settings: dict):
     """What the dataset card is made from, checked, and the warnings to show: (card, warnings).
 
@@ -400,6 +433,7 @@ def load_card(world_dir: Path, settings: dict):
     if "authorCredit" in world and world["authorCredit"] is not None:
         _card_text(world["authorCredit"], f"authorCredit in {world_file}")
     card["world"] = {key: world.get(key) for key in WORLD_CARD_FIELDS}
+    card["fan_work_of"] = read_release_settings(world_dir, (Path(world_dir) / world_file).parent)["fan_work_of"]
     if "menu" in settings["pictures"]["linked_kinds"] and not world.get("mainMenuBackgroundThumbnail"):
         raise ReleaseError(f"{world_file} names no mainMenuBackgroundThumbnail, and the card shows the main-menu "
                            "thumbnail from its linked address because menu is in linked_kinds; add the thumbnail "
@@ -411,6 +445,8 @@ def load_card(world_dir: Path, settings: dict):
         texts.append(("card.description", card["description"]))
     texts += [("card.attributions line", a) for a in card["attributions"]]
     texts += [(f"card.versions[{c!r}]", v) for c, v in card["versions"].items()]
+    if card["fan_work_of"]:
+        texts.append(("release.fan_work_of in config.json", fan_work_notice(card["fan_work_of"])))
     for what, text in texts:
         _check_reader_lines(text, what)
 
@@ -1321,7 +1357,10 @@ def read_config(world_dir: Path, game_dir: Path) -> dict:
     for folder in (Path(world_dir), Path(game_dir)):
         path = folder / "config.json"
         if path.is_file():
-            return json.loads(path.read_text(encoding="utf-8"))
+            config = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(config, dict):
+                raise ReleaseError(f"{path.name} must hold one JSON object at its top level")
+            return config
     return {}
 
 
@@ -1641,7 +1680,15 @@ def build_release(world_dir, content, pictures, tag=None, now=None, characters=N
         }
         (staging / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8", newline="\n")
         (staging / "world.json").write_bytes(shipped)
+        if pictures == "packed":   # refuse early when the staged members alone are over the limit; nothing is written yet
+            check_packed_size(sum(p.stat().st_size for p in (staging / "manifest.json", staging / "world.json", *assets.iterdir())))
         write_archive(staging / "world.json", staging / "manifest.json", assets, out)
+        if pictures == "packed":   # the written file's size is the figure the limit names; an oversized archive is not left to upload
+            try:
+                check_packed_size(out.stat().st_size)
+            except ReleaseError:
+                out.unlink(missing_ok=True)
+                raise
     finally:
         staging_ctx.cleanup()
     problems = check_release_archive(out, pictures, base, expect_links=has_links)
@@ -1940,6 +1987,14 @@ def format_mb(size: int) -> str:
     return f"{mb:f} MB"
 
 
+def check_packed_size(size: int) -> None:
+    """Refuse a packed release of more than PACKED_SIZE_LIMIT bytes. A size equal to the limit passes."""
+    if size > PACKED_SIZE_LIMIT:
+        raise ReleaseError(f"the packed release is {size:,} bytes ({format_mb(size)}), over the limit of "
+                           f"{PACKED_SIZE_LIMIT:,} bytes ({format_mb(PACKED_SIZE_LIMIT)}); a linked build "
+                           "(--pictures linked) is the way to release this world")
+
+
 RELEASE_HEADING = "## Newest release"
 PUBLISHED_HEADING = "## Published versions"     # the heading of an old card's list, now read by parse_readme only
 LINKED_PACKED_TEXT = (
@@ -1977,6 +2032,8 @@ def render_readme(settings: dict, card: dict, versions) -> str:
     out += [f"# {world['worldName']}", "", world["settingSummary"], "", "## Genre & Tone", "", world["genre"], ""]
     if card["description"]:
         out += [card["description"], ""]
+    if card.get("fan_work_of"):
+        out += [fan_work_notice(card["fan_work_of"]), ""]
     if world.get("authorCredit") or card["attributions"]:
         out += ["## Who made what", ""]
         if world.get("authorCredit"):

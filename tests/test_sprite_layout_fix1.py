@@ -300,7 +300,7 @@ class ReleaseAndCollage(unittest.TestCase):
         art = self.layout.art()
         sets = self.layout.sprite_sets("aa", build_world.STANDARD_EXPRESSIONS, fixture.IDENTITY) if with_sets else []
         draft = {"worldName": "Test World", "worldId": "test_world", "moods": [], "locations": {},
-                 "settingSummary": "Test World is a kingdom where Aa lives.", "calendarConfig": calendar_config(),
+                 "settingSummary": "Test World is a kingdom where Aa lives, and the rest of this summary is long enough for the platform to start a game.", "calendarConfig": calendar_config(),
                  "stage": fullbody_build.stage_for(art, [("Aa", art["characters"]["aa"])]),
                  "characters": [{"name": "Aa", "lastName": "", "type": "main", "role": "r", "availableFromDay": 1, "appearance": fixture.IDENTITY,
                                  "baseProfile": "p", "spriteSets": sets, "image": "", "color": "text-red-300", "cardId": "aa"}]}
@@ -345,7 +345,7 @@ class ReleaseAndCollage(unittest.TestCase):
     def test_f23_exchanged_records_change_exactly_two_references_in_the_release_archive(self):
         wdir, s = tcp.layout_world(self.root, name="rel")
         authored = json.loads((wdir / "adv" / "authored.json").read_text(encoding="utf-8"))
-        authored["settingSummaryAppend"] = "Adventurer is a kingdom where Stand-in lives."
+        authored["settingSummaryAppend"] = "Adventurer is a kingdom where Stand-in lives, and the rest of this summary is long enough for the platform to start a game."
         (wdir / "adv" / "authored.json").write_text(json.dumps(authored), encoding="utf-8")
         def build_archive(folder, tag):
             p = tcp.run("build_world.py", "--world", str(folder), "--game", "adv")
@@ -390,7 +390,7 @@ class LayoutReleaseBuild(rb.Base):
                  for n, cid, sset, c in (("Aa", "aa", sets, "text-red-300"), ("Bb", "bb", [], "text-blue-400"), ("Cc", "cc", [], "text-green-300"))]
         chars[0]["appearance"] = fixture.IDENTITY
         draft = {"worldName": "Test World", "worldId": "test_world", "moods": [], "locations": {},
-                 "settingSummary": "Test World is a kingdom where Aa and Bb live.", "calendarConfig": calendar_config(),
+                 "settingSummary": "Test World is a kingdom where Aa and Bb live, and the rest of this summary is long enough for the platform to start a game.", "calendarConfig": calendar_config(),
                  "stage": fullbody_build.stage_for(art, [("Aa", art["characters"]["aa"])]), "characters": chars}
         build_world.fill_locations(self.wdir, art, draft, [])
         with_coupled_fields(draft)

@@ -31,7 +31,7 @@ class Base(unittest.TestCase):
         self.wdir = make_world(self.root)
         art = json.loads((self.wdir / "art.json").read_text(encoding="utf-8"))
         draft = {"worldName": "Test World", "worldId": "test_world", "moods": [], "locations": {},
-                 "settingSummary": "Test World is a kingdom where Aa and Bb live.",
+                 "settingSummary": "Test World is a kingdom where Aa and Bb live, and the rest of this summary is long enough for the platform to start a game.",
                  "calendarConfig": calendar_config(),
                  "characters": [{**make_character(self.wdir, "aa", "Aa", color="text-red-300"), "cardId": "aa"},
                                 {**make_character(self.wdir, "bb", "Bb", color="text-blue-400"), "cardId": "bb"},
@@ -268,7 +268,7 @@ class StaleCheck(Base):
         root.mkdir()
         wdir = make_world(root, with_locations=False)
         art = json.loads((wdir / "art.json").read_text(encoding="utf-8"))
-        draft = {"worldName": "Test World", "worldId": "test_world", "moods": [], "locations": {}, "settingSummary": "A kingdom.",
+        draft = {"worldName": "Test World", "worldId": "test_world", "moods": [], "locations": {}, "settingSummary": "A kingdom, with the rest of this summary long enough for the platform to start a game on it, twenty words.",
                  "mainMenuBackground": "", "mainMenuBackgroundThumbnail": "", "calendarConfig": calendar_config(),
                  "characters": [make_character(wdir, "aa", "Aa", color="text-red-300")]}
         build_world.fill_locations(wdir, art, draft, [])

@@ -10,8 +10,8 @@ Usage:
     python check_coverage.py export --world-root <root> --world-json <file>
 
 The reference sheets are the files directly in `reference/sheets/` under the
-world root: one `<name>.md` per character and `world <n> <topic>.md` for the
-world files. Subfolders are ignored. A character's name is its file name
+world root: one `<name>.md` per character and `world.md` or `world <n> <topic>.md` for
+the world files. Subfolders are ignored. A character's name is its file name
 without a leading number, plus the names in the sheet's `aliases` list; every
 name lookup goes through that mapping, case-insensitively.
 
@@ -36,7 +36,7 @@ import sys
 import yaml
 
 SHEETS_DIR = 'reference/sheets'
-WORLD_FILE = re.compile(r'world \d+ ')
+WORLD_FILE = re.compile(r'world(?: \d+ |\.md$)')   # `world <n> <topic>.md` or the sheet tool's `world.md`
 LEDGER_HEADING = 'Coverage ledger'
 CARD_SECTIONS = ['Background', 'Body', 'Soul', 'Relationships',
                  'Intimate Dynamics', 'Voice / Dialogue', 'Story Seeds']

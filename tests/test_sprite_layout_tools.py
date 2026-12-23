@@ -83,6 +83,9 @@ class Build(unittest.TestCase):
         self.assertEqual(build_world.load_art(old)["characters"], {})
 
 
+SUMMARY = " ".join(["a summary of the world that is long enough for the platform"] * 2)  # 24 words
+
+
 class AuditAndRelease(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()
@@ -94,9 +97,9 @@ class AuditAndRelease(unittest.TestCase):
     def test_the_audit_reads_the_art_settings_through_the_reader(self):
         self.assertEqual(self.art["sprite_type"], "full_body")
         with self.assertRaises(SystemExit) as cm:
-            audit_world.require_export_fields({"settingSummary": "s"}, "g/world.json", self.art)
+            audit_world.require_export_fields({"settingSummary": SUMMARY}, "g/world.json", self.art)
         self.assertIn("stage.mode", str(cm.exception))
-        audit_world.require_export_fields({"settingSummary": "s", "stage": {"mode": "stage", "spriteFraming": "full", "spriteShape": "portrait"}},
+        audit_world.require_export_fields({"settingSummary": SUMMARY, "stage": {"mode": "stage", "spriteFraming": "full", "spriteShape": "portrait"}},
                                           "g/world.json", self.art)
 
     def test_a_world_file_built_from_the_layout_is_not_stale_and_one_with_other_pictures_is(self):

@@ -39,6 +39,8 @@ FOUNDATION_TEXT_FIELDS = [
     ("World Introduction", "introText"),
     ("Opening Situation", "initialStoryArc"),
     ("Era", "calendarConfig.eraReminder"),
+    # the platform reads this key at the top level only; a copy under calendarConfig is ignored and never read here
+    ("Daily Directive", "dailyPlannerDirective"),
 ]
 
 FOUNDATION_LIST_FIELDS = [

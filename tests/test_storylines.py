@@ -133,6 +133,19 @@ class CheckCommand(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("differs from a fresh build", out)
 
+    def test_a_storyline_with_windows_line_endings_reports_no_difference(self):
+        # the world file is built from the LF text; the file is then checked out with CRLF bytes
+        self.file.write_bytes(STORY.encode("utf-8"))
+        self.assertEqual(self.run_main()[0], 0)
+        self.file.write_bytes(STORY.replace("\n", "\r\n").encode("utf-8"))
+        self.assertIn(b"\r\n", self.file.read_bytes())
+        code, out = self.run_main("--check")
+        self.assertEqual(code, 0, out)
+
+    def test_storyline_text_turns_crlf_and_a_lone_cr_into_lf(self):
+        self.file.write_bytes(b"- one\r\n- two\r- three\n")
+        self.assertEqual(build_world.storyline_text(self.wdir, "adv", "si"), "- one\n- two\n- three")
+
     def test_the_check_fails_after_a_storyline_file_is_removed(self):
         self.file.unlink()
         code, out = self.run_main("--check")

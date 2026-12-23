@@ -87,7 +87,7 @@ Update the plugin first, on every machine that releases (see "Plugin version").
 
 `build` refuses, before it writes anything:
 
-- **A world file without the export standard's required fields:** an empty or missing `settingSummary`, and for a full-body world (`sprite_type` `full_body` in `art.json`) a `stage` block that lacks `mode`, `spriteFraming` or `spriteShape`.
+- **A world file without the export standard's required fields:** a missing `settingSummary` or one of fewer than 20 words (the platform refuses to start a game on fewer), and for a full-body world (`sprite_type` `full_body` in `art.json`) a `stage` block that lacks `mode`, `spriteFraming` or `spriteShape`.
 - **A stale world file.** When the `art.json` of the world folder holds a `locations` block, the world file must list every configured location under every day segment and carry the menu background and thumbnail the block gives, by the world builder's own mapping. The refusal names what is missing or differs: a missing or extra location, another picture, a wrong order, a missing menu background. A `menu_image` that is absolute or leaves the world folder, through a link too, is refused. The fix is to rebuild the world file with the world builder.
 - **A world file that has not passed the audit.** The script audit must pass and a model read of the world file as it stands on disk must be current for its digest, with every finding fixed or carrying a disposition (`export-procedure.md`, section 6a). A check the settings waive with a recorded reason passes. The game folder is the folder that holds the content version's world file, and the game's name is that folder's name; the reports lie in its `audit/` folder. The settings are `config.json` in the world folder, else beside the world file, else none.
 
@@ -102,6 +102,10 @@ After the picture fields are rewritten, `build` asserts that the shipped file di
 **A character's own picture.** When a character's `image` names a picture, the build packs that picture as a sprite and keeps the field, in a linked build too, where it is never linked. An empty or absent `image` takes the first sprite set's neutral. The archive check accepts either and refuses an `image` that is neither.
 
 **A field that already holds an asset reference** is left unchanged, and the manifest's `missingAssets` counts each such reference that has no packed file.
+
+**The size limit.** A packed build larger than 10,000,000,000 bytes is refused, with the size, the limit and the advice to build with `--pictures linked`. The command refuses before it writes when the staged members already add up to more than the limit, and removes an archive that came out larger than the limit. A file of exactly the limit passes. A linked build is not limited.
+
+**A fan work.** A world whose `config.json` holds `"release": {"fan_work_of": "<property>"}` gets this notice on its card, after the longer description: "This is an unofficial fan work of <property>. It is not affiliated with the rights holders of <property>. Its characters belong to their owners." The value is one non-empty line. The `release` block takes no other key, and `readme` and `publish` refuse one, naming it. A world without the setting gets no notice.
 
 ---
 

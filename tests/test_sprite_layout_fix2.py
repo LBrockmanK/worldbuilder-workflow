@@ -112,7 +112,7 @@ class View(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
-        self.root = Path(t.name)
+        self.root = Path(t.name).resolve()          # the tool names resolved paths; a Windows temp path may hold an 8.3 short name
         self.wdir, self.s = sf.make_world(self.root, exprs=KEYS, locations=True, scale={"source": "x", "proposed": 1.0, "corrected": None})
 
     def doc(self, **more):
@@ -303,7 +303,7 @@ class Archive(unittest.TestCase):
     def test_f17_the_archive_differs_at_exactly_the_two_full_body_references_with_the_hashes_exchanged(self):
         wdir, s = tcp.layout_world(self.root, name="rel")
         authored = json.loads((wdir / "adv" / "authored.json").read_text(encoding="utf-8"))
-        authored["settingSummaryAppend"] = "Adventurer is a kingdom where Stand-in lives."
+        authored["settingSummaryAppend"] = "Adventurer is a kingdom where Stand-in lives, and the rest of this summary is long enough for the platform to start a game."
         (wdir / "adv" / "authored.json").write_text(json.dumps(authored), encoding="utf-8")
 
         def build_archive(folder, tag):
@@ -354,7 +354,7 @@ class ReleaseSource(rb.Base):
                                          ("Bb", "bb", [], "text-blue-400"), ("Cc", "cc", [], "text-green-300"))]
         chars[0]["appearance"] = fixture.IDENTITY
         draft = {"worldName": "Test World", "worldId": "test_world", "moods": [], "locations": {},
-                 "settingSummary": "Test World is a kingdom where Aa and Bb live.", "calendarConfig": calendar_config(),
+                 "settingSummary": "Test World is a kingdom where Aa and Bb live, and the rest of this summary is long enough for the platform to start a game.", "calendarConfig": calendar_config(),
                  "stage": fullbody_build.stage_for(art, [("Aa", art["characters"]["aa"])]), "characters": chars}
         build_world.fill_locations(self.wdir, art, draft, [])
         with_coupled_fields(draft)

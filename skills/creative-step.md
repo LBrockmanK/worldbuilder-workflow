@@ -4,7 +4,7 @@
 
 A worldbuilder entity item is a tracked item with three middle steps: a creative step, a critic step and a creative revision step. The entity skill is the creative role's instructions. This file says how a creative step starts, how it ends, and how the revision step uses the critic's report. The entity skill says what the notes contain.
 
-This file covers the entity notes of an entity item only. The Foundation item's documents (the foundation document and `project/direction.md`) are written by that item's builder, outside the creative step.
+This file covers the entity notes of an entity item, and, in its last section, the planning of world notes written in bulk by a work item's Plan. The Foundation item's documents (the foundation document and `project/direction.md`) are written by that item's builder, outside the creative step.
 
 The interview does not happen in the creative step. The definer ran it in rounds on the answer page before the item's Specification was approved, and the Specification holds the answers. The interview questions for each entity live in the entity skill's `## Interview` section, which the definer reads. `## What every entity note shares` below holds the rules that apply to every entity note and every interview; the entity skills cite it and do not restate it.
 
@@ -75,3 +75,17 @@ A format document's required entries are the entries or tests its type treats as
 ### Closure
 
 The note is open until it carries a closure tag. Mark it `complete` when the entity skill's self-check passes (`../CONTEXT.md`, Status lifecycle).
+
+
+---
+
+## Planning world notes written in bulk
+
+A work item's Plan that writes world notes in bulk follows this section. It does not change the creative step of a worldbuilder entity item described above.
+
+- The plugin's writer helper writes the notes, one character per dispatch.
+- Each brief carries the one `Character: <name>` line, or the one `Note: <path>` line for a note about no single character. The writer refuses a brief that holds neither, several, or both.
+- A note that belongs to a character goes to that character's writer: her arcs, her events, and a shared event, which goes to the writer of the latest-arriving character.
+- A lore, location, group or concept note gets its own writer dispatch.
+- Writer dispatches declare the `world-writer` position at medium effort.
+- A fix wave goes back to the writer that wrote the note.
