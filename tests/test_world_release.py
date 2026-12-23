@@ -10,6 +10,7 @@ import functools
 import hashlib
 import http.server
 import inspect
+import io
 import json
 import os
 import random
@@ -3468,6 +3469,11 @@ def test_the_command_description_and_the_procedure_describe_the_record_file_and_
     assert "Newest release" in wr.RELEASE_HEADING and "readme" in wr.__doc__
 
 
+def test_the_command_description_and_the_procedure_state_the_twenty_word_summary_rule():   # R10.F13
+    for text in (wr.__doc__, PROCEDURE.read_text(encoding="utf-8")):
+        assert "settingSummary" in text and "20 words" in text
+
+
 def test_the_plugin_version_paragraph_holds_exactly_one_commit_hash_and_the_steps_say_to_update_first():
     nl = chr(10)
     procedure = PROCEDURE.read_text(encoding="utf-8").replace(chr(13), "")
@@ -3622,11 +3628,23 @@ def test_a_world_with_no_style_reference_is_unchanged(world):
 # Sprite cut-outs and mood reference images have a field in the target document but no manifest kind; persona,
 # quick-slot and location-set pictures have neither. Nothing is built for those kinds.
 
+VERSION_NEUTRAL, VERSION_HAPPY = (220, 20, 20, 255), (20, 220, 20, 255)   # far apart, so a swapped reference shows after the lossy conversion
+
+
+def picture_colour(data: bytes):
+    return Image.open(io.BytesIO(data)).convert("RGB").getpixel((0, 0))
+
+
+def assert_colour(data: bytes, expected):
+    got = picture_colour(data)
+    assert all(abs(g - e) <= 12 for g, e in zip(got, expected[:3])), (got, expected)
+
+
 def add_version_set(world, content="club"):
     p = world / content / "world.json"
     w = json.loads(p.read_text(encoding="utf-8"))
-    png(world / "art/v/aoife_full.png", (50, 60, 70, 255))
-    png(world / "art/v/aoife_full_happy.png", (51, 61, 71, 255))
+    png(world / "art/v/aoife_full.png", VERSION_NEUTRAL)
+    png(world / "art/v/aoife_full_happy.png", VERSION_HAPPY)
     w["characters"][0]["spriteSets"].append(
         {"name": "default--full", "versionOf": "default", "baseImage": "art/v/aoife_full.png",
          "expressions": {"neutral": "art/v/aoife_full.png", "happy": "art/v/aoife_full_happy.png"}})
@@ -3647,9 +3665,12 @@ def test_a_packed_build_packs_a_style_reference_and_a_version_set_and_every_refe
     by_id = {e["id"]: e for e in manifest["bundledAssets"]}
     version = next(s for s in w["characters"][0]["spriteSets"] if s["name"] == "default--full")
     assert version["versionOf"] == "default"
-    for ref in (version["baseImage"], version["expressions"]["happy"], w["artStyle"]["sprite"]["style_reference"]):
+    expected = [(version["baseImage"], VERSION_NEUTRAL), (version["expressions"]["neutral"], VERSION_NEUTRAL),   # R10.F14
+                (version["expressions"]["happy"], VERSION_HAPPY), (w["artStyle"]["sprite"]["style_reference"], (21, 30, 40, 255))]
+    for ref, colour in expected:
         assert ref.startswith(wr.PREFIX) and ref[len(wr.PREFIX):] in by_id
         assert files[by_id[ref[len(wr.PREFIX):]]["path"]][:4] == b"RIFF"
+        assert_colour(files[by_id[ref[len(wr.PREFIX):]]["path"]], colour)
     assert by_id[version["expressions"]["happy"][len(wr.PREFIX):]]["kind"] == "character_sprite"
     assert by_id[w["artStyle"]["sprite"]["style_reference"][len(wr.PREFIX):]]["kind"] == "style_reference"
     assert manifest["missingAssets"] == 0
@@ -3664,6 +3685,7 @@ def test_a_linked_build_links_the_version_set_and_packs_the_style_reference(worl
     version = next(s for s in w["characters"][0]["spriteSets"] if s["name"] == "default--full")
     assert version["expressions"]["happy"] == BASE + "sprites/aoife/default--full/happy.png"
     assert version["baseImage"] == BASE + "sprites/aoife/default--full/neutral.png"
+    assert version["expressions"]["neutral"] == BASE + "sprites/aoife/default--full/neutral.png"   # R10.F14
     assert [e["kind"] for e in manifest["bundledAssets"]] == ["style_reference"] * 3
     assert all(w["artStyle"][p]["style_reference"].startswith(wr.PREFIX) for p in STYLE_PORTIONS)
     assert wr.check_release_archive(out, "linked", BASE) == []
@@ -3804,6 +3826,19 @@ def test_an_empty_or_multi_line_fan_work_of_is_refused(world, bad):
 
 def test_a_release_block_that_is_not_an_object_is_refused(world):
     write_config(world, ["fan_work_of"])
+    with pytest.raises(wr.ReleaseError, match="release"):
+        card_text(world)
+
+
+@pytest.mark.parametrize("root", [[], ["release"], None, "text", 5])
+def test_a_config_root_that_is_not_an_object_is_refused_by_name(world, root):   # R10.F12
+    (world / "config.json").write_text(json.dumps(root), encoding="utf-8")
+    with pytest.raises(wr.ReleaseError, match="config.json"):
+        card_text(world)
+
+
+def test_a_present_release_block_of_null_is_refused(world):   # R10.F12
+    write_config(world, None)
     with pytest.raises(wr.ReleaseError, match="release"):
         card_text(world)
 

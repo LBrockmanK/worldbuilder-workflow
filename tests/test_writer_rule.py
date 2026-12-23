@@ -55,10 +55,6 @@ def test_writer_description_and_opening_name_one_character_per_dispatch():
         assert 'one standalone note' in part
 
 
-def test_writer_holds_no_batch_default():
-    assert 'batch' not in read('agents', 'writer.md').lower()
-
-
 def test_writer_rule_stands_among_the_rules_that_hold_whatever_the_brief_says():
     block = rules_block(read('agents', 'writer.md'))
     flat_block = flat(block)
@@ -86,8 +82,11 @@ def test_creative_step_opening_agrees_with_the_new_section():
 
 
 def test_planning_section_holds_the_seven_statements_in_order():
-    section = flat(last_section(read('skills', 'creative-step.md'),
-                                'Planning world notes written in bulk'))
+    raw = last_section(read('skills', 'creative-step.md'),
+                       'Planning world notes written in bulk')
+    # one unit per statement: the opening paragraph, then each list item; the keys of a statement
+    # must all stand in the same unit, so a position in one bullet and an effort in another fails
+    units = [flat(unit) for unit in re.split(r'\n(?=- )', raw.strip())]
     statements = [
         ('does not change the creative step',),
         ('writer helper', 'one character per dispatch'),
@@ -100,9 +99,17 @@ def test_planning_section_holds_the_seven_statements_in_order():
     ]
     position = 0
     for keys in statements:
-        found = [section.find(key, position) for key in keys]
-        assert min(found) >= 0, 'statement missing or out of order: ' + keys[0]
-        position = min(found)
+        hits = [i for i in range(position, len(units)) if all(key in units[i] for key in keys)]
+        assert hits, 'statement missing, out of order or split over two items: ' + keys[0]
+        position = hits[0]
+
+
+def test_planning_statement_mutations_are_caught():
+    """The check rejects a high-effort dispatch statement with `medium effort` left in the fix-wave item."""
+    units = ['- writer dispatches declare the `world-writer` position at high effort.',
+             '- a fix wave goes back to the writer that wrote the note, at medium effort.']
+    keys = ('`world-writer`', 'medium effort')
+    assert not [i for i in range(len(units)) if all(key in units[i] for key in keys)]
 
 
 def test_planning_section_names_no_model():

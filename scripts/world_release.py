@@ -89,7 +89,7 @@ or renames a picture address; a replaced file keeps its older versions in the re
 of earlier releases stay on the host. `tag-source`
 keeps its GitHub login check: the active login must own the source repository.
 `build` is the only builder of the archive format. Before anything is written it refuses a world file that lacks the
-export standard's required fields (a non-empty settingSummary; for a full-body world the stage block's mode,
+export standard's required fields (a settingSummary of at least 20 words; for a full-body world the stage block's mode,
 spriteFraming and spriteShape), that is stale against the art settings' locations block (it names what differs; the
 fix is to rebuild the world file with the world builder), or that does not pass both parts of the audit as it ships:
 the script audit (a check the settings waive with a recorded reason passes) and a model read of the world file whose
@@ -354,10 +354,13 @@ def read_release_settings(world_dir: Path, game_dir: Path) -> dict:
     """The optional `release` block of the world's config.json (the same file the audit reads): {"fan_work_of": text
     or None}. The block is closed: a key other than fan_work_of is refused by name, so a misspelling cannot drop the
     notice from a release without a sign. `fan_work_of` is one non-empty line naming the source property."""
-    block = read_config(world_dir, game_dir).get("release")
+    config = read_config(world_dir, game_dir)
+    if not isinstance(config, dict):
+        raise ReleaseError("config.json must hold one JSON object at its top level")
     out = {"fan_work_of": None}
-    if block is None:
+    if "release" not in config:
         return out
+    block = config["release"]
     if not isinstance(block, dict):
         raise ReleaseError('the "release" block of config.json must be an object')
     unknown = sorted(set(block) - set(RELEASE_BLOCK_KEYS))
