@@ -32,10 +32,13 @@ ainime-games.com world builder platform. Runs on the scraibe base plugin
 
 ## Agent policies
 
-- **Writing agents operate at the top available tier.** Character cards,
+- **Writing agents run on the top model tier.** Character cards,
   prose content, and any creative writing that requires characterization
-  judgment dispatch at the highest tier, not the default. Tier names
-  follow the fleet tier map; the current top tier is opus-class.
+  judgment dispatch at the highest model tier, not the default. Tier names
+  follow the fleet tier map; the current top tier is opus-class. The tier
+  is a choice of model and not of reasoning effort: the fleet role map sets
+  the effort per position. Bulk world notes go through the writer helper at
+  the `world-writer` position, one character per dispatch, at medium effort.
 - **Adversarial review uses codex.** Pre-completion adversarial review
   runs through `codex exec --sandbox read-only` for cross-provider
   independence. The same model that wrote the content cannot review it.
