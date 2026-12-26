@@ -421,6 +421,121 @@ class PackageReport(Base):
         self.assertEqual(len(audited), 1)
 
 
+REASON = "The owner decided that these packages are built without a passing read."
+
+
+class WithoutModelRead(Base):
+    """`without_model_read` puts a recorded reason in place of the model read, and of nothing else."""
+
+    def plant_open_finding(self):
+        digest = audit_world.sha256((self.wdir / "g" / "world.json").read_bytes())
+        (self.wdir / "g" / "audit" / "20260101T000000Z-model.txt").write_text(
+            chr(10).join([f"world-file-sha256: {digest}", "file: w", "role: auditor", "",
+                          '1. worldName: "Test World" contradicts the summary.', ""]), encoding="utf-8")
+
+    def remove_reports(self):
+        for p in self.audit_files("*-model.txt"):
+            p.unlink()
+
+    def tree(self):
+        return {str(p): p.read_bytes() for d in (self.wdir / "g" / "audit", self.wdir / "exports")
+                if d.exists() for p in d.rglob("*") if p.is_file()}
+
+    def test_no_report_is_refused_without_the_option_and_builds_with_it(self):
+        self.remove_reports()
+        self.assertIn("no model report", self.refusal())
+        self.assertTrue(self.build(without_model_read=REASON).is_file())
+
+    def test_a_stale_report_builds_with_the_option(self):
+        self.write_world(lambda w: w.update(worldName="Changed World"), report=False)
+        self.assertIn("stale", self.refusal())
+        self.assertTrue(self.build(without_model_read=REASON).is_file())
+
+    def test_a_report_with_an_open_finding_builds_with_the_option(self):
+        self.plant_open_finding()
+        self.assertIn("no disposition", self.refusal())
+        self.assertTrue(self.build(without_model_read=REASON).is_file())
+
+    def test_the_package_report_gives_the_reason_and_names_no_model_report_even_with_a_passing_one(self):
+        path = self.build(without_model_read=REASON, now=NOW)
+        text = self.audit_files("*-package.txt")[-1].read_text(encoding="utf-8")
+        lines = text.splitlines()
+        self.assertIn(f"model-read: the build did not rely on a model read; reason: {REASON}", lines)
+        self.assertNotIn("model-report:", text)
+        z, _, _ = self.open(path)
+        self.assertIn(f"shipped-world-sha256: {audit_world.sha256(z.read('world.json'))}", lines)
+
+    def test_a_reason_that_is_no_full_sentence_is_refused_writing_nothing(self):
+        before = self.tree()
+        for reason in ("", "ok", "Too short a reason.", "six words are here without any stop"):
+            with self.subTest(reason=reason):
+                self.assertIn("full sentence", self.refusal(without_model_read=reason))
+        self.assertEqual(self.tree(), before)
+
+    def test_a_reason_with_a_line_break_of_any_kind_is_refused_writing_nothing(self):
+        before = self.tree()
+        for code in (10, 13, 11, 12, 28, 29, 30, 133, 8232, 8233):
+            for reason in (REASON.replace(" that ", chr(code)), REASON + chr(code)):
+                with self.subTest(code=code, reason=reason):
+                    self.assertIn("one line", self.refusal(without_model_read=reason))
+        self.assertEqual(self.tree(), before)
+
+    def test_a_subset_with_the_option_is_refused_with_and_without_a_fleet_folder(self):
+        calls = []
+        fleet = self.root / "fleet"
+        (fleet / "scripts").mkdir(parents=True)
+        (fleet / "scripts" / "role_runner.py").write_text("", encoding="utf-8")
+        before = self.tree()
+        for kw in ({}, {"fleet": fleet, "model_runner": lambda c, b, t: calls.append(1) or ("NO FINDINGS", "")}):
+            for cut in ({"characters": ["aa"]}, {"locations": ["garden"]}):
+                with self.subTest(kw=list(kw), cut=cut):
+                    self.assertIn("subset", self.refusal(without_model_read=REASON, **kw, **cut))
+        self.assertEqual(self.tree(), before)
+        self.assertEqual(calls, [])
+
+    def test_a_missing_required_field_still_refuses_the_build(self):
+        self.write_world(lambda w: w.update(settingSummary=""), report=False)
+        self.assertIn("settingSummary", self.refusal(without_model_read=REASON))
+
+    def test_a_stale_world_file_still_refuses_the_build(self):
+        self.write_world(lambda w: w["locations"]["Evening"].pop(), report=False)
+        self.assertIn("garden_evening", self.refusal(without_model_read=REASON))
+
+    def test_a_failing_script_check_still_refuses_the_build(self):
+        self.write_world(lambda w: w["characters"][0].update(color="text-red-500"), report=False)
+        self.assertIn("check 4", self.refusal(without_model_read=REASON))
+
+    def test_a_failing_check_of_the_shipped_file_still_refuses_the_build(self):
+        saved = audit_world.require_script_audit
+
+        def fail_shipped(*a, **kw):
+            if kw.get("event_keys") is False:
+                raise SystemExit("check 4 failed on the shipped file")
+            return saved(*a, **kw)
+        audit_world.require_script_audit = fail_shipped
+        try:
+            text = self.refusal(without_model_read=REASON)
+        finally:
+            audit_world.require_script_audit = saved
+        self.assertIn("shipped file", text)
+        self.assertFalse(list((self.wdir / "exports").rglob("*.sbworld")))
+
+    def test_the_command_line_takes_the_option(self):
+        self.remove_reports()
+        code = wr.main(["build", "--world", str(self.wdir), "--content", "g", "--pictures", "packed", "--tag", "v1",
+                        "--without-model-read", REASON])
+        self.assertEqual(code, 0)
+        self.assertIn(REASON, self.audit_files("*-package.txt")[-1].read_text(encoding="utf-8"))
+
+    def test_a_build_without_the_option_writes_the_same_report_lines_as_before(self):
+        self.build(now=NOW)
+        lines = self.audit_files("*-package.txt")[-1].read_text(encoding="utf-8").splitlines()
+        self.assertEqual([x.split(":")[0] for x in lines[:8]],
+                         ["archive", "exported-at", "world-file-sha256", "script-report", "model-report",
+                          "shipped-world-sha256", "shipped-script-report",
+                          "shipped differs from the audited file only by"])
+
+
 class NoHost(Base):
     """Release settings with only a name and the content versions build packed; each command that needs a block says which."""
 

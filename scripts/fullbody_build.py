@@ -23,7 +23,7 @@ Stored paths follow one rule (stored_path): a path that starts with `worlds/<nam
 that prefix dropped, any other relative path is read inside the world folder, and an absolute path or one that leaves the
 world folder is refused. It is imported lazily by the audit tool and by build_world.py.
 """
-import hashlib, json, posixpath, re
+import hashlib, json, math, posixpath, re
 from pathlib import Path
 
 SHIPPED_FRAMINGS = ("thigh", "ankle", "full")   # the chest-up cut is the default bust set (bust_source "crops"), not a version set
@@ -156,6 +156,10 @@ def check_stage_overrides(art: dict) -> None:
     if extra:
         raise SystemExit(f"art.json fullbody.stage may set only {list(STAGE_OVERRIDE_KEYS)}; got {extra} "
                          f"(the character scales are computed from each character's scale record)")
+    phone = ((art.get("fullbody") or {}).get("stage") or {}).get("phone")
+    if isinstance(phone, dict) and "floorOffset" in phone:
+        raise SystemExit("art.json fullbody.stage.phone may not set floorOffset: the stage floor is declared in "
+                         'config.json as "stage": {"floor": N}')
 
 
 def character_scale(char: dict) -> float:
@@ -400,3 +404,43 @@ def stage_for(art: dict, built: list[tuple[str, dict]]) -> dict | None:
     chars = {name: {"scale": character_scale(char)} for name, char in built}
     keys = {**STAGE_KEYS, **((art.get("fullbody") or {}).get("stage") or {})}
     return {"characters": chars, **json.loads(json.dumps(keys))}
+
+
+def is_finite_number(value) -> bool:
+    """A JSON number that is not a boolean, infinity or NaN (json.loads reads 1e400 as infinity and NaN as nan)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:   # an integer too large for a float
+        return False
+
+
+def stage_floor(cfg: dict):
+    """The stage floor a world declares in config.json, `"stage": {"floor": N}`, as a number; None when the block is
+    absent. Any other key, a block that is not an object and a floor that is not a number are refused."""
+    if "stage" not in cfg:
+        return None
+    block = cfg["stage"]
+    if not isinstance(block, dict):
+        raise SystemExit('config.json "stage" must be an object holding "floor"')
+    extra = sorted(set(block) - {"floor"})
+    if extra:
+        raise SystemExit(f'config.json "stage" may hold only "floor"; got {extra}')
+    floor = block.get("floor")
+    if not is_finite_number(floor):
+        raise SystemExit('config.json "stage" needs "floor" as a finite number')
+    return floor
+
+
+def with_floor(stage: dict | None, floor) -> dict | None:
+    """`stage` with the floor written under the platform's desktop key (stage.floorOffset) and phone key
+    (stage.phone.floorOffset); a world with no stage settings gets a block of those keys alone."""
+    if floor is None:
+        return stage
+    out = dict(stage or {})
+    if "phone" in out and not isinstance(out["phone"], dict):
+        raise SystemExit(f"art.json fullbody.stage.phone must be an object; got {out['phone']!r}")
+    out["floorOffset"] = floor
+    out["phone"] = {**out.get("phone", {}), "floorOffset": floor}
+    return out
