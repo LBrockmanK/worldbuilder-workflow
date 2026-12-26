@@ -21,15 +21,16 @@ def _numeric_keys(obj):
 (PHONE_KEY,) = _numeric_keys(EXPORT_STAGE["phone"])
 # sha256 of the bytes `build_world.py --world` wrote to world.json at revision 3d15d0e9 (the base builder run on this
 # machine, scratch copy outside the repo) for the CLI worlds below with no stage block; the file is written in text mode,
-# so the line ending follows the platform: CRLF on Windows, LF elsewhere
+# so the line ending follows the platform: CRLF on Windows, LF elsewhere. The "full" digests follow the default sprite
+# shape "tall": with that one value put back to "portrait", the bytes hash to the digests recorded at that revision
 BASE_DIGESTS = {"\r\n": {"square": "a6d376710730b03bf26508c3e4d431bb51e9f5c92c0105aa8fe1e7b7fc455a35",
-                         "full": "ec0edcfe8bfe04f3642fd8dfbbdc8c9e308397ae91e9c7119dc16b4c00e97ced"},
+                         "full": "de22d1b11f402af38df44ef0ea5b85433dd58e05afd6901e4ad1d82aed90532c"},
                 "\n": {"square": "b75f5276c271041d9585a384d93197b84bed74fcb523c46b446daac25457dca3",
-                       "full": "01381ec1c7e0a463da0215387878873f8fe629e92f35218dcf780a0de8c1dffc"}}
+                       "full": "f911c5f9ad2882bcfce22199ba121f3b376fc276739d4038ec54564017b95db1"}}
 CLI_ART = {"square": {"characters": {}},
            "full": {"sprite_type": "full_body", "picked_style": "s", "styles": {"s": {"text": "t"}}, "characters": {},
                     "framing": "f", "fullbody": {"bust_source": "crops"}}}
-FULL_STAGE = {"mode": "stage", "spriteFraming": "full", "spriteShape": "portrait", "vnReferenceFraming": "full",
+FULL_STAGE = {"mode": "stage", "spriteFraming": "full", "spriteShape": "tall", "vnReferenceFraming": "full",
               "phone": {"spriteFraming": "full"}}
 
 

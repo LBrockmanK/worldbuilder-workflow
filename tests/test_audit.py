@@ -2,7 +2,7 @@
 own strip strings and a patterns file are flagged; names missing from a mood or a year context are reported; the
 config's audit block silences a false positive; a segment mismatch names both lists; reports are new timestamped
 files that open with the world file's digest. Temporary folders only."""
-import json, subprocess, sys, tempfile, unittest
+import json, subprocess, sys, tempfile, unicodedata, unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -326,15 +326,6 @@ class Checks(unittest.TestCase):
         self.assertEqual(run(w, event_keys=False)[7].status, "FAIL")
         self.assertEqual(run(clean_world_json(), event_keys=False)[7].status, "PASS")
 
-    def test_trigger_day_beyond_twice_the_year_fails(self):
-        w = clean_world_json()
-        w["storyTriggers"][0]["triggerOnDay"] = 112
-        self.assertEqual(run(w)[5].status, "PASS")  # 4 seasons x 14 = 56, twice is 112
-        w["storyTriggers"][0]["triggerOnDay"] = 113
-        c = run(w)[5]
-        self.assertEqual(c.status, "FAIL")
-        self.assertIn("evt_market", c.lines[0])
-
     def world_with(self, own):
         w = clean_world_json()
         w["calendarConfig"]["daySegments"] = list(own)
@@ -440,6 +431,243 @@ class Checks(unittest.TestCase):
         self.assertEqual(audit_world.declared_segments(config, "h"), SEGMENTS)
 
 
+ABSENT = object()  # the setting is not in the file at all; None means a present JSON null
+
+
+def day_run(day, limit=ABSENT, world=None):
+    """Check 5 of the clean world (a year of 56 days) with one event on `day` and, unless `limit` is ABSENT, that setting."""
+    w = world if world is not None else clean_world_json()
+    w["storyTriggers"][0]["triggerOnDay"] = day
+    cfg = {} if limit is ABSENT else {"audit": {"trigger_day_limit_years": limit}}
+    return run(w, cfg)[5]
+
+
+INVALID_LIMITS = (0, -1, 2.5, "3", True, False, "", [], None)
+
+
+class TriggerDayLimit(unittest.TestCase):
+    def test_with_no_setting_the_limit_is_three_years(self):
+        self.assertEqual(day_run(1).status, "PASS")
+        self.assertEqual(day_run(168).status, "PASS")
+        c = day_run(169)
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("evt_market", c.lines[0])
+        self.assertIn("triggerOnDay", c.lines[0])
+        self.assertIn("169", c.lines[0])
+        self.assertIn("168", c.lines[0])
+        self.assertIn("3 years", c.lines[0])
+
+    def test_a_world_sets_its_own_limit_in_years(self):
+        self.assertEqual(day_run(56, 1).status, "PASS")
+        c = day_run(57, 1)
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("56", c.lines[0])
+        self.assertIn("1 year", c.lines[0])
+        self.assertEqual(day_run(560, 10).status, "PASS")
+        self.assertEqual(day_run(561, 10).status, "FAIL")
+
+    def test_day_zero_and_a_negative_day_fail_in_every_world(self):
+        for day in (0, -1):
+            for limit in (ABSENT, 1, 10):
+                c = day_run(day, limit)
+                self.assertEqual(c.status, "FAIL", (day, limit))
+                self.assertIn("triggerOnDay", c.lines[0])
+                self.assertIn("below 1", c.lines[0])
+
+    def test_a_day_that_is_not_a_whole_number_still_fails(self):
+        for day in ("3", 3.5, True, None):
+            c = day_run(day)
+            self.assertEqual(c.status, "FAIL", day)
+            self.assertIn("not a whole number", c.lines[0])
+
+    def test_an_invalid_setting_fails_naming_the_setting_and_never_falls_back(self):
+        for bad in INVALID_LIMITS:
+            w = clean_world_json()
+            w["storyTriggers"][0]["triggerOnDay"] = 1000  # would fail at the default limit of 3 years; no comparison runs
+            c = run(w, {"audit": {"trigger_day_limit_years": bad}})[5]
+            self.assertEqual(c.status, "FAIL", bad)
+            self.assertEqual(len(c.lines), 1, (bad, c.lines))
+            self.assertIn("audit.trigger_day_limit_years", c.lines[0])
+            self.assertIn(repr(bad), c.lines[0])
+            self.assertIn("whole number of 1 or more", c.lines[0])
+
+    def test_an_invalid_setting_leaves_the_day_tests_running(self):
+        for bad in INVALID_LIMITS:
+            c = day_run(0, bad)
+            self.assertEqual(c.status, "FAIL", bad)
+            self.assertTrue(any("below 1" in l for l in c.lines), (bad, c.lines))
+            self.assertTrue(any("audit.trigger_day_limit_years" in l for l in c.lines), (bad, c.lines))
+            c = day_run("x", bad)
+            self.assertTrue(any("not a whole number" in l for l in c.lines), (bad, c.lines))
+
+    def test_a_present_null_setting_is_invalid_and_only_an_absent_key_means_three(self):
+        c = day_run(1, None)
+        self.assertEqual(c.status, "FAIL")
+        self.assertTrue(any("audit.trigger_day_limit_years: None" in l for l in c.lines), c.lines)
+        self.assertEqual(day_run(168).status, "PASS")
+
+    def test_a_missing_calendar_still_reports_the_setting_and_the_day_lines(self):
+        w = clean_world_json()
+        del w["calendarConfig"]
+        c = day_run(0, 0, w)
+        self.assertEqual(c.status, "FAIL")
+        self.assertIn("calendarConfig: missing", c.lines)
+        self.assertTrue(any("audit.trigger_day_limit_years" in l for l in c.lines), c.lines)
+        self.assertTrue(any("triggerOnDay" in l and "below 1" in l for l in c.lines), c.lines)
+        w = clean_world_json()
+        del w["calendarConfig"]
+        c = day_run("x", ABSENT, w)
+        self.assertIn("calendarConfig: missing", c.lines)
+        self.assertTrue(any("triggerOnDay" in l and "not a whole number" in l for l in c.lines), c.lines)
+
+    def test_a_repeating_event_is_held_to_the_same_limit(self):
+        for day, status in ((57, "PASS"), (168, "PASS"), (169, "FAIL")):
+            w = clean_world_json()
+            w["storyTriggers"][0].update({"recurring": True, "recurrence": "yearly"})
+            self.assertEqual(day_run(day, ABSENT, w).status, status, day)
+
+    def test_a_three_season_world_has_a_year_of_42_days(self):
+        for day, status in ((126, "PASS"), (127, "FAIL")):
+            w = clean_world_json()
+            seasons = ["Spring", "Summer", "Autumn"]
+            w["calendarConfig"]["seasons"] = seasons
+            w["calendarConfig"]["weatherPools"] = {s: dict(w["calendarConfig"]["weatherPools"][s]) for s in seasons}
+            c = day_run(day, ABSENT, w)
+            self.assertEqual(c.status, status, (day, c.lines))
+
+    def test_a_waiver_of_check_five_still_lists_each_new_fault(self):
+        w = clean_world_json()
+        w["calendarConfig"].update(baseYear=1400, startingYear=3025)
+        w["storyTriggers"][0]["triggerOnDay"] = 0
+        cfg = {"audit": {"trigger_day_limit_years": 0,
+                         "waived_checks": [{"check": 5, "reason": "The platform reads this calendar as it stands."}]}}
+        c = run(w, cfg)[5]
+        self.assertEqual(c.status, "WAIVED")
+        self.assertTrue(any("calendarConfig.baseYear" in l for l in c.lines), c.lines)
+        self.assertTrue(any("below 1" in l for l in c.lines), c.lines)
+        self.assertTrue(any("audit.trigger_day_limit_years" in l for l in c.lines), c.lines)
+
+
+def influence_run(value=None, present=True):
+    w = clean_world_json()
+    if present:
+        w["characters"][0]["startingInfluence"] = value
+    return run(w)[8]
+
+
+class StartingInfluence(unittest.TestCase):
+    def test_absent_and_in_range_values_pass(self):
+        self.assertEqual(influence_run(present=False).status, "PASS")
+        for v in (-50, 0, 100, 37):
+            self.assertEqual(influence_run(v).status, "PASS", v)
+
+    def test_a_whole_number_outside_the_range_fails_naming_the_character_field_and_range(self):
+        for v in (-51, 101):
+            c = influence_run(v)
+            self.assertEqual(c.status, "FAIL", v)
+            self.assertIn("characters[Aa].startingInfluence", c.lines[0])
+            self.assertIn(str(v), c.lines[0])
+            self.assertIn("outside -50 to 100", c.lines[0])
+
+    def test_a_value_that_is_not_a_whole_number_fails(self):
+        for v in ("Auto", 2.5, True, False, "", None):
+            c = influence_run(v)
+            self.assertEqual(c.status, "FAIL", v)
+            self.assertIn("characters[Aa].startingInfluence", c.lines[0])
+            self.assertIn(repr(v), c.lines[0])
+            self.assertIn("not a whole number", c.lines[0])
+
+    def test_a_waiver_of_check_eight_turns_the_failure_into_a_waived_check(self):
+        w = clean_world_json()
+        w["characters"][0]["startingInfluence"] = 101
+        cfg = {"audit": {"waived_checks": [{"check": 8, "reason": "The platform reads this influence as it stands."}]}}
+        c = run(w, cfg)[8]
+        self.assertEqual(c.status, "WAIVED")
+        self.assertTrue(c.lines)
+        self.assertEqual(audit_world.failures(audit_world.script_checks(w, {"segments": SEGMENTS, **cfg})), [])
+
+
+def year_run(**fields):
+    w = clean_world_json()
+    w["calendarConfig"].update(fields)
+    return run(w)[5]
+
+
+class YearFields(unittest.TestCase):
+    def test_neither_one_alone_or_two_equal_fields_pass(self):
+        for fields in ({}, {"baseYear": 1400}, {"startingYear": 1400}, {"baseYear": 1400, "startingYear": 1400}):
+            self.assertEqual(year_run(**fields).status, "PASS", fields)
+
+    def test_a_present_field_that_is_not_a_whole_number_fails_naming_the_field(self):
+        for name in ("baseYear", "startingYear"):
+            for bad in (2.5, "1400", True, False, None, ""):
+                c = year_run(**{name: bad})
+                self.assertEqual(c.status, "FAIL", (name, bad))
+                self.assertIn(f"calendarConfig.{name}", c.lines[0])
+                self.assertIn(repr(bad), c.lines[0])
+                self.assertIn("not a whole number", c.lines[0])
+
+    def test_two_whole_numbers_that_differ_fail_naming_both_fields(self):
+        c = year_run(baseYear=1400, startingYear=3025)
+        self.assertEqual(c.status, "FAIL")
+        self.assertEqual(len(c.lines), 1)
+        self.assertIn("calendarConfig.baseYear", c.lines[0])
+        self.assertIn("calendarConfig.startingYear", c.lines[0])
+        self.assertIn("1400", c.lines[0])
+        self.assertIn("3025", c.lines[0])
+        self.assertIn("must agree when both are present", c.lines[0])
+
+
+class Routes(unittest.TestCase):
+    """A new failure stops every route the audit script's checks run on."""
+
+    def faulty(self):
+        w = clean_world_json()
+        w["characters"][0]["startingInfluence"] = 101
+        return w
+
+    def test_the_script_command_exits_with_status_one(self):
+        import subprocess, sys
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "world.json").write_text(json.dumps(self.faulty()), encoding="utf-8")
+            (Path(d) / "config.json").write_text(json.dumps({"segments": SEGMENTS}), encoding="utf-8")
+            p = subprocess.run([sys.executable, "-I", str(Path(audit_world.__file__)), "script", "--file", str(Path(d) / "world.json")],
+                               capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("FAIL 8", p.stdout)
+        self.assertIn("startingInfluence", p.stdout)
+
+    def test_the_build_check_reports_the_audit_as_failed(self):
+        import build_world
+        lines, ok = build_world.audit_lines(self.faulty(), {"segments": SEGMENTS})
+        self.assertFalse(ok)
+        self.assertTrue(any(l.startswith("FAIL 8") for l in lines), lines)
+
+    def test_the_release_audit_gate_refuses_the_build(self):
+        import world_release
+        with tempfile.TemporaryDirectory() as d:
+            data = json.dumps(self.faulty()).encode("utf-8")
+            with self.assertRaises(world_release.ReleaseError) as cm:
+                world_release.audit_gate(Path(d), data, {"segments": SEGMENTS}, "g", "label", self.at())
+        self.assertIn("check 8", str(cm.exception))
+        self.assertIn("startingInfluence", str(cm.exception))
+
+    def test_the_release_audit_of_the_shipped_file_without_the_event_keys_refuses_it_too(self):
+        import world_release
+        w = self.faulty()
+        for t in w["storyTriggers"]:
+            t.pop("kind", None)  # the build strips the audit-only event keys
+        with tempfile.TemporaryDirectory() as d:
+            data = json.dumps(w).encode("utf-8")
+            with self.assertRaises(world_release.ReleaseError) as cm:
+                world_release.audit_shipped(Path(d), data, {"segments": SEGMENTS}, "g", "label", self.at())
+        self.assertIn("check 8", str(cm.exception))
+        self.assertNotIn("kind", str(cm.exception))
+
+    def at(self):
+        return datetime(2026, 10, 21, 12, 0, 1, tzinfo=timezone.utc)
+
+
 class Waivers(unittest.TestCase):
     REASON = "The platform defines too few colour classes for this cast."
 
@@ -484,7 +712,7 @@ class Waivers(unittest.TestCase):
             self.assertIn("reason", str(cm.exception))
 
     def test_an_unknown_report_only_or_malformed_check_is_refused(self):
-        for n, word in ((9, "no such script check"), (3, "report-only"), ("4", "integer")):
+        for n, word in ((11, "no such script check"), (3, "report-only"), ("4", "integer")):
             with self.assertRaises(SystemExit) as cm:
                 run(clean_world_json(), {"audit": {"waived_checks": [{"check": n, "reason": self.REASON}]}})
             self.assertIn(word, str(cm.exception))
@@ -582,6 +810,250 @@ class BuildCheckHook(unittest.TestCase):
             lines, ok = build_world.audit_lines(clean_world_json(), {"segments": SEGMENTS}, "g", game)
             self.assertTrue(ok, lines)
             self.assertEqual(list(game.iterdir()), [])
+
+
+class BuiltInKnownNames(unittest.TestCase):
+    def test_captain_betty_is_the_first_built_in_known_name(self):
+        self.assertEqual(audit_world.KNOWN_NAMES[0], "CaptainBetty")
+
+    def test_the_author_credit_gets_no_line_from_check_3(self):
+        w = clean_world_json()
+        w["authorCredit"] = "Written by CaptainBetty"
+        c = run(w)[3]
+        self.assertEqual((c.status, c.lines), ("PASS", []))
+        w["authorCredit"] = "Written by SomebodyElse"
+        self.assertEqual(run(w)[3].status, "REPORT")  # only the listed names are exempt
+
+
+def lore_world(*entries):
+    w = clean_world_json()
+    w["loreEntries"] = [{"id": f"lore_{i}", "keywords": kws, "content": "x", "availableFromDay": 1, "enabled": True}
+                        for i, (kws, _) in enumerate(entries)]
+    w["eventCalendarSummary"] = " ".join(text for _, text in entries)
+    return w
+
+
+class KeywordMatcher(unittest.TestCase):
+    def test_a_keyword_matches_only_as_a_whole_word_ignoring_case(self):
+        self.assertFalse(audit_world.keyword_matches("ash", "She went to wash"))
+        self.assertTrue(audit_world.keyword_matches("ash", "grey ASH, falling"))
+        self.assertTrue(audit_world.keyword_matches("ash", "ash"))
+
+    def test_apostrophes_and_hyphens_are_word_characters(self):
+        self.assertTrue(audit_world.keyword_matches("half-elf", "a half-elf sings"))
+        self.assertFalse(audit_world.keyword_matches("elf", "a half-elf sings"))
+        self.assertFalse(audit_world.keyword_matches("king", "the king's guard"))
+        self.assertFalse(audit_world.keyword_matches("king", "the king’s guard"))
+
+    def test_a_japanese_keyword_matches_inside_a_longer_run(self):
+        self.assertTrue(audit_world.keyword_matches("魔法", "大いなる魔法使い"))
+        self.assertTrue(audit_world.keyword_matches("まほう", "だいまほうし"))
+
+    def test_no_character_inside_a_keyword_has_a_special_meaning(self):
+        self.assertTrue(audit_world.keyword_matches("a+b", "the a+b sign"))
+        self.assertFalse(audit_world.keyword_matches("a+b", "aab"))
+        self.assertTrue(audit_world.keyword_matches("a.b", "see a.b here"))
+        self.assertFalse(audit_world.keyword_matches("a.b", "see axb here"))
+
+
+class KeywordMatcherEdges(unittest.TestCase):
+    def test_other_numeric_characters_are_boundaries(self):  # R10.F6
+        self.assertTrue(audit_world.keyword_matches("dragons", "½dragons"))
+        self.assertFalse(audit_world.keyword_matches("dragons", "7dragons"))
+
+    def test_supplementary_han_and_halfwidth_hangul_match_anywhere(self):  # R10.F9
+        self.assertTrue(audit_world.keyword_matches("\U00020bb7", "a\U00020bb7b"))
+        self.assertTrue(audit_world.keyword_matches("ﾡ", "aﾡb"))
+        self.assertTrue(audit_world.keyword_matches("ힰ", "aힰb"))
+
+
+class KeywordMatcherRound11(unittest.TestCase):
+    def test_a_rejected_occurrence_does_not_hide_an_overlapping_valid_one(self):   # R11.F1
+        self.assertTrue(audit_world.keyword_matches("red red", "infrared red red"))
+        self.assertTrue(audit_world.keyword_matches("dragons dragons", "seadragons dragons dragons"))
+        self.assertFalse(audit_world.keyword_matches("red red", "infrared redred"))
+
+    def test_plane_three_han_and_kana_supplement_match_anywhere(self):   # R11.F4
+        for ch in ("\U00030000", "\U00031350", "\U000323af", "\U0001b001", "\U0001aff0", "\U0001b167"):   # R12.F1: U+1B167 is the last assigned small kana; the class now follows assignment
+            self.assertTrue(audit_world.keyword_matches(ch, "a" + ch + "b"), hex(ord(ch)))
+
+    def test_the_audit_lists_the_plural_of_a_plain_keyword_that_follows_plane_three_han_no_more(self):   # R11.F4
+        w = lore_world((["\U00030000dragon"], "\U00030000dragons"))
+        self.assertEqual(run(w)[9].status, "PASS")
+        w = lore_world((["\U0001b001dragon"], "\U0001b001dragons"))
+        self.assertEqual(run(w)[9].status, "PASS")
+
+    EXTENSION_J = "\U000323b0"   # CJK Extension J, Unicode 17
+
+    @unittest.skipUnless(unicodedata.name("\U000323b0", ""), "this Python's Unicode database (%s) predates Unicode 17 and does not know U+323B0" % unicodedata.unidata_version)
+    def test_extension_j_han_matches_anywhere_and_gets_no_plural(self):   # R12.F1
+        ch = self.EXTENSION_J
+        self.assertTrue(audit_world.keyword_matches(ch, "a" + ch + "b"))
+        w = lore_world(([ch + "dragon"], ch + "dragons"))
+        self.assertEqual(run(w)[9].status, "PASS")
+
+    def test_the_class_is_read_from_the_unicode_database_and_covers_halfwidth_forms(self):   # R12.F1
+        for ch in ("あ", "ア", "一", "豈", "한", "ｦ", "ﾟ", "ﾡ", "ￜ", "\U00020bb7", "\U0001b001"):
+            self.assertTrue(audit_world.has_cjk(ch), hex(ord(ch)))
+        for ch in ("a", "Z", "5", "-", "é", "Ж"):
+            self.assertFalse(audit_world.has_cjk(ch), hex(ord(ch)))
+
+    def test_the_audit_finds_the_second_overlapping_occurrence(self):   # R11.F1
+        w = lore_world((["dragons dragon"], "seadragons dragons dragons"))
+        self.assertEqual(run(w)[9].status, "REPORT")
+
+
+class LoreKeywordEdges(unittest.TestCase):
+    def check(self, *entries):
+        return run(lore_world(*entries))[9]
+
+    def test_keywords_are_read_as_written_without_trimming(self):  # R10.F4
+        c = self.check((["dragon", "dragons "], "Two dragons sleep."))
+        self.assertEqual(c.status, "REPORT")
+
+    def test_the_plural_changes_the_last_word_and_keeps_trailing_characters(self):  # R10.F5
+        c = self.check((["(city)"], "The (cities) burn."))
+        self.assertEqual(c.status, "REPORT")
+        self.assertIn('"(cities)"', c.lines[0])
+        c = self.check((["city!"], "The cities! burn."))
+        self.assertEqual(c.status, "REPORT")
+        self.assertIn('"cities!"', c.lines[0])
+
+    def test_a_fraction_before_the_plural_is_a_boundary(self):  # R10.F6
+        self.assertEqual(self.check((["dragon"], "½dragons")).status, "REPORT")
+
+    def test_no_match_is_made_across_a_field_boundary(self):  # R10.F8
+        w = {"first": "sea", "second": "dragons", "loreEntries": [{"id": "x", "keywords": ["sea\ndragon"]}]}
+        c = audit_world.check_lore_keywords(w)
+        self.assertEqual((c.status, c.lines), ("PASS", []))
+
+    def test_a_cjk_looking_supplementary_keyword_gets_no_plural(self):  # R10.F9
+        self.assertEqual(self.check((["\U00020bb7dragon"], "\U00020bb7dragons")).status, "PASS")
+
+    def test_listed_plural_is_compared_under_the_matchers_case_rule(self):  # R10.F10
+        c = self.check((["city", "CİTİES"], "CİTİES"))
+        self.assertEqual((c.status, c.lines), ("PASS", []))
+
+
+class PluralForms(unittest.TestCase):
+    def test_one_plural_per_word_by_its_ending(self):
+        for word, plural in [("dragon", "dragons"), ("city", "cities"), ("box", "boxes"), ("bus", "buses"), ("quiz", "quizes"),
+                             ("church", "churches"), ("dish", "dishes"), ("day", "days"), ("Sea Dragon", "Sea Dragons"),
+                             ("Lady", "Ladies")]:
+            self.assertEqual(audit_world.plural_of(word), plural, word)
+
+
+class LoreKeywords(unittest.TestCase):
+    def check(self, *entries):
+        return run(lore_world(*entries))[9]
+
+    def test_a_plural_in_the_text_with_no_plural_keyword_is_listed(self):
+        for kw, text, plural in [("dragon", "Two dragons sleep.", "dragons"), ("city", "The cities burn.", "cities"),
+                                 ("box", "Three boxes stand.", "boxes"), ("car", "two cars pass", "cars")]:
+            c = self.check(([kw], text))
+            self.assertEqual(c.status, "REPORT", kw)
+            self.assertIn(f'"{kw}"', c.lines[0])
+            self.assertIn(f'"{plural}"', c.lines[0])
+
+    def test_check_9_never_fails(self):
+        w = lore_world((["dragon"], "Two dragons sleep."))
+        self.assertEqual(audit_world.failures(audit_world.script_checks(w, {"segments": SEGMENTS})), [])
+
+    def test_a_word_that_only_contains_the_plural_is_not_a_match(self):
+        c =self.check((["car"], "She cares about him."))
+        self.assertEqual((c.status, c.lines), ("PASS", []))
+
+    def test_an_entry_that_lists_both_forms_gets_no_line(self):
+        c = self.check((["dragon", "Dragons"], "Two dragons sleep."))
+        self.assertEqual((c.status, c.lines), ("PASS", []))
+
+    def test_both_forms_in_another_entry_do_not_silence_the_line(self):
+        c = self.check((["dragon"], "Two dragons sleep."), (["Dragons"], "x"))
+        self.assertEqual(c.status, "REPORT")
+
+    def test_the_keyword_lists_are_not_part_of_the_text(self):
+        w = lore_world((["dragon"], ""), (["dragons"], ""))
+        w["loreEntries"][0]["content"] = "Nothing here."
+        self.assertEqual(run(w)[9].status, "PASS")  # "dragons" stands only in another entry's keyword list
+
+    def test_a_japanese_keyword_gets_no_plural(self):
+        c = self.check((["魔法"], "魔法s are here"))
+        self.assertEqual((c.status, c.lines), ("PASS", []))
+
+    def test_a_keyword_with_a_plus_is_not_split_and_every_entry_is_read(self):
+        w = lore_world((["dragon+egg"], "A dragon and an egg."), (["dragon"], "Two dragons sleep."))
+        w["loreEntries"][1]["alwaysOn"] = True
+        w["loreEntries"][1]["dice"] = {"sides": 6}
+        lines = run(w)[9].lines
+        self.assertEqual(len(lines), 1)  # the alwaysOn and dice entry is read; "dragon+egg" is not split, so it lists nothing
+        self.assertIn('"dragon"', lines[0])
+
+
+def directive_world(top=None, cal=None):
+    w = clean_world_json()
+    if top is not None:
+        w["dailyPlannerDirective"] = top
+    if cal is not None:
+        w["calendarConfig"]["dailyPlannerDirective"] = cal
+    return w
+
+
+class DirectivePlacement(unittest.TestCase):
+    def test_a_directive_only_under_calendar_config_gets_one_line(self):
+        c = run(directive_world(cal="Plan the day."))[10]
+        self.assertEqual(c.status, "REPORT")
+        self.assertEqual(len(c.lines), 1)
+        self.assertIn("calendarConfig.dailyPlannerDirective", c.lines[0])
+        self.assertIn("top level", c.lines[0])
+        self.assertIn("ignored", c.lines[0])
+
+    def test_a_directive_in_both_places_gets_one_line_naming_the_value_in_force(self):
+        c = run(directive_world(top="Top value.", cal="Nested value."))[10]
+        self.assertEqual(len(c.lines), 1)
+        self.assertIn("calendarConfig.dailyPlannerDirective", c.lines[0])
+        self.assertIn("top-level", c.lines[0])
+        self.assertIn("differ", c.lines[0])
+        same = run(directive_world(top="Same.", cal="Same."))[10]
+        self.assertEqual(len(same.lines), 1)
+        self.assertNotIn("differ", same.lines[0])
+        self.assertIn("same", same.lines[0])
+
+    def test_a_directive_only_at_the_top_level_or_nowhere_gets_no_line(self):
+        for w in (directive_world(top="Top value."), directive_world()):
+            c = run(w)[10]
+            self.assertEqual((c.status, c.lines), ("PASS", []))
+
+    def test_check_10_never_fails(self):
+        w = directive_world(cal="Plan the day.")
+        self.assertEqual(audit_world.failures(audit_world.script_checks(w, {"segments": SEGMENTS})), [])
+
+
+class SummaryLengthAndSceneEndings(unittest.TestCase):
+    def refused(self, words):
+        w = clean_world_json()
+        w["settingSummary"] = " ".join(["word"] * words)
+        try:
+            audit_world.require_export_fields(w, "worlds/w/g/world.json", {})
+        except SystemExit as e:
+            return str(e)
+        return None
+
+    def test_19_words_are_refused_with_the_count_and_20_pass(self):
+        text = self.refused(19)
+        self.assertIsNotNone(text)
+        self.assertIn("19", text)
+        self.assertIn("settingSummary", text)
+        self.assertIsNone(self.refused(20))
+
+    def test_the_minimum_is_the_named_constant(self):
+        self.assertEqual(audit_world.MIN_SETTING_SUMMARY_WORDS, 20)
+
+    def test_no_script_check_holds_an_expectation_of_scene_ending_values(self):
+        for values in ((5, 8, 12), (6, 10, 16)):
+            w = clean_world_json()
+            w["calendarConfig"].update(earliestClosePrompts=values[0], minPromptsBeforeTransition=values[1], usualMaxPrompts=values[2])
+            for n, c in run(w).items():
+                self.assertEqual((n, c.status, c.lines), (n, "PASS", []))
 
 
 if __name__ == "__main__":

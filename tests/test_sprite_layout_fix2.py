@@ -112,7 +112,7 @@ class View(unittest.TestCase):
     def setUp(self):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
-        self.root = Path(t.name)
+        self.root = Path(t.name).resolve()          # the tool names resolved paths; a Windows temp path may hold an 8.3 short name
         self.wdir, self.s = sf.make_world(self.root, exprs=KEYS, locations=True, scale={"source": "x", "proposed": 1.0, "corrected": None})
 
     def doc(self, **more):
@@ -227,7 +227,13 @@ class View(unittest.TestCase):
         with self.assertRaises(SystemExit) as cm:          # the layout settings sit in the world folder: beside a game file they are refused
             sprite_layout.refuse_game_local(self.wdir, gdir)
         self.assertIn("beside the game", str(cm.exception))
-        self.assertIn(str(gdir / "config.json"), str(cm.exception))
+        # the refusal opens with the resolved path: a temporary folder in a short form (RUNNER~1 on a hosted Windows runner) resolves to
+        # its long form; the whole refusal is compared, so a refusal naming config.json.bak or any other file fails
+        expected = (f"{(gdir / 'config.json').resolve()} holds the {sprite_layout.BLOCK!r} block beside the game file: for a world of "
+                    f"the shared sprite layout the block (and the sprite folder it names) sits in the world folder's config.json "
+                    f"{self.wdir.resolve() / 'config.json'}, so every tool reads one origin. Move the block and the sprite folder to "
+                    f"the world folder")
+        self.assertEqual(str(cm.exception), expected)
 
     def test_f11_a_malformed_characters_value_is_a_named_refusal(self):
         for bad in (None, {}, "x", [None], [3]):
@@ -297,7 +303,7 @@ class Archive(unittest.TestCase):
     def test_f17_the_archive_differs_at_exactly_the_two_full_body_references_with_the_hashes_exchanged(self):
         wdir, s = tcp.layout_world(self.root, name="rel")
         authored = json.loads((wdir / "adv" / "authored.json").read_text(encoding="utf-8"))
-        authored["settingSummaryAppend"] = "Adventurer is a kingdom where Stand-in lives."
+        authored["settingSummaryAppend"] = "Adventurer is a kingdom where Stand-in lives, and the rest of this summary is long enough for the platform to start a game."
         (wdir / "adv" / "authored.json").write_text(json.dumps(authored), encoding="utf-8")
 
         def build_archive(folder, tag):
@@ -348,7 +354,7 @@ class ReleaseSource(rb.Base):
                                          ("Bb", "bb", [], "text-blue-400"), ("Cc", "cc", [], "text-green-300"))]
         chars[0]["appearance"] = fixture.IDENTITY
         draft = {"worldName": "Test World", "worldId": "test_world", "moods": [], "locations": {},
-                 "settingSummary": "Test World is a kingdom where Aa and Bb live.", "calendarConfig": calendar_config(),
+                 "settingSummary": "Test World is a kingdom where Aa and Bb live, and the rest of this summary is long enough for the platform to start a game.", "calendarConfig": calendar_config(),
                  "stage": fullbody_build.stage_for(art, [("Aa", art["characters"]["aa"])]), "characters": chars}
         build_world.fill_locations(self.wdir, art, draft, [])
         with_coupled_fields(draft)

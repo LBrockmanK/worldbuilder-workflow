@@ -667,7 +667,9 @@ def storyline_text(wdir: Path, game_id: str, cid: str) -> str | None:
     path = wdir / "storylines" / game_id / f"{cid}.txt"
     if not path.exists():
         return None
-    text = path.read_text(encoding="utf-8").strip()
+    with path.open(encoding="utf-8", newline="") as fh:          # no translation by the read: the two lines below own it
+        text = fh.read()
+    text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     if not text:
         raise SystemExit(f"{path.relative_to(wdir).as_posix()}: the storylines file is empty; delete it or write the storylines")
     return text

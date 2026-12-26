@@ -9,8 +9,11 @@ file; (c) that every 「quote」 of the sheet is found in the extraction file; (
 file is accounted for by its id on exactly one line of the right section, with the fields the layout requires
 carried verbatim; (e) the shape: the frontmatter keys, the section headings in order, the topic headings, the
 table columns, the Provenance lines; (f) the set of sheets in the folder; (g) the `OPEN` contradictions, counted
-as holds; (i) when the settings turn it on, the English renderings of the Profile lines. A world's rules module
-may add checks of its own to each character sheet.
+as holds; (i) when the settings turn it on, the English renderings of the Profile lines; (j) that no paragraph of the Profile,
+Facts or catalogue sections lacks an extraction id (`prose:`). In those sections a line is a heading, a table row, a bullet,
+a continuation of a bullet (an indented line directly under a bullet or another continuation, read with its bullet) or a
+paragraph line; a run of paragraph lines is one paragraph, and it passes when it names an id of the paired extraction file.
+A world's rules module may add checks of its own to each character sheet.
 
 The extraction file's layout, which this tool reads: the sections `## Structured facts` (a table of Field, Value,
 Source), `## Facts` (bullets `- 「quote」 — speaker — gloss (source: <path>; <path>)` under `### Launch batch <n>`
@@ -520,8 +523,8 @@ def sheet_renderings(text, ex, settings):
     for title, body in sections:
         if title not in titles:
             continue
-        for _, line in body:
-            ids = line_ids(line) if line.startswith("- ") else []
+        for _, kind, line in sheet_lines(body):
+            ids = line_ids(line) if kind == "bullet" else []
             row = by_id.get(ids[0]) if len(ids) == 1 else None
             if row is None or row.kind != "P":
                 continue
@@ -800,8 +803,8 @@ def omitted_quote_bytes(sections, by_id):
     for title, body in sections:
         if title != "Facts":
             continue
-        for _, line in body:
-            if line.startswith("- ") and "「" not in line:
+        for _, kind, line in sheet_lines(body):
+            if kind == "bullet" and "「" not in line:
                 for i in line_ids(line):
                     row = by_id.get(i)
                     if row is not None and row.kind == "F" and row.quote is not None:
@@ -842,6 +845,7 @@ class Report:
         self.renderings_passed = 0
         self.seen = {}   # {id: [line numbers]} of a world file, for the accounting over the set
         self.ruling_file, self.standing_rulings = None, set()
+        self.aggregate = False   # True for the report over the world files taken together: it is no sheet, and its holds are the files' own
 
     def fail(self, msg, addr=None):
         self.fails.append(msg)
@@ -868,6 +872,60 @@ def split_sections(text):
         elif cur is not None:
             cur[1].append((no + 1, lines[no]))
     return keys, sections
+
+
+_LIST_ITEM = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])(?:[ \t]+|$)")
+
+
+def _is_table_row(stripped):
+    """A line is a table row when it starts and ends with a pipe and holds at least two cells; any other pipe-led line is prose."""
+    closing = stripped.endswith("|") and not stripped.endswith("\\|")   # an escaped pipe is cell content, not a delimiter
+    return len(stripped) > 1 and stripped.startswith("|") and closing and len(split_row(stripped)) >= 2
+
+
+def sheet_lines(body):
+    """[(line number, kind, text)] of the non-blank lines of a section the prose rule reads (Profile, Facts, a catalogue). The kind is
+    `heading` (a `#` line), `table` (a `|` row), `bullet` (a `- ` line), or `paragraph`. An indented line that directly follows a bullet
+    or another continuation of it, with no blank line between, is a continuation: it joins its bullet's text (one space between the
+    lines, ends trimmed), so the bullet's citation covers its wrapped lines. Every other line is a paragraph line, and a run of
+    paragraph lines with no blank or other line between is one paragraph, joined the same way and numbered at its first line."""
+    out, open_kind = [], None   # open_kind: `bullet` or `paragraph` when the last line continues into the next one
+    for no, line in body:
+        if not line.strip():
+            open_kind = None
+            continue
+        stripped = line.strip()
+        if re.match(r"#{1,6}\s", line):
+            out.append((no, "heading", line))
+            open_kind = None
+        elif _is_table_row(stripped):
+            out.append((no, "table", line))
+            open_kind = None
+        elif _LIST_ITEM.match(line):
+            # every Markdown list item is a bullet (`-`, `*`, `+`, `1.`, `1)`); it is read in the `- ` form the line checks expect
+            out.append((no, "bullet", "- " + _LIST_ITEM.sub("", line, count=1).rstrip()))
+            open_kind = "bullet"
+        elif open_kind == "bullet" and line[0] in " \t":
+            n, kind, text = out[-1]
+            out[-1] = (n, kind, text.rstrip() + " " + stripped)   # an empty marker's "- " loses its trailing space
+        elif open_kind == "paragraph":
+            n, kind, text = out[-1]
+            out[-1] = (n, kind, text + " " + stripped)
+        else:
+            out.append((no, "paragraph", stripped))
+            open_kind = "paragraph"
+    return out
+
+
+_PLACEHOLDER = "None recorded."   # what the sheet driver writes into a Profile or catalogue that has no rows: it states no fact
+
+
+def check_paragraph(r, no, text, by_id, alone=False):
+    """A paragraph of a Profile, Facts or catalogue section must cite an id of the paired extraction file. The placeholder
+    passes only as the one content line of its section (`alone`)."""
+    if (alone and text == _PLACEHOLDER) or any(i in by_id for i in re.findall(r"\b[PFOCD]\d{4}\b", text)):
+        return
+    r.fail("prose: line %d: the paragraph cites no extraction id (%s)" % (no, text[:60]), "line:%d" % no)
 
 
 def line_ids(line):
@@ -940,7 +998,14 @@ def check_sheet(path, ctx):
         r.fail("shape: the sections are not these, in this order: %s (found: %s)" % (", ".join(expected_sections), ", ".join(found) or "none"))
     # (c) every quote of the sheet is in the extraction file
     norm_lines = [cq.norm(l) for l in ex.lines]
-    for lno, tline in enumerate(text.splitlines(), 1):
+    titles = profile_titles(settings)
+    read_nos = {no for title, body in sections if title in titles or title == "Facts" for no, _ in body}
+    # the sections the prose rule reads are checked a bullet at a time, its wrapped lines joined; every other line as it stands
+    quote_lines = [(n, l) for n, l in enumerate(text.splitlines(), 1) if n not in read_nos]
+    for title, body in sections:
+        if title in titles or title == "Facts":
+            quote_lines.extend((n, l) for n, _, l in sheet_lines(body))
+    for lno, tline in quote_lines:
         for q in cq.QUOTE.findall(tline):
             nq = cq.norm(q)
             if nq and not any(nq in l for l in norm_lines):
@@ -950,12 +1015,16 @@ def check_sheet(path, ctx):
         topics = part[1]
     else:
         topics = settings.world_topics if world else settings.character_topics
-    titles = profile_titles(settings)
     for title, body in sections:
         table = title in COLUMNS
         header_seen = False
         topic = None
-        for no, line in body:
+        reads = title in titles or title == "Facts"   # the sections the prose rule reads
+        logical = sheet_lines(body) if reads else [(n, None, l) for n, l in body]
+        for no, kind, line in logical:
+            if kind == "paragraph":
+                check_paragraph(r, no, line, by_id, alone=len(logical) == 1)
+                continue
             if title == "Facts" and line.startswith("### "):
                 topic = line[4:].strip()
                 if topics is not None and topic not in topics:
@@ -1224,6 +1293,7 @@ def check_world_set(reports, ctx):
     one line across the files (the unknown ids and the ids of another section were reported where the line was read). Its bytes are the
     files' sum; its fails are the accounting fails only."""
     r = Report(WORLD)
+    r.aggregate = True
     ex = ctx.extraction(WORLD)
     r.bytes = sum(x.bytes for x in reports)
     r.tokens = sum(x.tokens for x in reports)
@@ -1336,9 +1406,16 @@ def main(argv=None):
             t[1] += v[1]
     for f in set_fails:
         print("FAIL " + f)
+    sheets = [r for r in reports if not r.aggregate]   # the aggregate world report is no sheet, and holds its files' contradictions again
     if totals:
-        print("accounting over %d sheet(s): %s" % (len(reports), "; ".join("%s %d of %d" % (k, v[0], v[1]) for k, v in sorted(totals.items()))))
-    print("%d sheet(s) checked, %d FAIL line(s), %d open contradiction(s)" % (len(reports), bad, sum(r.holds for r in reports)))
+        print("accounting over %d sheet(s): %s" % (len(sheets), "; ".join("%s %d of %d" % (k, v[0], v[1]) for k, v in sorted(totals.items()))))
+    # the aggregate world report counts the whole world's OPEN contradictions once; with it present, the world files' own holds
+    # stay out of the sum, so a run that names only some of the files keeps them
+    if any(r.aggregate for r in reports):
+        holds = sum(r.holds for r in reports if r.aggregate) + sum(r.holds for r in sheets if r.name not in ctx.parts)
+    else:
+        holds = sum(r.holds for r in sheets)
+    print("%d sheet(s) checked, %d FAIL line(s), %d open contradiction(s)" % (len(sheets), bad, holds))
     return 1 if bad else 0
 
 

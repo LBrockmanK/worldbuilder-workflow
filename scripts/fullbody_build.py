@@ -31,7 +31,7 @@ DEFAULT_FRAMING_NAMES = {"thigh": "thigh", "ankle": "ankle", "full": "full"}
 BUST_SOURCES = ("crops", "square")
 # the stage keys of a full-body world; mode "stage" is the game's Visual novel layout (without it the game opens in its
 # Portraits layout); art.json "fullbody": {"stage": {...}} overrides single keys
-STAGE_KEYS = {"mode": "stage", "spriteFraming": "full", "spriteShape": "portrait", "vnReferenceFraming": "full",
+STAGE_KEYS = {"mode": "stage", "spriteFraming": "full", "spriteShape": "tall", "vnReferenceFraming": "full",
               "phone": {"spriteFraming": "full"}}
 STAGE_OVERRIDE_KEYS = tuple(STAGE_KEYS)   # the only keys art.json "fullbody": {"stage": {...}} may set
 EXPRESSION_STAY = " The character stays the same size as in Image 1, standing on the same ground line."

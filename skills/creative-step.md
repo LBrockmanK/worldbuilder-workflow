@@ -4,7 +4,7 @@
 
 A worldbuilder entity item is a tracked item with three middle steps: a creative step, a critic step and a creative revision step. The entity skill is the creative role's instructions. This file says how a creative step starts, how it ends, and how the revision step uses the critic's report. The entity skill says what the notes contain.
 
-This file covers the entity notes of an entity item only. The Foundation item's documents (the foundation document and `project/direction.md`) are written by that item's builder, outside the creative step.
+This file covers the entity notes of an entity item, and, in its last section, the planning of world notes written in bulk by a work item's Plan. The Foundation item's documents (the foundation document and `project/direction.md`) are written by that item's builder, outside the creative step.
 
 The interview does not happen in the creative step. The definer ran it in rounds on the answer page before the item's Specification was approved, and the Specification holds the answers. The interview questions for each entity live in the entity skill's `## Interview` section, which the definer reads. `## What every entity note shares` below holds the rules that apply to every entity note and every interview; the entity skills cite it and do not restate it.
 
@@ -41,7 +41,7 @@ The orchestrator writes each proposal as a seed note in the world's Anima domain
 
 ## Hand on
 
-The creative step ends by returning: the paths of the notes it wrote or changed, any questions, and the spin-off proposals. After the first creative step, the critic step runs next: `worldbuilder-review` with the entity notes, each note's governing format document and all reference material used. The revision step applies the auto-fix findings, and escalated findings go to the human. After the revision step, the item goes to its final review.
+The creative step ends by returning: the paths of the notes it wrote or changed, any questions, and the spin-off proposals. Before the critic step, the session checks each drafted or revised entity note with the script `scripts/check_notes.py` in the worldbuilder plugin folder: `python -X utf8 "<worldbuilder>/scripts/check_notes.py" --world-root <world root> [--type <type>] [--waive <check>]... NOTE...`. It names as waived (`--waive`) the checks that the note's work item waives in its Specification: `introduction`, `scene-effects`, `concept-layer`, `concept-aliases` and `concept-description`. A waiver applies to every note of one run, so the session runs the script once per set of the same waivers and the same `--type`. It passes `--type` for a note that carries no `type` property. A writer brief names the plugin folder and, per note, the waived checks and the `--type` of a note with no `type` property. A note that fails goes back to the creative step for correction, and the script runs on it again. An exit code of 2 means nothing was checked: the session corrects the call or puts the `ERROR` line to the human, and never starts the critic on a note the script has not checked. A `SKIPPED` line for an entity note (for example a mistyped `--type`) means the script made no check on it: the session resolves it before the critic, by correcting the call and running the script again. The critic starts only on notes that pass. A world keeps its forbidden player names in the section `## Forbidden player names` of `project/foundation.md`, one bullet per name; a world with no such list gets the other checks and one `NOTE` line. After the first creative step and that check, the critic step runs next: `worldbuilder-review` with the entity notes, each note's governing format document and all reference material used. The revision step applies the auto-fix findings, and escalated findings go to the human. After the revision step, the item goes to its final review.
 
 ---
 
@@ -75,3 +75,17 @@ A format document's required entries are the entries or tests its type treats as
 ### Closure
 
 The note is open until it carries a closure tag. Mark it `complete` when the entity skill's self-check passes (`../CONTEXT.md`, Status lifecycle).
+
+
+---
+
+## Planning world notes written in bulk
+
+A work item's Plan that writes world notes in bulk follows this section. It does not change the creative step of a worldbuilder entity item described above.
+
+- The plugin's writer helper writes the notes, one character per dispatch.
+- Each brief carries the one `Character: <name>` line, or the one `Note: <path>` line for a note about no single character. The writer refuses a brief that holds neither, several, or both.
+- A note that belongs to a character goes to that character's writer: her arcs, her events, and a shared event, which goes to the writer of the latest-arriving character.
+- A lore, location, group or concept note gets its own writer dispatch.
+- Writer dispatches declare the `world-writer` position at medium effort.
+- A fix wave goes back to the writer that wrote the note.

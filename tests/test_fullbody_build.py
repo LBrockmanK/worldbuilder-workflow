@@ -12,6 +12,7 @@ import build_world, fullbody_build
 
 STAGE = {"mode": "stage", "spriteFraming": "full", "spriteShape": "portrait", "vnReferenceFraming": "full",
          "phone": {"spriteFraming": "full"}}
+DEFAULT_STAGE = {**STAGE, "spriteShape": "tall"}      # what the build writes when the art settings set no stage override
 
 
 class Build(unittest.TestCase):
@@ -410,9 +411,9 @@ class Build(unittest.TestCase):
         self.assertEqual(fullbody_build.character_scale({**self.art_char, "scale": {"proposed": 1.05, "corrected": None}}), 1.05)
         with self.assertRaises(SystemExit):
             fullbody_build.character_scale({"name": "X"})
-        self.assertEqual(fullbody_build.stage_for(self.art, [("Aa", self.art_char)]), {"characters": {"Aa": {"scale": 0.97}}, **STAGE})
-        art = {**self.art, "fullbody": {"stage": {"spriteShape": "tall"}}}
-        self.assertEqual(fullbody_build.stage_for(art, [("Aa", self.art_char)])["spriteShape"], "tall")
+        self.assertEqual(fullbody_build.stage_for(self.art, [("Aa", self.art_char)]), {"characters": {"Aa": {"scale": 0.97}}, **DEFAULT_STAGE})
+        art = {**self.art, "fullbody": {"stage": {"spriteShape": "portrait"}}}
+        self.assertEqual(fullbody_build.stage_for(art, [("Aa", self.art_char)])["spriteShape"], "portrait")
         self.assertEqual(fullbody_build.stage_for(self.art, [("Aa", self.art_char)])["mode"], "stage")
         self.assertIn("mode", fullbody_build.STAGE_OVERRIDE_KEYS)
 
@@ -422,7 +423,7 @@ class Build(unittest.TestCase):
         cards = {"Aa.png": {"name": "Aa", "description": "Aa text."}}
         with mock.patch.object(build_world, "STANDARD_EXPRESSIONS", self.exprs):
             draft, _ = build_world.build(self.wdir, "g", cfg, cards, [], [])
-        self.assertEqual(draft["stage"], {"characters": {"Aa": {"scale": 0.97}}, **STAGE})
+        self.assertEqual(draft["stage"], {"characters": {"Aa": {"scale": 0.97}}, **DEFAULT_STAGE})
         self.assertEqual(len(draft["characters"][0]["spriteSets"]), 4)
         problems = [l for l in build_world.shape_report(draft) if l.startswith("PROBLEM")]
         self.assertEqual(problems, [])
@@ -485,10 +486,16 @@ class Build(unittest.TestCase):
         self.assertEqual([l for l in build_world.shape_report(partial) if l.startswith("PROBLEM stage")], [])
 
     def test_a_full_body_world_with_no_sized_character_still_writes_the_stage(self):
-        self.assertEqual(fullbody_build.stage_for(self.art, []), {"characters": {}, **STAGE})
+        self.assertEqual(fullbody_build.stage_for(self.art, []), {"characters": {}, **DEFAULT_STAGE})
         (self.wdir / "art" / "expressions" / "aa" / "manifest.json").unlink()      # no completed sprite sets
         draft, _ = self._build()
-        self.assertEqual(draft["stage"], {"characters": {}, **STAGE})
+        self.assertEqual(draft["stage"], {"characters": {}, **DEFAULT_STAGE})
+
+    def test_a_world_whose_art_settings_set_portrait_still_builds_portrait(self):
+        art = {**self.art, "fullbody": {**self.art["fullbody"], "stage": {"spriteShape": "portrait"}}}
+        draft, _ = self._build(art)
+        self.assertEqual(draft["stage"]["spriteShape"], "portrait")
+        self.assertEqual(draft["stage"], {"characters": {"Aa": {"scale": 0.97}}, **STAGE})
 
     def test_square_bust_source_refuses_a_full_body_roll_and_a_non_square_picture(self):
         art = self._square_manifest()
@@ -529,6 +536,54 @@ class Build(unittest.TestCase):
         draft = {"characters": [{"name": "A", "spriteSets": [{"name": "d", "description": "", "expressions": {}, "appearance": "",
                                                               "baseImage": "", "framing": 3}]}], "loreEntries": []}
         self.assertTrue(any("framing" in l for l in build_world.shape_report(draft) if l.startswith("PROBLEM")))
+
+
+class HandOverFromDrawing(unittest.TestCase):
+    """The hand-over from sprite drawing to world build: the acting-text fields come from the prompt record saved when the
+    roll was accepted, not from the settings as they stand at build time. Here the saved record differs from the current
+    art settings in every part the build exports, and the expected values are written out as literals."""
+
+    SAVED_LOOK = "moonlit watercolour. Vael, a tall woman with a silver braid."
+    SAVED_ACTING = {
+        "neutral": "standing under a lantern, hands clasped; a quiet smile.",
+        "happy": "Face: a beaming grin, eyes crinkled. Body language: arms thrown wide.",
+        "sad": "Face: tears at the corners of her eyes. Body language: shoulders hunched, head down.",
+    }
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.wdir = fixture.make_world(Path(tmp.name), with_locations=False)
+        self.exprs = list(self.SAVED_ACTING)
+        made = fixture.make_full_body_character(self.wdir, "aa", self.exprs)
+        for e, rel in made["rolls"].items():
+            record = (self.wdir / rel.split("worlds/w/", 1)[1]).with_suffix(".prompt.txt")
+            record.write_text(fixture.prompt_record(self.SAVED_LOOK, self.SAVED_ACTING[e], e), encoding="utf-8")
+        # the settings now: another style, another identity, other expression wording, and a replacement that applies
+        char = {"name": "Aa", "identity": "a short man in a green coat", "neutral": made["neutral"],
+                "expression_face": {"happy": "a smirk", "sad": "a frown"},
+                "scale": {"source": "tall", "proposed": 1.05, "corrected": 0.97}}
+        self.art = {"source_dir": "src", "sprite_type": "full_body", "picked_style": "s",
+                    "styles": {"s": {"text": "flat cartoon."}}, "characters": {"aa": char}, "framing": "f",
+                    "fullbody": {"bust_source": "crops", "appearance_replacements": {"Vael": "Valerie"}}}
+        self.char = char
+
+    def sets(self):
+        with mock.patch.object(build_world, "STANDARD_EXPRESSIONS", self.exprs):
+            return build_world.sprite_sets(self.wdir, "aa", self.char, self.art)
+
+    def test_build_fields_equal_the_parts_the_prompt_was_drawn_from(self):
+        sets = self.sets()
+        self.assertEqual([s["name"] for s in sets], ["default", "default--thigh", "default--ankle", "default--full"])
+        for s in sets:
+            # the saved Subject line with the replacement applied; nothing of the current style or identity
+            self.assertEqual(s["appearance"], "moonlit watercolour. Valerie, a tall woman with a silver braid.")
+            # the saved Pose and expression lines with the fixed expression suffix removed
+            self.assertEqual(s["expressionPrompts"], {
+                "neutral": "standing under a lantern, hands clasped; a quiet smile.",
+                "happy": "Face: a beaming grin, eyes crinkled. Body language: arms thrown wide.",
+                "sad": "Face: tears at the corners of her eyes. Body language: shoulders hunched, head down.",
+            })
 
 
 class OnlyPillow(unittest.TestCase):

@@ -3,7 +3,7 @@
 Usage (run from anywhere; a world folder is given by path):
   python -I scripts/audit_world.py script (--world FOLDER [--game G] | --file PATH) [--segments S ...] [--patterns FILE]
                                      [--config FILE]
-      Runs the seven script checks on FOLDER/<game>/world.json (or any world file with --file), prints each
+      Runs the ten script checks on FOLDER/<game>/world.json (or any world file with --file), prints each
       check as PASS, FAIL or REPORT naming the field and the offending text, and writes the same text as a NEW file
       <world file folder>/audit/<UTC timestamp>-script.txt that opens with the SHA-256 digest of the world file it read.
       Exit status 1 when a check fails. A report is never overwritten; a clashing name is refused.
@@ -18,8 +18,12 @@ Usage (run from anywhere; a world folder is given by path):
           set is in scripts/platform-colours.json, with its source URL and date), unique across the world's whole cast
         5 calendar: daysPerSeason 14, daySegments exactly the declared names (any count, at least one), the fields that name segments
           (weatherPools per season, locations) keyed by exactly those names, artStyle.background.time_contexts by the names lowercased
-          with spaces as underscores (Blood Day -> blood_day, the form the platform reads), and
-          trigger days at most twice the year length, and every story trigger declaring its "kind" (opening, world, quest or
+          with spaces as underscores (Blood Day -> blood_day, the form the platform reads), calendarConfig.baseYear and
+          startingYear each a whole number when present and equal when both are present, every story trigger's
+          triggerOnDay a whole number of at least 1 and at most the world's limit (config.json "audit":
+          {"trigger_day_limit_years": N}, a whole number of years, 1 or more; default 3; an invalid value is a failing line
+          and skips only the comparison with the upper limit; the year is 14 days times the number of seasons),
+          and every story trigger declaring its "kind" (opening, world, quest or
           character; a character event also needs a justification). The declared names are the game's own "segments" in config.json "games", else
           the world's "segments", or --segments.
         6 minor words about the player: child, children, kid, kids, boy, boys, girl, girls, little one, little brother, little
@@ -29,6 +33,14 @@ Usage (run from anywhere; a world folder is given by path):
           collapsed, a fragment exempts nothing). Sentences break after . ! ? plus any closing quote or bracket, not after Mr. Mrs. Ms. Dr. St.
         7 player text and recurrence (standard 2): every story trigger has a `recurrence` (check 5 holds the allowed values),
           and every trigger the player can see (`hiddenFromPlayer` not true) has a `playerBlurb` with visible text; a hidden one needs none
+        8 character starting influence: a `startingInfluence` that is present is a whole number from -50 to 100; a character
+          without the key passes
+        9 lore keywords: a keyword whose regular plural (s, es or ies by the word's ending) occurs in the world's text while no
+          keyword of the same entry is that plural; REPORT only. Matching follows the platform: whole words (letters, digits,
+          apostrophes, hyphens), case ignored, a Japanese, Chinese or Korean keyword matches anywhere and gets no plural
+       10 dailyPlannerDirective under calendarConfig: the platform reads the key at the top level only; REPORT only
+      The names check (3) also treats a built-in list of known names (KNOWN_NAMES) as known. A settingSummary of fewer than
+      20 words is refused before any check runs (the required-fields refusal, as for an empty one).
       Waivers: config.json "audit": {"waived_checks": [{"check": 4, "reason": "<one full sentence>"}]} lets the owner
       waive a script check that can fail. The reason is required: one full sentence of at least six words ending in a full
       stop. A waived check still runs and lists every line it finds, but prints as WAIVED (its title carries the reason)
@@ -68,7 +80,11 @@ GOOD_SHADES = {"300", "400"}
 PLATFORM_COLOURS = {f"text-{hue}-{shade}"
                     for hue, shades in json.loads(PLATFORM_COLOURS_FILE.read_text(encoding="utf-8"))["classes"].items()
                     for shade in shades}
+# names check 3 never reports, in every world, beside the world's own audit.known_names (the platform's author credit)
+KNOWN_NAMES = ["CaptainBetty"]
+MIN_SETTING_SUMMARY_WORDS = 20  # the platform's World Builder refuses to start a game on fewer (docs/target-system.md)
 DAYS_PER_SEASON = 14
+DEFAULT_TRIGGER_DAY_LIMIT_YEARS = 3  # a world that sets no audit.trigger_day_limit_years
 TRIGGER_KINDS = ("opening", "world", "quest", "character")
 # The platform's story-trigger recurrence field (ainime-games.com script bundle, 2026-10-21): the editor writes "recurrence" as one of
 # these and "recurring" as true exactly for "yearly"; "interval" also carries "recurrenceIntervalDays".
@@ -209,7 +225,7 @@ def known_words(world: dict, audit: dict) -> set:
     for e in world.get("loreEntries", []):
         kw = e.get("keywords", [])
         names += kw if isinstance(kw, list) else [kw]
-    names += audit.get("known_names", [])
+    names += KNOWN_NAMES + list(audit.get("known_names", []))
     cal = world.get("calendarConfig") or {}
     for key in ("seasons", "daysOfWeek", "daySegments"):
         names += cal.get(key, [])
@@ -276,11 +292,37 @@ def check_colours(world: dict, config: dict = None) -> Check:
     return c
 
 
-def check_calendar(world: dict, segments, event_keys: bool = True) -> Check:
-    c = Check(5, "calendar: 14-day seasons, the declared segments, coupled keys, trigger days, character-event justifications")
+def is_whole(value) -> bool:
+    """A whole number as JSON holds one: an int, and never true or false."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def check_calendar(world: dict, segments, event_keys: bool = True, limit_years=DEFAULT_TRIGGER_DAY_LIMIT_YEARS) -> Check:
+    """`limit_years` is the world's limit of a story event's day in years, as config.json "audit" sets it (any value, so
+    an invalid one is reported here); a limit that is not a whole number of 1 or more skips only the upper-limit comparison."""
+    c = Check(5, "calendar: 14-day seasons, the declared segments, coupled keys, year fields, trigger days, character-event justifications")
+    limit_ok = is_whole(limit_years) and limit_years >= 1
+
+    def trigger_days(year):
+        """The setting line and each trigger's day tests; `year` None (no calendar) skips only the upper-limit comparison."""
+        if not limit_ok:
+            c.lines.append(f"audit.trigger_day_limit_years: {limit_years!r} must be a whole number of 1 or more "
+                           "(config.json \"audit\"); the comparison with the upper limit was skipped")
+        for t in world.get("storyTriggers", []):
+            day = t.get("triggerOnDay")
+            where = f'storyTriggers[{t.get("id") or t.get("name")}].triggerOnDay'
+            if not is_whole(day):
+                c.lines.append(f"{where}: {day!r} is not a whole number")
+            elif day < 1:
+                c.lines.append(f"{where}: {day!r} is below 1")
+            elif limit_ok and year is not None and day > limit_years * year:
+                c.lines.append(f"{where}: {day!r} is beyond the world's limit of {limit_years * year} days "
+                               f"({limit_years} year{'s' if limit_years != 1 else ''} of {year} days)")
+
     cal = world.get("calendarConfig")
     if not isinstance(cal, dict):
         c.lines.append("calendarConfig: missing")
+        trigger_days(None)
         return c
     declared = list(segments or [])
     if not declared:
@@ -310,12 +352,15 @@ def check_calendar(world: dict, segments, event_keys: bool = True) -> Check:
     keyed("artStyle.background.time_contexts", ((world.get("artStyle") or {}).get("background") or {}).get("time_contexts"),
           [time_context_key(s) for s in declared])  # the platform reads these under the lowercased, underscored name
     keyed("locations", world.get("locations"))
-    year = DAYS_PER_SEASON * len(cal.get("seasons") or [])
+    present = [k for k in ("baseYear", "startingYear") if k in cal]
+    for k in present:
+        if not is_whole(cal[k]):
+            c.lines.append(f"calendarConfig.{k}: {cal[k]!r} is not a whole number")
+    if len(present) == 2 and all(is_whole(cal[k]) for k in present) and cal["baseYear"] != cal["startingYear"]:
+        c.lines.append(f"calendarConfig.startingYear {cal['startingYear']!r} and calendarConfig.baseYear {cal['baseYear']!r} "
+                       "are not equal: the two fields must agree when both are present (a file may carry neither, one, or two equal years)")
+    trigger_days(DAYS_PER_SEASON * len(cal.get("seasons") or []))
     for t in world.get("storyTriggers", []):
-        day = t.get("triggerOnDay")
-        if not isinstance(day, int) or isinstance(day, bool) or day > 2 * year:
-            c.lines.append(f'storyTriggers[{t.get("id") or t.get("name")}].triggerOnDay: {day!r} is beyond twice the '
-                           f"year length ({2 * year})")
         who = t.get("id") or t.get("name")
         rec = t.get("recurrence")
         if rec is not None and rec not in RECURRENCES:
@@ -336,6 +381,127 @@ def check_calendar(world: dict, segments, event_keys: bool = True) -> Check:
         if t.get("kind") == "character" and not (isinstance(just, str) and just.strip()):
             c.lines.append(f'storyTriggers[{who}]: a character event ("kind": "character") '
                            "needs a non-empty \"justification\" saying why it belongs on the calendar")
+    return c
+
+
+def check_starting_influence(world: dict) -> Check:
+    """Every character that carries `startingInfluence` holds a whole number from -50 to 100; a character without it passes."""
+    c = Check(8, "character starting influence: a whole number from -50 to 100")
+    for ch in world.get("characters", []):
+        if not isinstance(ch, dict) or "startingInfluence" not in ch:
+            continue
+        v, where = ch["startingInfluence"], f'characters[{ch.get("name")}].startingInfluence'
+        if not is_whole(v):
+            c.lines.append(f"{where}: {v!r} is not a whole number")
+        elif not -50 <= v <= 100:
+            c.lines.append(f"{where}: {v!r} is outside -50 to 100")
+    return c
+
+
+_CJK_NAMES = ("CJK UNIFIED IDEOGRAPH", "CJK COMPATIBILITY IDEOGRAPH", "HIRAGANA", "KATAKANA", "HANGUL",
+              "HALFWIDTH KATAKANA", "HALFWIDTH HANGUL")
+
+
+@functools.lru_cache(maxsize=None)
+def _is_cjk_char(ch: str) -> bool:
+    """A Japanese, Chinese or Korean character: its Unicode name, read from the running Python's Unicode database (so new
+    ideograph blocks count as the database learns them), starts with an ideograph, kana or Hangul name; halfwidth forms included."""
+    return unicodedata.name(ch, "").startswith(_CJK_NAMES)
+
+
+def has_cjk(text: str) -> bool:
+    return any(_is_cjk_char(ch) for ch in text)
+# A word character: a letter, a decimal digit, an apostrophe (straight or typographic) or a hyphen. Other numeric
+# characters (fractions, superscripts) are not word characters.
+def _is_word_char(ch: str) -> bool:
+    return ch.isalpha() or ch.isdecimal() or ch in "'’-"
+
+
+def _word_runs(text: str):
+    """The (start, end) of every run of word characters in the text."""
+    runs, start = [], None
+    for i, ch in enumerate(text):
+        if _is_word_char(ch):
+            if start is None:
+                start = i
+        elif start is not None:
+            runs.append((start, i))
+            start = None
+    if start is not None:
+        runs.append((start, len(text)))
+    return runs
+
+
+def keyword_matches(keyword: str, text: str) -> bool:
+    """The platform's lore keyword rule (platform report, 2026-12): a word is a run of letters, digits, apostrophes (straight
+    and typographic) and hyphens; a keyword matches where no word character stands on either side of it, or the text
+    ends; case is ignored; a keyword with a Japanese, Chinese or Korean character matches anywhere. No character inside
+    the keyword has a special meaning."""
+    if not keyword:
+        return False
+    if has_cjk(keyword):
+        return keyword.lower() in text.lower()
+    pattern, pos = re.compile(re.escape(keyword), re.IGNORECASE), 0
+    while True:
+        m = pattern.search(text, pos)
+        if m is None:
+            return False
+        if (m.start() == 0 or not _is_word_char(text[m.start() - 1])) and (m.end() == len(text) or not _is_word_char(text[m.end()])):
+            return True
+        pos = m.start() + 1   # resume one character after a rejected occurrence's start: it may overlap a valid one
+
+
+def plural_of(word: str) -> str:
+    """The plural of a word's last whitespace-separated word, by its ending: s, x, z, ch, sh take "es"; a consonant and "y"
+    become "ies"; every other ending takes "s". Irregular plurals are not formed."""
+    low = word.lower()
+    if low.endswith(("s", "x", "z", "ch", "sh")):
+        return word + "es"
+    if len(low) >= 2 and low.endswith("y") and low[-2].isalpha() and low[-2] not in "aeiou":
+        return word[:-1] + "ies"
+    return word + "s"
+
+
+def check_lore_keywords(world: dict) -> Check:
+    """Report only: a lore keyword whose plural occurs in the world's text while no keyword of the same entry is that plural.
+    Every keyword is read as written, every entry is read, and the keyword lists themselves are not part of the text."""
+    c = Check(9, "lore keywords whose plural form occurs in the text with no matching keyword (report only)", report_only=True)
+    pairs = list(walk(world, skip_keys=("keywords",)))
+    for i, entry in enumerate(world.get("loreEntries") or []):
+        if not isinstance(entry, dict):
+            continue
+        kws = entry.get("keywords") or []
+        kws = [kws] if isinstance(kws, str) else [k for k in kws if isinstance(k, str)]
+        for kw in kws:
+            if not kw or has_cjk(kw):
+                continue
+            runs = _word_runs(kw)
+            if not runs:
+                continue
+            start, end = runs[-1]
+            plural = kw[:start] + plural_of(kw[start:end]) + kw[end:]
+            if any(re.fullmatch(re.escape(plural), k, re.IGNORECASE) for k in kws):
+                continue
+            where = next((p for p, t in pairs if keyword_matches(plural, t)), None)
+            if where is None:
+                continue
+            c.lines.append(f'loreEntries[{entry.get("id") or i}].keywords: "{kw}" has no "{plural}" in the entry, and "{plural}" '
+                           f"occurs in the text (first in {where})")
+    return c
+
+
+def check_directive_placement(world: dict) -> Check:
+    """Report only: the platform reads `dailyPlannerDirective` at the top level; a copy under `calendarConfig` is ignored."""
+    c = Check(10, "dailyPlannerDirective under calendarConfig, where the platform ignores it (report only)", report_only=True)
+    cal = world.get("calendarConfig")
+    if not isinstance(cal, dict) or "dailyPlannerDirective" not in cal:
+        return c
+    if "dailyPlannerDirective" not in world:
+        c.lines.append("calendarConfig.dailyPlannerDirective: the platform reads the key at the top level, and this value is ignored")
+    else:
+        same = world["dailyPlannerDirective"] == cal["dailyPlannerDirective"]
+        c.lines.append("calendarConfig.dailyPlannerDirective: the platform ignores it; the top-level dailyPlannerDirective is in "
+                       "force, and the two values are " + ("the same" if same else "different: they differ"))
     return c
 
 
@@ -413,8 +579,11 @@ def declared_segments(config: dict, game=None):
 def script_checks(world: dict, config: dict, segments=None, patterns=(), game=None, event_keys: bool = True) -> list:
     audit = config.get("audit") or {}
     declared = segments if segments is not None else declared_segments(config, game)
+    limit_years = audit.get("trigger_day_limit_years", DEFAULT_TRIGGER_DAY_LIMIT_YEARS)  # a present value is kept as it is, so a bad one is reported
     checks = [check_genre(world, strip_texts(config, game), patterns), check_wording(world, audit), check_names(world, audit),
-              check_colours(world, config), check_calendar(world, declared, event_keys), check_minor_words(world, audit), check_player_text(world)]
+              check_colours(world, config), check_calendar(world, declared, event_keys, limit_years), check_minor_words(world, audit),
+              check_player_text(world), check_starting_influence(world), check_lore_keywords(world),
+              check_directive_placement(world)]
     return apply_waivers(checks, audit.get("waived_checks", NO_WAIVERS))
 
 
@@ -459,7 +628,8 @@ STAGE_REQUIRED = ("mode", "spriteFraming", "spriteShape")
 
 
 def require_export_fields(world: dict, label: str, art: dict = None) -> None:
-    """Refuse a world file that lacks what the export standard requires: a non-empty `settingSummary` (every world), and,
+    """Refuse a world file that lacks what the export standard requires: a `settingSummary` of at least
+    MIN_SETTING_SUMMARY_WORDS words (every world), and,
     for a full-body world (the art settings' `sprite_type` "full_body", read from `art`), a `stage` block that sets `mode`,
     `spriteFraming` and `spriteShape`. The refusal names the world file (`label`) and every missing field. The older square
     worlds are not asked for a stage block. Both the release command and the `script` command of this tool call it."""
@@ -468,6 +638,8 @@ def require_export_fields(world: dict, label: str, art: dict = None) -> None:
     summary = world.get("settingSummary")
     if not isinstance(summary, str) or not summary.strip():
         problems.append("settingSummary is empty or missing")
+    elif len(summary.split()) < MIN_SETTING_SUMMARY_WORDS:
+        problems.append(f"settingSummary has {len(summary.split())} words, the platform needs at least {MIN_SETTING_SUMMARY_WORDS}")
     if fullbody_build.is_full_body(art or {}):
         stage = world.get("stage")
         stage = stage if isinstance(stage, dict) else {}
