@@ -213,7 +213,7 @@ A world with no `reference/sheets/` folder skips this step. The step is not a pr
 
 ## 6a. The two-part audit
 
-Every export, for a full world as for a quick world, passes the audit in standard 12 in `standards.md` before the archive is built (for the model read, see `--without-model-read` in standard 12). Run it on the final `world.json`, after the pre-flight check, the can-this-ever-fire detection and the derived-output check. A world edit made to fix a finding makes earlier reports stale, so run both parts again after it.
+Every export, for a full world as for a quick world, passes the audit in standard 12 in `standards.md` before the archive is built (for the model read, see `--without-model-read` in standard 12). Run it on the final `world.json`, after the pre-flight check, the can-this-ever-fire detection and the derived-output check. A world edit made to fix a finding makes earlier reports stale, so run both parts again after it (with `--without-model-read`, the script check only).
 
 - **Part 1, script check.** A script reads `world.json` and reports pass or fail for each check in standard 12, naming the field and the offending text. The plugin's audit tool runs it on every world; it takes a world file by path (`--file`) or a world folder with a game (`--world <world folder> [--game <game>]`). For a full world:
   ```bash
@@ -230,7 +230,7 @@ Every export, for a full world as for a quick world, passes the audit in standar
 
   The first command stores the report in the same `audit/` folder, opening with the digest of the file it read. `check-model` exits with status 1 and names each finding that has no disposition. Dispositions go in `audit/dispositions.json`, keyed by the finding's first quoted text, one full sentence each.
 
-The audit passes when the script report shows no failure and the model report is current for the file's digest, with every finding fixed or carrying a recorded disposition. Record both reports and the dispositions in the Export item. A failure in either part blocks the build, except that `build --without-model-read "<reason>"` records a reason in place of the model read (standard 12). The release command's `build` (section 7) runs the script check on the world file again with the settings file (`config.json`) alone, and checks that the model read is current for the file's digest, so a world that has not passed them is never packed. The run of the script check with `--patterns`, `--segments` or another settings file stays a manual step: the build does not repeat it.
+The audit passes when the script report shows no failure and the model report is current for the file's digest, with every finding fixed or carrying a recorded disposition. Record both reports and the dispositions in the Export item (with the option there is no model report to record: the package report's line with the reason is the evidence). A failure in either part blocks the build, except that `build --without-model-read "<reason>"` records a reason in place of the model read (standard 12). The release command's `build` (section 7) runs the script check on the world file again with the settings file (`config.json`) alone, and checks that the model read is current for the file's digest, so a world that has not passed them is never packed (with the option, only the script check is required). The run of the script check with `--patterns`, `--segments` or another settings file stays a manual step: the build does not repeat it.
 
 ---
 

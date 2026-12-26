@@ -1491,10 +1491,16 @@ class Gate:
 
 def check_without_model_read(reason: str, subset: bool) -> None:
     """Refuse the reason for building without a model read before anything is written: it is one line holding one full
-    sentence (the rule of a disposition), and a subset package, which has its own read, takes none."""
+    sentence (the rule of a disposition) that the package report can hold as UTF-8, and a subset package, which has its
+    own read, takes none."""
     import audit_world
     if subset:
         raise ReleaseError("--without-model-read is refused for a subset package, which has its own model read")
+    try:
+        reason.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ReleaseError("the reason of --without-model-read cannot be written as UTF-8 (a byte of the argument "
+                           "could not be decoded)") from None
     if reason.splitlines() != [reason] and reason:
         raise ReleaseError("the reason of --without-model-read must stand on one line, with no line break")
     if not audit_world.is_disposition(reason):

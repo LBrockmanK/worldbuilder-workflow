@@ -427,43 +427,51 @@ REASON = "The owner decided that these packages are built without a passing read
 class WithoutModelRead(Base):
     """`without_model_read` puts a recorded reason in place of the model read, and of nothing else."""
 
-    def plant_open_finding(self):
-        digest = audit_world.sha256((self.wdir / "g" / "world.json").read_bytes())
-        (self.wdir / "g" / "audit" / "20260101T000000Z-model.txt").write_text(
-            chr(10).join([f"world-file-sha256: {digest}", "file: w", "role: auditor", "",
-                          '1. worldName: "Test World" contradicts the summary.', ""]), encoding="utf-8")
+    def assert_built_without_model_read(self, path):
+        """The contract of a build with the option: one report line with the reason in full, no model report named, and
+        the shipped digest that of the world file inside the archive."""
+        text = self.audit_files("*-package.txt")[-1].read_text(encoding="utf-8")
+        lines = text.splitlines()
+        self.assertEqual([x for x in lines if x.startswith("model-read:")],
+                         [f"model-read: the build did not rely on a model read; reason: {REASON}"])
+        self.assertNotIn("model-report:", text)
+        z, _, _ = self.open(path)
+        self.assertIn(f"shipped-world-sha256: {audit_world.sha256(z.read('world.json'))}", lines)
 
     def remove_reports(self):
         for p in self.audit_files("*-model.txt"):
             p.unlink()
 
     def tree(self):
-        return {str(p): p.read_bytes() for d in (self.wdir / "g" / "audit", self.wdir / "exports")
-                if d.exists() for p in d.rglob("*") if p.is_file()}
+        """The two output roots and everything under them: a file's bytes, None for a folder."""
+        return {str(p): p.read_bytes() if p.is_file() else None
+                for d in (self.wdir / "g" / "audit", self.wdir / "exports") if d.exists() for p in [d, *d.rglob("*")]}
 
     def test_no_report_is_refused_without_the_option_and_builds_with_it(self):
         self.remove_reports()
         self.assertIn("no model report", self.refusal())
-        self.assertTrue(self.build(without_model_read=REASON).is_file())
+        self.assert_built_without_model_read(self.build(without_model_read=REASON))
 
     def test_a_stale_report_builds_with_the_option(self):
         self.write_world(lambda w: w.update(worldName="Changed World"), report=False)
         self.assertIn("stale", self.refusal())
-        self.assertTrue(self.build(without_model_read=REASON).is_file())
+        self.assert_built_without_model_read(self.build(without_model_read=REASON))
 
     def test_a_report_with_an_open_finding_builds_with_the_option(self):
-        self.plant_open_finding()
+        plant_model_report(self.wdir / "g", message='1. worldName: "Test World" contradicts the summary.')
         self.assertIn("no disposition", self.refusal())
-        self.assertTrue(self.build(without_model_read=REASON).is_file())
+        self.assert_built_without_model_read(self.build(without_model_read=REASON))
 
     def test_the_package_report_gives_the_reason_and_names_no_model_report_even_with_a_passing_one(self):
-        path = self.build(without_model_read=REASON, now=NOW)
-        text = self.audit_files("*-package.txt")[-1].read_text(encoding="utf-8")
-        lines = text.splitlines()
-        self.assertIn(f"model-read: the build did not rely on a model read; reason: {REASON}", lines)
-        self.assertNotIn("model-report:", text)
-        z, _, _ = self.open(path)
-        self.assertIn(f"shipped-world-sha256: {audit_world.sha256(z.read('world.json'))}", lines)
+        self.assert_built_without_model_read(self.build(without_model_read=REASON))
+
+    def test_the_exception_lasts_for_one_build_and_leaves_the_settings_alone(self):
+        self.remove_reports()
+        config = self.wdir / "config.json"
+        before = config.read_bytes()
+        self.build(without_model_read=REASON)
+        self.assertIn("no model report", self.refusal())
+        self.assertEqual(config.read_bytes(), before)
 
     def test_a_reason_that_is_no_full_sentence_is_refused_writing_nothing(self):
         before = self.tree()
@@ -478,6 +486,12 @@ class WithoutModelRead(Base):
             for reason in (REASON.replace(" that ", chr(code)), REASON + chr(code)):
                 with self.subTest(code=code, reason=reason):
                     self.assertIn("one line", self.refusal(without_model_read=reason))
+        self.assertEqual(self.tree(), before)
+
+    def test_a_reason_that_cannot_be_written_as_utf8_is_refused_writing_nothing(self):
+        before = self.tree()
+        reason = REASON.replace("owner", "own" + chr(0xDCE9))  # an undecodable argument byte arrives as this
+        self.assertIn("UTF-8", self.refusal(without_model_read=reason))
         self.assertEqual(self.tree(), before)
 
     def test_a_subset_with_the_option_is_refused_with_and_without_a_fleet_folder(self):
@@ -528,12 +542,34 @@ class WithoutModelRead(Base):
         self.assertIn(REASON, self.audit_files("*-package.txt")[-1].read_text(encoding="utf-8"))
 
     def test_a_build_without_the_option_writes_the_same_report_lines_as_before(self):
-        self.build(now=NOW)
-        lines = self.audit_files("*-package.txt")[-1].read_text(encoding="utf-8").splitlines()
-        self.assertEqual([x.split(":")[0] for x in lines[:8]],
-                         ["archive", "exported-at", "world-file-sha256", "script-report", "model-report",
-                          "shipped-world-sha256", "shipped-script-report",
-                          "shipped differs from the audited file only by"])
+        path = self.build(now=NOW)
+        text = self.audit_files("*-package.txt")[-1].read_text(encoding="utf-8")
+        z, _, _ = self.open(path)
+        audit = self.wdir / "g" / "audit"
+        world = audit_world.sha256((self.wdir / "g" / "world.json").read_bytes())
+        shipped = audit_world.sha256(z.read("world.json"))
+
+        def named(digest):  # the one script report of the file with this digest
+            found = [p for p in self.audit_files("*-script*.txt")
+                     if p.read_text(encoding="utf-8").startswith(f"world-file-sha256: {digest}")]
+            self.assertEqual(len(found), 1)
+            return f"{found[0].name} sha256 {audit_world.sha256(found[0].read_bytes())}"
+        model = audit / "20260101T000000Z-model.txt"
+        sprites = [f"  {name} / default / {e}: art/{kind}/{name.lower()}/{name.lower()}_{e}.png"
+                   for name in ("Aa", "Bb")
+                   for e, kind in (("neutral", "neutrals"), ("happy", "expressions"), ("sad", "expressions"))]
+        self.assertEqual(text, chr(10).join([
+            "archive: Test-World_g_packed_t1.sbworld",
+            "exported-at: 2026-10-21T12:00:05.000Z",
+            f"world-file-sha256: {world}",
+            f"script-report: {named(world)}",
+            f"model-report: {model.name} sha256 {audit_world.sha256(model.read_bytes())}",
+            f"shipped-world-sha256: {shipped}",
+            f"shipped-script-report: {named(shipped)}",
+            "shipped differs from the audited file only by: the event keys kind and justification, the character key "
+            "cardId, picture paths replaced by asset references or links, and an `image` added to a character that had "
+            "none, equal to the first sprite set's neutral (asserted before the build)",
+            "sprites:", *sprites, "  Cc: no sprites"]) + chr(10))
 
 
 class NoHost(Base):

@@ -221,7 +221,7 @@ Check: search every exported text field for a minor word in the same sentence as
 
 ## 12. The audit
 
-Every export passes two audit parts before packaging. This applies to full worlds and quick worlds alike. A failure in either part blocks the export, except where the release command builds without the model read (under Part 2).
+Every export passes two audit parts before packaging. This applies to full worlds and quick worlds alike. A failure in either part blocks the export, except where the release command builds without the model read (`--without-model-read`, under Part 2).
 
 Run the audit on the world file (`world.json`) that will be packaged.
 
