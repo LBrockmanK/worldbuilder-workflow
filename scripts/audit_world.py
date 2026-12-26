@@ -1,4 +1,4 @@
-"""The audit every export passes before packaging: a script check and a model read of the world file.
+"""The audit every export passes before packaging: a script check and a model read of the world file (or a reason: `build --without-model-read`).
 
 Usage (run from anywhere; a world folder is given by path):
   python -I scripts/audit_world.py script (--world FOLDER [--game G] | --file PATH) [--segments S ...] [--patterns FILE]
@@ -61,7 +61,8 @@ Model-read pass condition: the newest *-model.txt in the audit folder that carri
 object keyed by the finding's first quoted text with one full sentence (at least six words, ending in a full
 stop) saying why the text stands. A finding the file was
 changed to fix needs no disposition: the change makes the report stale and a fresh read follows.
-build_world.py --check runs the script checks (printing, writing no file); the release command's build runs both parts first.
+build_world.py --check runs the script checks (printing, writing no file); the release command's build runs both parts first (its --without-model-read "<reason>"
+records a reason in place of the model read).
 """
 import argparse, functools, hashlib, json, re, secrets, shutil, subprocess, sys, tempfile, unicodedata
 from datetime import datetime, timezone

@@ -93,17 +93,18 @@ export standard's required fields (a settingSummary of at least 20 words; for a 
 spriteFraming and spriteShape), that is stale against the art settings' locations block (it names what differs; the
 fix is to rebuild the world file with the world builder), or that does not pass both parts of the audit as it ships:
 the script audit (a check the settings waive with a recorded reason passes) and a model read of the world file whose
-digest matches. It reads the tracked world file's bytes as they are on disk. After the picture fields are rewritten
+digest matches (--without-model-read "<reason>" records a reason in place of that read). It reads the tracked world file's bytes as they are on disk. After the picture fields are rewritten
 it asserts that the shipped file differs from the audited one only by the audit-only keys (an event's kind and
 justification, a character's cardId), the picture references and, for a character whose audited `image` is absent,
 an `image` equal to the first sprite set's neutral, and runs the script audit again on the shipped
 bytes. A new file audit/<UTC time>-package.txt in the game folder then records the archive's name, the export time,
-the digests of the audited and the shipped world file, the name and digest of each accepted report, the source
+the digests of the audited and the shipped world file, the name and digest of each accepted report (or, in place of
+the model report's line, the reason of --without-model-read), the source
 picture of every sprite and the source of each character's own picture; a repeated build reuses a passing script report with the same text.
 --characters and --locations cut a subset for a trial import (a character is named by the `cardId` of the world
 file, a location by its slug in the art settings; the main menu pictures always go along). A subset is always
 packed, takes no tag and lies in exports/trial/, never under exports/releases/, with no record file, so `publish`
-cannot see it. It is audited as cut: it needs a model read of its own bytes, which --fleet (a fleet plugin folder)
+cannot see it. It is audited as cut: it needs a model read of its own bytes (--without-model-read is refused), which --fleet (a fleet plugin folder)
 runs when none exists. --unconverted packs each picture's own bytes and type with no conversion to WebP; it is for a
 packed build only. A character whose `image` names a picture has that picture packed as a sprite and the field kept
 (packed in a linked build too, never linked); an empty or absent `image` takes the first sprite set's neutral. A field that
@@ -1481,18 +1482,35 @@ def shipped_differences(audited: dict, shipped: dict) -> list[str]:
 
 @dataclass
 class Gate:
-    """The reports a build was admitted by: the script report and the model report of the audited world file."""
+    """What a build was admitted by: the script report, and either the model report of the audited world file or the
+    reason given for building without a model read."""
     script: Path
-    model: Path
+    model: Path | None
+    without_model_read: str | None = None
+
+
+def check_without_model_read(reason: str, subset: bool) -> None:
+    """Refuse the reason for building without a model read before anything is written: it is one line holding one full
+    sentence (the rule of a disposition), and a subset package, which has its own read, takes none."""
+    import audit_world
+    if subset:
+        raise ReleaseError("--without-model-read is refused for a subset package, which has its own model read")
+    if reason.splitlines() != [reason] and reason:
+        raise ReleaseError("the reason of --without-model-read must stand on one line, with no line break")
+    if not audit_world.is_disposition(reason):
+        raise ReleaseError("the reason of --without-model-read must be one full sentence of at least "
+                           f"{audit_world.MIN_DISPOSITION_WORDS} words ending in a full stop")
 
 
 def audit_gate(game_dir: Path, audited: bytes, config: dict, game: str, label: str, now, subset: bool = False,
-               fleet=None, model_runner=None) -> Gate:
+               fleet=None, model_runner=None, without_model_read=None) -> Gate:
     """Both audit parts pass on the world file as it ships, before anything is staged. A waived check passes. A
     subset is audited as cut, so it needs a model read of its own bytes, which `fleet` (a fleet plugin folder) runs
-    when the subset has none."""
+    when the subset has none. `without_model_read`, a reason, takes the place of the model read only."""
     import audit_world
     script = _refused(audit_world.require_script_audit, game_dir, audited, config, now=now, label=label, game=game)
+    if without_model_read is not None:
+        return Gate(script, None, without_model_read.strip())
     if subset and fleet is not None and audit_world.model_read_problems(game_dir, audited)[1] is None:
         _refused(audit_world.model_read, game_dir, audited, fleet, now=now, runner=model_runner, label=label)
     return Gate(script, _refused(audit_world.require_model_read, game_dir, audited))
@@ -1515,7 +1533,10 @@ def write_package_report(game_dir: Path, archive: Path, exported_at: str, audite
     data, report = shipped
     lines = [f"archive: {archive.name}", f"exported-at: {exported_at}", f"world-file-sha256: {audit_world.sha256(audited)}"]
     for label, path in (("script-report", gate.script), ("model-report", gate.model)):
-        lines.append(f"{label}: {path.name} sha256 {audit_world.sha256(path.read_bytes())}")
+        if path is None:
+            lines.append(f"model-read: the build did not rely on a model read; reason: {gate.without_model_read}")
+        else:
+            lines.append(f"{label}: {path.name} sha256 {audit_world.sha256(path.read_bytes())}")
     lines += [f"shipped-world-sha256: {audit_world.sha256(data)}",
               f"shipped-script-report: {report.name} sha256 {audit_world.sha256(report.read_bytes())}",
               "shipped differs from the audited file only by: the event keys kind and justification, the character key "
@@ -1533,7 +1554,7 @@ def write_package_report(game_dir: Path, archive: Path, exported_at: str, audite
 
 
 def build_release(world_dir, content, pictures, tag=None, now=None, characters=None, locations=None, fleet=None,
-                  model_runner=None, unconverted=False) -> Path:
+                  model_runner=None, unconverted=False, without_model_read=None) -> Path:
     """One .sbworld from two settings: the content version and linked or packed pictures. Returns the file.
 
     Before anything is written the world file must carry the export standard's required fields, must not be stale
@@ -1542,9 +1563,13 @@ def build_release(world_dir, content, pictures, tag=None, now=None, characters=N
     references and, for a character whose audited file has no `image`, a shipped `image` equal to the first sprite
     set's neutral. `characters` (ids) and `locations` (slugs) cut a small package for a trial import: always packed,
     given no tag, written to exports/trial/ with no record file, and audited as cut. `unconverted` packs each
-    picture's own bytes (a packed build only). A new file in the game's audit folder records the build."""
+    picture's own bytes (a packed build only). `without_model_read`, one full sentence on one line, builds without a
+    passing model read and records the reason; it is refused for a subset. A new file in the game's audit folder
+    records the build."""
     world_dir = Path(world_dir)
     subset = characters is not None or locations is not None
+    if without_model_read is not None:
+        check_without_model_read(without_model_read, subset)
     if pictures not in ("linked", "packed"):
         raise ReleaseError(f"pictures must be linked or packed, not {pictures!r}")
     if subset:
@@ -1596,7 +1621,7 @@ def build_release(world_dir, content, pictures, tag=None, now=None, characters=N
         if target.exists():
             raise ReleaseError(f"refusing to build: {target} exists")
 
-    gate = audit_gate(game_dir, audited, config, game, label, when, subset, fleet, model_runner)
+    gate = audit_gate(game_dir, audited, config, game, label, when, subset, fleet, model_runner, without_model_read)
 
     pictures_record_sha256 = None
     if has_links:
@@ -2333,6 +2358,10 @@ def main(argv=None, environ=None, make_client=None, fetch=None) -> int:
                                               "it when the subset has none")
     b.add_argument("--unconverted", action="store_true",
                    help="pack each picture's own bytes, with no conversion to WebP (a packed build only)")
+    b.add_argument("--without-model-read", metavar="REASON",
+                   help="build without a passing model read and record REASON, one full sentence on one line, in the "
+                        "package report; only on the owner's decision for these packages (standard 12); refused for a "
+                        "subset package")
     for name in ("tag-source", "publish"):
         t = sub.add_parser(name)
         t.add_argument("--world", type=Path, required=True)
@@ -2362,7 +2391,7 @@ def main(argv=None, environ=None, make_client=None, fetch=None) -> int:
             cmd_pictures(a.world, a.apply, overrides, client, **extra)
         elif a.cmd == "build":
             build_release(a.world, a.content, a.pictures, a.tag, characters=a.characters, locations=a.locations,
-                          fleet=a.fleet, unconverted=a.unconverted)
+                          fleet=a.fleet, unconverted=a.unconverted, without_model_read=a.without_model_read)
         elif a.cmd == "tag-source":
             tag_source(a.world, a.tag)
         else:

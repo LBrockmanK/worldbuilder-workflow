@@ -221,7 +221,7 @@ Check: search every exported text field for a minor word in the same sentence as
 
 ## 12. The audit
 
-Every export passes two audit parts before packaging. This applies to full worlds and quick worlds alike. A failure in either part blocks the export.
+Every export passes two audit parts before packaging. This applies to full worlds and quick worlds alike. A failure in either part blocks the export, except where the release command builds without the model read (under Part 2).
 
 Run the audit on the world file (`world.json`) that will be packaged.
 
@@ -256,7 +256,9 @@ Pass condition:
 - A model report exists for the current world file. Each report records the digest of the file it read. A report for any other digest is stale and does not count.
 - Every finding is either fixed (the fix changes the file, so a fresh read follows) or carries a recorded disposition: one sentence, kept with the export record, saying why the text stands.
 
-The two parts are independent. A clean script report does not replace the model read, and the model read does not replace the script.
+The release command's `build` takes one option in place of this pass condition: `--without-model-read "<reason>"`. It is used only on the owner's decision for the packages at hand. The build then asks for no passing model read, whether or not one exists. The reason is one full sentence of at least six words that ends in a full stop, on one line; the package report gives it in full and says that the build did not rely on a model read. The option replaces the model read only: the required fields, the stale check and both script checks run and refuse as before. It is refused for a subset package, which has its own read. No setting turns the read off, so a later package of the same world needs the read or a new reason of its own.
+
+The two parts are independent. A clean script report does not replace the model read, and the model read does not replace the script. A build made with `--without-model-read` has had no model read that it relies on.
 
 ---
 
