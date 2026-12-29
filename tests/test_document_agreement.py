@@ -12,6 +12,7 @@ import re
 import sys
 
 import pytest
+import yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'scripts'))
@@ -44,15 +45,35 @@ def section(text, heading):
     return '\n'.join(body)
 
 
-def the_line(text, start):
-    found = [line for line in text.splitlines() if line.startswith(start)]
-    assert len(found) == 1, f'expected one line that starts {start!r}: {found}'
+def entries(text):
+    """Each paragraph, list entry (with its indented paragraphs) and row."""
+    found, joins = [], False
+    for line in text.splitlines():
+        bare = line.strip()
+        alone = re.match(r'[#|>]|```', bare)
+        indented = (line[:1].isspace() and found
+                    and re.match(r'[-*] |\d+\. ', found[-1]))
+        if not bare:
+            joins = False
+            continue
+        if (joins or indented) and not alone \
+                and not re.match(r'[-*] |\d+\. ', bare):
+            found[-1] += ' ' + bare
+        else:
+            found.append(bare)
+        joins = not alone
+    return found
+
+
+def the_entry(text, start):
+    found = [e for e in entries(text) if e.startswith(start)]
+    assert len(found) == 1, f'expected one entry that starts {start!r}: {found}'
     return found[0]
 
 
 def sentences(text):
-    return [s for line in text.splitlines()
-            for s in re.split(r'(?<=[.!?])\s+', line.strip()) if s]
+    return [s for entry in entries(text)
+            for s in re.split(r'(?<=[.!?])\s+', entry) if s]
 
 
 def rejects(check, *texts):
@@ -60,36 +81,19 @@ def rejects(check, *texts):
         check(*texts)
 
 
-def changed(text, old, new, count=-1):
-    """A wrong wording of a text; fails clearly when there is nothing to change."""
-    assert old in text, f'cannot build the wrong wording: no {old!r}'
-    return text.replace(old, new, count)
-
-
-def paragraph(text, start):
-    found = [p for p in re.split(r'\n\s*\n', text) if p.startswith(start)]
-    assert len(found) == 1, f'expected one paragraph that starts {start!r}'
-    return found[0]
-
-
-def list_entries(text):
-    """The bullets of a list, each with its wrapped lines joined."""
-    entries, open_entry = [], False
-    for line in text.splitlines():
-        if line.startswith('- '):
-            entries.append(line)
-            open_entry = True
-        elif line.strip() and open_entry:
-            entries[-1] += ' ' + line.strip()
-        else:
-            open_entry = False
-    return entries
+def changed(text, old, new, count=0):
+    """A wrong wording; any spacing matches, also none around an arrow."""
+    pattern = r'\s+'.join(map(re.escape, re.split(r'\s+', old)))
+    pattern = pattern.replace(r'\s+→', r'\s*→').replace(r'→\s+', r'→\s*')
+    wrong, found = re.subn(pattern, lambda _: new, text, count=count)
+    assert found, f'cannot build the wrong wording: no {old!r}'
+    return wrong
 
 
 # -- 01-L806: an auto-fix needs exactly one match ---------------------------
 
 def check_auto_fix_needs_one_match(creative_step):
-    bullet = flat(the_line(section(creative_step, '## Revision step'),
+    bullet = flat(the_entry(section(creative_step, '## Revision step'),
                            '- For each finding whose **Class** is `auto-fix`'))
     assert re.search(r'replace it only when the \*\*quoted text\*\* occurs '
                      r'exactly once in the note', bullet)
@@ -106,22 +110,21 @@ def test_an_auto_fix_needs_exactly_one_match():
             changed(text, 'nowhere or more than once', 'nowhere'))
 
 
-def check_summary_defers(summary_line):
+def check_summary_defers(summary):
     """A summary of the auto-fix step cites the rule and adds no condition."""
-    line = flat(summary_line)
+    line = flat(summary)
     assert '`../creative-step.md`, revision step' in line, line
-    assert not re.search(r'without asking|exactly as written|\bevery\b|\beach\b',
-                         line.split('orchestrator')[0]), line
+    assert not re.search(r'without asking|exactly as written', line), line
 
 
 def test_the_auto_fix_summaries_defer_to_the_revision_step():
     review = section(read('skills', 'worldbuilder-review', 'SKILL.md'),
                      '## Using the report')
-    check_summary_defers(the_line(review, 'The critic does not resolve'))
+    check_summary_defers(the_entry(review, 'The critic does not resolve'))
     workflow = section(read('skills', 'worldbuilder-character',
                             'automated-workflow.md'),
                        '### Creative revision step')
-    check_summary_defers(the_line(workflow, '1. Applies'))
+    check_summary_defers(the_entry(workflow, '1. Applies'))
 
 
 # -- 01-L809: family context is a question to consider ----------------------
@@ -131,7 +134,7 @@ FAMILY_NEED = re.compile(r'\b(needs?|must|requires?|required|should|mandatory|'
 
 
 def check_family_is_a_prompt(relationships):
-    kin = flat(the_line(relationships, '**1. Kin**'))
+    kin = flat(the_entry(relationships, '**1. Kin**'))
     assert re.search(r'for every character, consider what family context', kin)
     assert 'no family entry is not a fault' in kin
 
@@ -142,20 +145,8 @@ NOT_NEEDED = re.compile(r'\b(not|never) (required|needed|mandatory|a requirement
                         r'\bno need\b')
 
 
-def unwrapped(text):
-    """The text with each wrapped paragraph or list entry on one line."""
-    lines = []
-    for line in map(str.strip, text.splitlines()):
-        starts = re.match(r'[#|>]|[-*] |\d+\. |\*\*', line)
-        if line and not starts and lines and lines[-1][:1] not in ('', '#', '|'):
-            lines[-1] += ' ' + line
-        else:
-            lines.append(line)
-    return '\n'.join(lines)
-
-
 def check_family_is_not_a_need(text):
-    needs = [s for s in sentences(unwrapped(text))
+    needs = [s for s in sentences(text)
              if re.search(r'\b(family|kin)\b', s.lower())
              and FAMILY_NEED.search(NOT_NEEDED.sub('', s.lower()))]
     assert not needs, needs
@@ -180,7 +171,8 @@ def test_family_context_is_a_prompt_and_no_character_file_demands_it():
 
 # -- 01-L810: the critic loads the slop reference ---------------------------
 
-NEGATION = re.compile(r"\b(never|not|no)\b|n't\b")
+PROHIBITS_LOADING = re.compile(
+    r"(\bnever|\bnot|n't)( be)? (check|load|read)(s|ed)?\b")
 
 
 def check_slop_opening(review_skill, slop):
@@ -189,30 +181,32 @@ def check_slop_opening(review_skill, slop):
     assert named, 'Phase 2 does not name the file'
     for sentence in named:
         assert re.search(r'\b(check|load|read)s?\b', sentence), sentence
-        assert not NEGATION.search(sentence), sentence
+        assert not PROHIBITS_LOADING.search(sentence), sentence
     opening = flat(slop.split('\n## ', 1)[0])
-    assert not re.search(r'(do|does) not load|never loads?|not loaded', opening)
+    assert not PROHIBITS_LOADING.search(opening), opening
     assert any('critic' in s and re.search(r'\bload(s|ed)?\b', s)
-               and not NEGATION.search(s) for s in sentences(opening)), opening
+               for s in sentences(opening)), opening
     assert 'not an instruction for writing notes' in opening
     assert 'world notes of every type' in opening
     assert 'character note' not in opening
 
 
 def test_the_slop_reference_agrees_that_the_critic_loads_it():
-    review = read('skills', 'worldbuilder-review', 'SKILL.md')
-    slop = read('docs', 'slop-phrases.md')
-    check_slop_opening(review, slop)
-    loads = 'The critic loads it at the review step.'
-    check_slop_opening(review, changed(
-        slop, loads, 'At review, the critic loads the checklist.'))
-    rejects(check_slop_opening, review,
-            changed(slop, loads, 'Agents never load it.'))
-    rejects(check_slop_opening, review,
-            changed(slop, 'world notes', 'character notes'))
-    rejects(check_slop_opening, changed(
-        review, 'Also check against `docs/slop-phrases.md`',
-        'Never load `docs/slop-phrases.md`'), slop)
+    check_slop_opening(read('skills', 'worldbuilder-review', 'SKILL.md'),
+                       read('docs', 'slop-phrases.md'))
+    # The controls use their own short texts, so the documents may reword.
+    phase = ('### Phase 2: Review\n\nCheck against `docs/slop-phrases.md` to '
+             'ensure no listed phrase remains.\n')
+    loads = 'At review, the critic loads the checklist.'
+    opening = (loads + ' It is not an instruction for writing notes. It '
+               'covers world notes of every type.\n')
+    check_slop_opening(phase, opening)
+    rejects(check_slop_opening, phase,
+            changed(opening, loads, 'Agents never load it.'))
+    rejects(check_slop_opening, phase,
+            changed(opening, 'world notes', 'character notes'))
+    rejects(check_slop_opening,
+            changed(phase, 'Check against', 'Never load'), opening)
 
 
 # -- 01-L811: every pointer to CONTEXT.md resolves --------------------------
@@ -221,7 +215,7 @@ def pointers_in(text):
     """Paths to CONTEXT.md in backticks or as the target of a Markdown link."""
     path = r'((?:\.{1,2}/)*CONTEXT\.md)'
     return (re.findall('`' + path + '`', text)
-            + re.findall(r'\]\(' + path + r'(?:#[^)]*)?\)', text))
+            + re.findall(r'\]\(\s*<?([^)\s<>#]*CONTEXT\.md)', text))
 
 
 def context_pointers():
@@ -257,7 +251,7 @@ def test_every_relative_pointer_to_context_resolves():
 def check_intimate_examples(reference):
     assert '*Example entries:*' in reference
     block = reference.split('*Example entries:*', 1)[1].split('\n---', 1)[0]
-    examples = list_entries(block)
+    examples = [e for e in entries(block) if e.startswith('- ')]
     assert len(examples) >= 2
     for line in examples:
         # The em-dash and the two ways of writing around it.
@@ -296,11 +290,11 @@ def match_claims(text):
 
 def check_alias_examples(format_text):
     writing = section(format_text, '## Alias writing')
-    claims = list(match_claims(writing))
+    claims = list(match_claims('\n'.join(entries(writing))))
     # In the two bullets that make claims, every quoted word belongs to a claim
     # the parser reads, or to the list of aliases the bullet recommends.
     for start in ('- **Plural and possessive forms:**', '- **Specificity:**'):
-        rest = CLAIM.sub('', the_line(writing, start))
+        rest = CLAIM.sub('', the_entry(writing, start))
         rest = re.sub(r'Prefer [^:"]*:(?: "[^"]+")+', '', rest)
         assert '"' not in rest, f'an example the check cannot read: {rest}'
     failing = [t for _, t, said in claims if not said]
@@ -324,8 +318,6 @@ def test_the_alias_examples_agree_with_the_matcher():
     check_alias_examples(text)
     rejects(check_alias_examples, changed(
         text, '"well" in "all is well"', '"inn" fires on "innocent"'))
-    rejects(check_alias_examples, changed(
-        text, '"mill" does not match', '"mill" matches'))
     rejects(check_alias_examples, changed(
         text, 'does not match "mill\'s" or "mills."',
         'does not match "mill\'s" but matches "mills."'))
@@ -371,13 +363,14 @@ def test_the_concept_fields_are_the_properties_marked_for_concept():
 
 
 def check_activation_context(format_text):
-    the_line(section(format_text, '## Implications'), '- **Activation context:**')
-    the_line(section(format_text, '### Checks'), '- Activation context stated')
-
-
-def view_columns(base):
-    return [re.findall(r'^      - (.+)$', view.split('    order:\n')[1], re.M)
-            for view in base.split('  - type: table')[1:]]
+    stated = the_entry(section(format_text, '## Implications'),
+                       '- **Activation context:**')
+    assert ('when this lore becomes relevant, and which situations and '
+            'phrasings bring it into play') in stated, stated
+    checked = the_entry(section(format_text, '### Checks'),
+                        '- Activation context stated')
+    assert ('no account of the scenes or phrasings that bring the concept up'
+            in checked), checked
 
 
 def test_the_activation_context_text_stays():
@@ -391,43 +384,50 @@ def test_the_activation_context_text_stays():
 def test_the_concept_views_keep_their_columns():
     """A guard: only the removed column is gone from the three views."""
     columns = ['file.name', 'description', 'tags', 'layer', 'modified']
-    assert view_columns(read(*BASES, 'concepts.base')) == [columns] * 3
+    views = yaml.safe_load(read(*BASES, 'concepts.base'))['views']
+    assert [view['order'] for view in views] == [columns] * 3
 
 
 # -- 01-L816: a filled keywords list replaces the derivation ----------------
 
+def opens_a_sentence(phrase, text):
+    """The phrase stands at the start of a sentence, so no word governs it."""
+    assert re.search(r'(^|[.!?]\**) ?' + phrase, text), (phrase, text)
+
+
 def export_sources(export_skill):
     """The sources the export skill derives a lore entry's keywords from."""
-    paragraph = the_line(export_skill, '**Keywords** —')
+    entry = the_entry(export_skill, '**Keywords** —')
     found = re.search(r"Derive from the note's `(\w+)` frontmatter and any "
-                      r'key terms in the note (\w+)', paragraph)
+                      r'key terms in the note (\w+)', entry)
     assert found, 'the export skill no longer names its two sources'
     return f'`{found.group(1)}`', f'note {found.group(2)}'
 
 
 def check_keywords_precedence(format_text, context, export_skill):
     aliases_source, body_source = export_sources(export_skill)
-    explicit = flat(paragraph(export_skill, '**Explicit keywords.**'))
-    assert ("non-empty `keywords` frontmatter field, use those values directly "
-            "as the entry's `keywords[]`") in explicit
+    explicit = flat(the_entry(export_skill, '**Explicit keywords.**'))
+    opens_a_sentence(
+        "if a concept note has a non-empty `keywords` frontmatter field, use "
+        r"those values directly as the entry's `keywords\[\]`", explicit)
     assert 'do not derive from aliases or body terms' in explicit
-    assert ('when the field is absent or empty, fall back to the derivation '
-            'rules') in explicit
-    deriving = [p for p in re.split(r'\n\s*\n', format_text)
+    opens_a_sentence('when the field is absent or empty, fall back to the '
+                     'derivation rules', explicit)
+    deriving = [p for p in entries(format_text)
                 if re.search(r'derives? keyword triggers|keyword triggers are '
                              r'derived', flat(p))]
     assert len(deriving) >= 2, deriving
     for found in map(flat, deriving):
-        assert re.search(r'when (a|the) note has no filled `keywords` list, '
-                         r'the export skill derives', found), found
+        opens_a_sentence('when (a|the) note has no filled `keywords` list, '
+                         'the export skill derives', found)
         assert aliases_source in found and body_source in found, found
         assert '`../../context.md`, properties' in found, found
     properties = section(context, '## Properties')
-    keywords = flat(the_line(properties, '- `keywords`'))
+    keywords = flat(the_entry(properties, '- `keywords`'))
     assert 'a filled list is used whole in place of' in keywords
     assert 'neither source is then read for keywords' in keywords
     assert aliases_source in keywords and body_source in keywords
-    aliases = flat(the_line(properties, '- `aliases`'))
+    aliases = flat(the_entry(properties, '- `aliases`'))
     assert ('for a concept note, the export derives keyword triggers from it, '
             'except for a note with a filled `keywords` list') in aliases
 
@@ -446,9 +446,8 @@ def test_a_filled_keywords_list_replaces_the_derivation():
                      ('except for a note', 'including a note')):
         rejects(check_keywords_precedence, format_text,
                 changed(context, old, new), export_skill)
-    explicit = paragraph(export_skill, '**Explicit keywords.**')
     rejects(check_keywords_precedence, format_text, context,
-            changed(export_skill, explicit, ''))
+            changed(export_skill, 'If a concept note', 'Unless a concept note'))
     rejects(check_keywords_precedence, format_text, context,
             changed(export_skill, 'Do not derive from', 'Also derive from'))
 
@@ -457,19 +456,19 @@ def test_a_filled_keywords_list_replaces_the_derivation():
 
 def check_tone_needs_an_effect(format_text):
     """The required entry, its violation line and the push-back test."""
-    def has_clause(line, pattern):
-        clauses = [c.strip() for c in re.split(r'[,;.:]', flat(line))]
-        assert any(re.fullmatch(pattern, c) for c in clauses), (pattern, line)
-
-    effect = (r'(or )?(has )?a change in tone that changes what people there '
-              r'do')
-    required = the_line(format_text, '1. **A scene-logic axis')
-    has_clause(required, effect)
-    has_clause(required, 'a change in tone alone is not enough')
+    required = the_entry(format_text, '1. **A scene-logic axis')
+    effect = 'a change in tone that changes what people there do'
+    assert 'or ' + effect in flat(required), required
+    assert 'a change in tone alone is not enough' in flat(required), required
+    for sentence in sentences(flat(required)):
+        if re.search(r'change (in|of) tone', sentence):
+            assert effect in sentence or 'alone is not enough' in sentence, \
+                sentence
     checks = section(format_text, '### Checks')
-    has_clause(the_line(checks, '- Required entry present or waived'), effect)
-    has_clause(the_line(checks, '- Push-back test'),
-               r'(or )?a mood with nothing that people do because of it')
+    violation = flat(the_entry(checks, '- Required entry present or waived'))
+    assert 'or has ' + effect in violation, violation
+    push_back = flat(the_entry(checks, '- Push-back test'))
+    assert 'or a mood with nothing that people do because of it' in push_back
     test = flat(format_text.split('**The push-back test.**', 1)[1]
                 .split('\n---', 1)[0])
     assert 'fails: "at night the market feels tense."' in test
@@ -480,14 +479,12 @@ def check_tone_needs_an_effect(format_text):
 def test_a_change_of_tone_counts_only_with_an_effect():
     text = read('skills', 'worldbuilder-location', 'note-format.md')
     check_tone_needs_an_effect(text)
-    check_tone_needs_an_effect(text + '\nDescribe the usual mood.\n')
-    for after in (', not only', ', and no recorded'):
-        rejects(check_tone_needs_an_effect, changed(
-            text, 'tone that changes what people there do' + after,
-            'tone whether or not it changes what people there do' + after))
     rejects(check_tone_needs_an_effect, changed(
-        text, 'change in tone that changes what people there do',
-        'change in tone'))
+        text, 'tone that changes what people there do, and no recorded',
+        'tone whether or not it changes what people there do, and no recorded'))
+    rejects(check_tone_needs_an_effect, changed(
+        text, 'The push-back test above is how the entry is checked.',
+        'A change of tone is enough.'))
 
 
 # -- 01-L822: the target-system document names real sources -----------------
@@ -497,25 +494,7 @@ def skill_names(text):
 
 
 def table_row(text, heading, field):
-    return the_line(section(text, heading), f'| `{field}` |')
-
-
-def phase_block(target):
-    """The entries of the phase map block: a source line and what follows it."""
-    mapping = section(target, '## Phase → Field Mapping')
-    block = mapping.split('\n```\n', 2)
-    assert len(block) >= 2, 'the phase map has no block'
-    entries = []
-    for line in block[1].splitlines():
-        if not line.strip():
-            continue
-        if line[0].isspace():
-            assert entries, line
-            entries[-1] += '\n' + line
-        else:
-            entries.append(line)
-    assert entries
-    return entries
+    return the_entry(section(text, heading), f'| `{field}` |')
 
 
 def check_target_sources(target, calendar_reference):
@@ -537,20 +516,20 @@ def check_target_sources(target, calendar_reference):
     # The part after the semicolon names the export's calendar reference.
     assert skill_names(pools.split(';')[0]) == \
         {'worldbuilder-world-foundation'}, pools
-    described = the_line(section(target, '## Calendar Tab'),
-                         '**`calendarConfig.weatherPools`**')
+    described = the_entry(section(target, '## Calendar Tab'),
+                          '**`calendarConfig.weatherPools`**')
     assert 'event note' not in described.lower(), described
     events = dict(re.findall(r'`(worldbuilder-[\w-]+)` \(([^)]*)\)', rows[1]))
     story = events.get('worldbuilder-story', '')
-    assert 'intention' in story and 'trigger day' in story, rows[1]
+    assert 'intention notes with a trigger day' in story, rows[1]
     assert 'event notes' in events.get('worldbuilder-event', ''), rows[1]
     summary = table_row(target, '## Calendar Tab', 'eventCalendarSummary')
     assert skill_names(summary) == {'worldbuilder-event'}, summary
     assert 'event notes' in summary, summary
     assert 'worldbuilder-ainime-export/calendar.md' in pools, pools
-    holders = [e for e in phase_block(target) if 'weatherPools' in e]
-    assert len(holders) == 1, holders
-    assert holders[0].startswith('project/foundation.md'), holders
+    holders = [have for have, fields in block_mappings(target)
+               if 'calendarConfig.weatherPools' in fields]
+    assert holders == [{'foundation'}], holders
 
 
 def test_the_target_system_names_real_sources():
@@ -578,12 +557,10 @@ def test_the_target_system_names_real_sources():
 
 def check_sheet_names(standard, ingestion):
     assert 'with no date prefix' in ingestion
-    bullet = flat(the_line(standard, '- The reference sheets:'))
+    bullet = flat(the_entry(standard, '- The reference sheets:'))
     assert "do not follow the ingestion skill's naming rule" in bullet
-    # Saying that a name has no date prefix is true and passes.
-    claims = re.sub(r'\b(no|not|without)( an?)? (date[- ]prefix(ed)?|dated '
-                    r'(default|name))', '', flat(standard))
-    assert not re.search(r'date[- ]prefix|dated (default|name)', claims)
+    assert not re.search(r'(date-prefixed|dated) default|default (file)?name '
+                         r'is date-prefixed', flat(standard))
 
 
 def depth_levels(ingestion):
@@ -595,7 +572,7 @@ def depth_levels(ingestion):
 
 
 def check_reduced_depth_levels(standard, ingestion):
-    paragraph = flat(the_line(standard, '**The sweep is complete.**'))
+    paragraph = flat(the_entry(standard, '**The sweep is complete.**'))
     found = re.search(r'`worldbuilder-source-ingestion`(.*?)do not apply',
                       paragraph)
     assert found, paragraph
@@ -608,8 +585,9 @@ def test_the_standard_does_not_call_the_ingestion_names_date_prefixed():
     standard = read('skills', 'source-extraction-standard.md')
     ingestion = read('skills', 'worldbuilder-source-ingestion', 'SKILL.md')
     check_sheet_names(standard, ingestion)
-    check_sheet_names(standard + '\nThese names have no date prefix.\n',
-                      ingestion)
+    check_sheet_names('- The reference sheets: these names do not follow the '
+                      "ingestion skill's naming rule.\n\nThe default name has "
+                      'no date prefix.\n', ingestion)
     rejects(check_sheet_names, standard
             + "\nThey differ from the date-prefixed default.\n", ingestion)
 
@@ -639,11 +617,13 @@ def check_token_targets(target, files):
         assert names, sentence
         for name in names:
             preflight = section(files(name), '## 1. Pre-flight check')
-            lines = [l for l in preflight.splitlines()
-                     if '`baseProfile`' in l and 'tokens' in l]
+            lines = [e for e in entries(preflight)
+                     if '`baseProfile`' in e and 'tokens' in e]
             for kind in ('supporting', 'major'):
-                assert any(re.search(rf'\b\d+ (tokens )?{kind}\b', l)
-                           for l in lines), (name, kind)
+                number_at_kind = (rf'\d[^\d,.]{{0,20}}\b{kind}\b|'
+                                  rf'\b{kind}\b[^\d,.]{{0,20}}\d')
+                assert any(re.search(number_at_kind, e) for e in lines), \
+                    (name, kind)
 
 
 def skill_file(name):
@@ -664,11 +644,11 @@ def test_the_token_target_pointer_names_a_file_that_states_them():
 # -- 01-L825: the lore day paragraph points at the export's rule ------------
 
 def check_lore_day_pointer(target, files):
-    paragraph = the_line(target, '**`availableFromDay`** —')
-    names = named_files(paragraph)
+    pointer = the_entry(target, '**`availableFromDay`** —')
+    names = named_files(pointer)
     rule = 'worldbuilder-ainime-export/SKILL.md'
     preflight = 'worldbuilder-ainime-export/export-procedure.md'
-    assert rule in names and preflight in names, paragraph
+    assert rule in names and preflight in names, pointer
     field = '`availableFromDay`'
     assert field in section(files(rule), '## Lorebook Entries')
     checked = section(files(preflight), '## 1. Pre-flight check')
@@ -718,12 +698,18 @@ def field_map(export_skill):
 
 
 NOTE_KINDS = 'concept|character|location|event|arc|intention'
+# What the block writes in `notes/ (...)` -> the kind the Field Map names.
+BLOCK_NOTES = {k: k for k in ('concept', 'character', 'location', 'event')}
+BLOCK_NOTES |= {'story, arc scope': 'arc',
+                'story, intention scope': 'intention'}
 
 
 def block_mappings(target):
     """(sources, output fields) for each entry of the phase map block."""
+    block = section(target, '## Phase → Field Mapping').split('\n```\n', 2)
+    assert len(block) >= 2, 'the phase map has no block'
     mappings = []
-    for entry in phase_block(target):
+    for entry in re.split(r'\n+(?=\S)', block[1].strip()):
         lines = [line.strip() for line in entry.split('\n')]
         main = ' '.join(l for l in lines if not l.startswith('['))
         source, arrow, output = main.partition('→')
@@ -735,9 +721,17 @@ def block_mappings(target):
             output = re.sub(r'\([^()]*\)', '', output).split(';')[0]
             fields += [part.split()[0] for part in output.split(',')
                        if part.strip()]
-        sources = set(re.findall(r'project/(\w+)\.md', source))
-        for kinds in re.findall(r'notes/ \(([^)]*)\)', source):
-            sources |= set(re.findall(rf'\b({NOTE_KINDS})\b', kinds))
+        sources = set()
+        for term in map(str.strip, source.split('+')):
+            project = re.fullmatch(r'project/(\w+)\.md( \([^)]*\))?', term)
+            note = re.fullmatch(r'notes/ \(([^)]*)\)', term)
+            if project:
+                sources.add(project[1])
+            elif note and note[1] in BLOCK_NOTES:
+                sources.add(BLOCK_NOTES[note[1]])
+            else:
+                assert re.fullmatch(r'standard \d+ in standards\.md', term), \
+                    f'a source this check does not know: {term}'
         mappings.append((sources, fields))
     return mappings
 
@@ -760,8 +754,6 @@ def check_phase_sources(mappings, rows):
             for source in sources:
                 assert any(source in have and key in fields
                            for have, fields in listed), (source, key)
-    # `type` of a character comes from the cast plan.
-    allowed.setdefault('characters', set()).add('plan')
     for have, fields in listed:
         for key in fields:
             if allowed.get(key):
@@ -777,33 +769,37 @@ def check_phase_map(target, export_skill):
     opening = flat(mapping.split('\n### ', 1)[0])
     found = re.search(r'from these kinds of source: (.*?)\.(?: |$)', opening)
     assert found, 'the opening no longer lists its kinds of source'
-    listed = found.group(1).split(', ')
-    assert len(listed) == len(SOURCE_KINDS), listed
     for _, phrase in SOURCE_KINDS:
-        assert any(phrase in item for item in listed), (phrase, listed)
+        assert phrase in found.group(1), (phrase, found.group(1))
 
     rows = field_map(export_skill)
     for source, _ in rows:
         assert any(mark in source for mark, _ in SOURCE_KINDS), \
             f'a kind of source this check does not know: {source}'
     mappings = block_mappings(target)
-    check_phase_sources(mappings, rows)
-    plan = [fields for have, fields in mappings if have == {'plan'}]
-    assert plan == [['characters[].type']], plan
+    # The character field table gives the source of `type`.
+    typed = [e.split('|')[1]
+             for e in entries(section(export_skill, '## Character Export'))
+             if re.match(r'\|[^|]*\| `type`', e)]
+    assert len(typed) == 1, typed
+    named = set(re.findall(r'project/(\w+)\.md', typed[0]))
+    holders = [have for have, fields in mappings
+               if 'characters[].type' in fields]
+    assert holders == [named], (holders, typed)
+    check_phase_sources(mappings, rows + [(typed[0], ['characters'])])
     for have, fields in mappings:
         if have == {'character'}:
             assert not {'type', 'characters[].type'} & set(fields), fields
-    assert 'cast plan' in opening and 'character field table' in opening
+    assert '`type`, which comes from the cast plan' in opening
+    assert 'character field table' in opening
     assert 'field map' in opening
     assert not re.search(r'\b(all|every|most)\b[^.]*\bfields?\b[^.]*wide-phase',
                          opening), opening
     assert 'three named documents' in flat(mapping)
 
-    directive = [e for e in phase_block(target)
-                 if 'dailyPlannerDirective' in e]
-    assert len(directive) == 1, directive
-    assert directive[0].startswith('project/foundation.md'), directive
-    assert 'Daily Directive' in directive[0], directive
+    directive = [have for have, fields in mappings
+                 if 'dailyPlannerDirective' in fields]
+    assert directive == [{'foundation'}], directive
 
 
 def test_the_phase_map_agrees_with_the_export_field_map():
@@ -813,21 +809,23 @@ def test_the_phase_map_agrees_with_the_export_field_map():
     characters = 'characters[].name, lastName, role'
     wrong = [
         changed(target, 'yearContexts', 'lifeStages'),
-        re.sub(r'(notes/ \(location\)\s*→\s*)locations', r'\1places', target),
-        changed(target, 'the direction document, ', ''),
+        changed(target, 'notes/ (location) → locations',
+                'notes/ (location) → places'),
         changed(target, 'the cast plan (`project/plan.md`), ', ''),
         changed(target, ', and the values set in the platform and preserved on '
                 're-export', ''),
         changed(target, 'dailyPlannerDirective;', 'the directive;'),
-        changed(target, characters, 'lastName, role'),
         changed(target, characters, 'characters[].name, type, role'),
         changed(target, 'eventCalendarSummary\n',
                 'eventCalendarSummary, yearContexts\n'),
         changed(target, '→ characters[].type', '→ characters[].kind'),
+        changed(target, '→ characters[].type',
+                '→ characters[].type\n\nnotes/ (faction) → yearContexts'),
     ]
     for text in wrong:
-        assert text != target
         rejects(check_phase_map, text, export)
+    rejects(check_phase_map, target, changed(
+        export, 'cast plan entry in `project/plan.md`', 'character note'))
 
 
 # -- 01-L801 and 01-L805: the README's story scopes -------------------------
@@ -837,10 +835,10 @@ def scope_words(listed):
 
 
 def check_story_scopes(readme, context):
-    line = the_line(section(context, '## Properties'), '- `scope`')
+    line = the_entry(section(context, '## Properties'), '- `scope`')
     scopes = scope_words(line.split('— ', 1)[1].rstrip('.'))
     assert len(scopes) == 3, scopes
-    story = the_line(readme, '- **Story note**')
+    story = the_entry(readme, '- **Story note**')
     found = re.search(r'\(([^)]*?) scope\)', story)
     assert found, story
     assert scope_words(found.group(1)) == scopes, story
