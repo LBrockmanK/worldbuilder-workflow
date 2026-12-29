@@ -84,7 +84,7 @@ The critic runs `worldbuilder-review`. It is read-only and never edits a card. I
 
 The revision step reads the critic's report (`../creative-step.md`, "Revision step"). It:
 
-1. Applies each `auto-fix` finding exactly as written
+1. Applies the `auto-fix` findings as `../creative-step.md`, Revision step, sets out
 2. Returns each `escalate` finding as a question for the human, through the orchestrator, and applies the answer
 3. Runs the checks below across all edited cards
 4. Returns the list of changes made

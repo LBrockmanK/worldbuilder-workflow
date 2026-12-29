@@ -2,7 +2,7 @@
 
 The ainime-games.com world builder stores all world configuration in a `.sbworld` archive (a ZIP containing `world.json` + image assets). This document is the authoritative map of the `world.json` schema: every field we write, what goes in it, and which skill produces it.
 
-All field names below are the exact JSON keys. These fields are produced by `worldbuilder-ainime-export`, which reads from platform-agnostic Wide-phase notes. The Skill column shows the Wide-phase skill that authors the source content.
+All field names below are the exact JSON keys. These fields are produced by `worldbuilder-ainime-export` from the kinds of source that Phase → Field Mapping, below, lists. Where the Skill column names a Wide-phase skill, that skill authors the source content.
 
 **Format version:** 2 (`.sbworld` — current). Earlier `.json` exports may have different or missing fields.
 
@@ -542,11 +542,11 @@ The World Builder's AI builders save the instructions typed into them with the w
 
 ## Phase → Field Mapping
 
-`worldbuilder-ainime-export` produces the JSON fields from these kinds of source: the foundation document, the direction document, the cast plan (`project/plan.md`), the notes in `notes/`, the export standards, the values a builder specifies, and the values set in the platform and preserved on re-export. The Field Map in `worldbuilder-ainime-export/SKILL.md` gives the source of each field group. The character field table in the same skill gives the source of each field of a character, among them `type`, which comes from the cast plan. The block below shows which document or note feeds which field.
+`worldbuilder-ainime-export` produces the JSON fields from these kinds of source: the foundation document, the direction document, the cast plan (`project/plan.md`), the notes in `notes/`, the export standards, the values a builder specifies, and the values set in the platform and preserved on re-export. The Field Map in `worldbuilder-ainime-export/SKILL.md` lists sources field by field, and does not cover every field below. The character field table in the same skill gives the source of each field of a character, among them `type`, which comes from the cast plan. The block below shows which document or note feeds which field.
 
 ### Wide-phase sources → ainime export input
 
-All entity notes (character, location, faction, event, concept, story) sit in the project's flat `notes/` folder, told apart by their `type` property. The two named documents are `project/foundation.md` and `project/direction.md`.
+All entity notes (character, location, faction, event, concept, story) sit in the project's flat `notes/` folder, told apart by their `type` property. The three named documents are `project/foundation.md`, `project/direction.md` and the cast plan, `project/plan.md`.
 
 ```
 project/foundation.md  → settingSummary, genre, inspirations, tonalInspirations,
@@ -569,7 +569,9 @@ project/direction.md + notes/ (story, arc scope)
 notes/ (story, intention scope)
                        → storyTriggers[] (story events, where trigger day exists)
 
-notes/ (character)     → characters[].name, lastName, type, role, availableFromDay,
+project/plan.md        → characters[].type
+
+notes/ (character)     → characters[].name, lastName, role, availableFromDay,
                          baseProfile, futureStorySeeds, appearance, spriteSets[] (incl. per-set
                          appearance, baseImage, basePrompt); sex is read for
                          pronouns, never exported

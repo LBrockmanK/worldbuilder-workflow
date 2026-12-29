@@ -60,7 +60,7 @@ After the `## Critic report` section, a `## Scoped out` section lists, for each 
 
 ## Using the report
 
-The critic does not resolve findings. The creative revision step applies every `auto-fix` finding without asking. The orchestrator puts every `escalate` finding to the human as a question of the revision step. The human sees every change at the item's final review.
+The critic does not resolve findings. The creative revision step handles the `auto-fix` findings as `../creative-step.md`, Revision step, sets out. The orchestrator puts every `escalate` finding to the human as a question of the revision step. The human sees every change at the item's final review.
 
 ## Review
 

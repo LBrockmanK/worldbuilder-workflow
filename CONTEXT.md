@@ -56,7 +56,7 @@ A world property enters use only after it is designed, approved and documented h
 - `tags` — the status tag list; born empty, and a closure tag closes the note.
 - `created` — the creation date as a date link; written by the generated template.
 - `resources` — links or paths to the sources the note draws on.
-- `aliases` (optional, list) — the realistic phrasings that refer to the note. The concept and event skills write it, and the export derives keyword triggers from it, except for a concept note with a filled `keywords` list (`keywords`, below).
+- `aliases` (optional, list) — the realistic phrasings that refer to the note. The concept and event skills write it. For a concept note, the export derives keyword triggers from it, except for a note with a filled `keywords` list (`keywords`, below).
 - `factions` (character, list) — links to the faction notes the character belongs to.
 - `sex` (character, text) — the character's sex: `female`, `male`, or a short free-text value. The creative step sets it when it writes the character note. The export reads it only to keep pronouns right and never exports it.
 - `region` (location, text) — the larger place the location sits in.
