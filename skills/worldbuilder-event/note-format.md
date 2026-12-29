@@ -22,6 +22,8 @@
 
 Some events carry layer classification like concept notes. A surface festival is well known and openly celebrated. A mid-layer observance has old stories behind it. A deep-layer ritual touches the hidden layer. Apply a `layer:` frontmatter field when the event has a hidden dimension. An event without one needs no layer classification.
 
+**Description.** 1–2 sentences on what this event does to the community, not what it is. Written last (`../../CONTEXT.md`, Properties). Example: "The Spring Harvest Festival: the one day the town's usual distances relax — introductions that normally take weeks happen naturally, and the player meets the community as a whole for the first time."
+
 ---
 
 ## What Happens
@@ -86,12 +88,14 @@ Rules the critic enforces, organized by scope. Each check names the rule and its
 - Writing doctrine compliance (`skills/writing-style.md`). Violation: any failure mode listed there.
 
 **Frontmatter:**
+- Description (this document, Note structure — Frontmatter). Violation: more than two sentences, or it says what the event is and not what it does to the community.
 - `aliases` covers every realistic phrasing (this document, Note structure — Frontmatter). Violation: a realistic way the event is mentioned in dialogue is missing.
 - Layer classification (this document, Note structure — Frontmatter). Violation: Scene Effects touches the hidden layer and no `layer:` is set.
 
 **What Happens:**
 - Timing stated, approximately (this document, What Happens). Violation: no timing, or a specific day number.
 - Who participates and what physically occurs are stated (this document, What Happens). Violation: either missing.
+- Origin stated (this document, What Happens). Violation: no statement of what the event commemorates or why it exists.
 - Cultural shorthand placement (this document, What Happens). Violation: a reference recorded in the Specification is missing from What Happens, including one that appears only in Design Notes.
 
 **Scene Effects:**

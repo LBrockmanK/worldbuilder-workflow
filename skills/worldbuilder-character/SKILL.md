@@ -173,7 +173,7 @@ After completing a household group or batch of characters, run the cross-card pa
 
 ## Completion Checklist
 
-Mark the note `complete` when every item below passes (`../creative-step.md`, Closure).
+A note that passes every item below is ready for the critic. It takes `complete` later (`../creative-step.md`, Closure).
 
 - [ ] All required doctrine entries present or waived (`../creative-step.md`, Required entries and waivers)
 - [ ] Each Core section (Background, Body, Soul) has at least one entry. Target ranges in `card-format.md` are guidance, not gates

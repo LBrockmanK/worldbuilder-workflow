@@ -15,7 +15,7 @@ The event note is the Wide-phase single source of truth for a named event. Expor
 
 `note-format.md` is the governing document for the note structure, entry formats, required entries and section-scoped writing rules. Read it before writing any section.
 
-**Description field:** the world navigation summary — 1–2 sentences on what this event does to the community, not what it is. Written last (`../../CONTEXT.md`, Properties). Example: "The Spring Harvest Festival: the one day the town's usual distances relax — introductions that normally take weeks happen naturally, and the player meets the community as a whole for the first time."
+**Description field:** the world navigation summary. Its rule is in `note-format.md`, Note structure — Frontmatter.
 
 ---
 
@@ -62,14 +62,14 @@ Event notes can be written at any phase. When work outside an event item names a
 
 ## Self-Check Before Marking Complete
 
-Mark the note `complete` when every item passes (`../creative-step.md`, Closure).
+A note that passes every item is ready for the critic and takes `complete` later (`../creative-step.md`, Closure).
 
 **Frontmatter**
 - [ ] `aliases` covers every realistic phrasing; `layer` set when the event has a hidden dimension
 - [ ] Fields match the type's entry in the plugin's type roster
 
 **Description**
-- [ ] Written per `../../CONTEXT.md`, Properties; behavioral, describing what the event does to the community
+- [ ] Written per `note-format.md`, Note structure — Frontmatter
 
 **Design Notes**
 - [ ] Present with both subsections; distinctive contribution stated (`note-format.md`, Design Notes)

@@ -29,9 +29,9 @@ The plugin's type roster defines the frontmatter. Set `scope` to one of:
 
 - `arc`: a major story section, linking up to the direction document. It covers a season, a storyline or a thematic phase.
 - `intention`: a specific story possibility within an arc, linking up to that arc. It is a soft target the world is set up to enable, not a scripted outcome.
-- `introduction`: the first-contact scene for a specific character. It is created during or after character note work, not during the story notes phase.
+- `introduction`: the first-contact scene for a specific character. It is created during or after character note work, not during the story notes phase. It is an optional, longer working-out of the Introduction entry in the character note, which decides the first meeting (`../worldbuilder-character/card-format.md`, Story Seeds). The note agrees with the entry and is corrected after it.
 
-Set `up` to a markdown link pointing at the parent note. The parent of an arc is the direction document; the parent of an intention is its arc.
+Set `up` to a markdown link pointing at the parent note. The parent of an arc is the direction document; the parent of an intention is its arc; the parent of an introduction is the character's own note.
 
 The standing creative brief lives in `project/direction.md` (type: direction), not in a story note.
 
@@ -105,13 +105,15 @@ Rules the critic enforces, organized by scope. Each check names the rule and its
 - Writing doctrine compliance (`skills/writing-style.md`). Violation: any failure mode listed there.
 
 **Frontmatter:**
-- `scope` and `up` (this document, Note structure — Frontmatter). Violation: `scope` is not arc, intention or introduction, or `up` is not a link to the parent note.
+- `scope` and `up` (this document, Note structure — Frontmatter). Violation: `scope` is not arc, intention or introduction, or `up` is not a link to the parent note. For an introduction the parent is the character's own note, so a link to another character's note is a violation.
+- Agreement with the Introduction entry, for an introduction note (this document, Note structure — Frontmatter), read against the character's note, given as reference material. Violation: the place, time, people or circumstances of the meeting differ from the entry.
 - Description (this document, Note structure — Frontmatter). Violation: more than two sentences, or it does not name the territory, possibility or first impression the scope calls for.
 
 **Situation:**
 - Present tense (this document, Situation). Violation: an entry in past or future tense.
 - State of affairs before player involvement stated (this document, Situation). Violation: an entry that describes player actions or later outcomes instead.
 - Preconditions named for arc and intention notes (this document, Situation). Violation: none stated.
+- Introduction elements, for an introduction note (this document, Situation). Each of these is a violation of its own: no where; no when; no statement of who else is present; no circumstances that make it a natural first meeting.
 
 **Story Possibilities:**
 - Possibility phrasing (this document, Story Possibilities). Violation: an entry written as a fixed event ("The player meets her at the gate and she hands over the key").

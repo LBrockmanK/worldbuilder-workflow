@@ -18,6 +18,10 @@ A faction note holds all its content in one note. There are no sub-files. Work t
 
 `../creative-step.md`, Design Notes, defines the record. For a faction, Builder Context holds the narrative engine the faction runs: not a description of its membership or its history, but what it does to the story, what conflicts it generates or embodies, and what role it fills that no other faction could. A merchant guild and a thieves' guild that produce the same kinds of scenes have the same narrative engine, and that is a problem. Builder Context also holds inspirations with what is drawn from each, design decisions, and open questions about the faction's role.
 
+### Frontmatter
+
+**Description.** 1–2 sentences on what this group is, what it does to scenes and what a player can expect from any member, behavioral rather than descriptive. A reader who sees only this field knows what to expect when the faction enters a scene. Written last (`../../CONTEXT.md`, Properties).
+
 ---
 
 ## Origin & Structure
@@ -128,7 +132,11 @@ Rules the critic enforces, organized by scope. Each check names the rule and its
 - Slop-phrase scan (`docs/slop-phrases.md`). Violation: any listed phrase present.
 - Writing doctrine compliance (`skills/writing-style.md`). Violation: any failure mode listed there.
 
+**Frontmatter:**
+- Description (this document, Note structure — Frontmatter). Violation: more than two sentences, or it describes the faction in the abstract and not what a player meets in scenes.
+
 **Origin & Structure:**
+- Founding stated (this document, Origin & Structure). Violation: no account of how the faction came to exist or of its original purpose.
 - Current holdings are specific (this document, Origin & Structure). Violation: "influence" or another holding that names nothing.
 - Active goals are specific and active (this document, Origin & Structure). Violation: a goal with no concrete target or timing.
 - Membership is thin on named members and covers acquisition, loss and ambiguity cases (this document, Origin & Structure — Membership). Violation: member personalities written out, or a part missing.

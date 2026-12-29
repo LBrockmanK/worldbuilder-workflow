@@ -544,3 +544,348 @@ def test_a_repair_of_an_archetype_limit_is_caught():
         batch)
     assert_rejected(check_limits_go_to_the_human, guide, mutate(
         batch, 'this step does not repair it', 'repair it'))
+
+
+# -- the other note types, the critic and the completion tag ---------------
+
+ENTITY_TYPES = ('character', 'concept', 'event', 'faction', 'location',
+                'story')
+
+
+def skill_text(name):
+    return read('skills', 'worldbuilder-' + name, 'SKILL.md')
+
+
+def note_format(name):
+    return read('skills', 'worldbuilder-' + name, 'note-format.md')
+
+
+def creative():
+    return read('skills', 'creative-step.md')
+
+
+def review():
+    return read('skills', 'worldbuilder-review', 'SKILL.md')
+
+
+def context():
+    return read('CONTEXT.md')
+
+
+def checks(document):
+    return flat(section(section(document, 'Review criteria'), 'Checks'))
+
+
+# 01-L118: the creative step's waivers are the script's
+
+def check_creative_waivers(step, script):
+    named = re.search(r'checks that the note\'s work item waives in its '
+                      r'specification: (.*?)\.', flat(step)).group(1)
+    tree = ast.parse(script)
+    accepted = next(
+        ast.literal_eval(node.value) for node in tree.body
+        if isinstance(node, ast.Assign)
+        and node.targets[0].id == 'WAIVER_TYPE')
+    assert set(re.findall(r'`([\w-]+)`', named)) == set(accepted)
+
+
+def test_the_creative_step_names_the_waivers_the_script_accepts():
+    check_creative_waivers(creative(), read('scripts', 'check_notes.py'))
+
+
+def test_a_retired_waiver_in_the_creative_step_is_caught():
+    assert_rejected(check_creative_waivers, mutate(
+        creative(), '`concept-aliases`', '`concept-layer`, `concept-aliases`'),
+        read('scripts', 'check_notes.py'))
+
+
+# 01-L118: layer is optional, and layer rules apply only where one exists
+
+def check_layer_optional(fmt, skill, words):
+    for text in (fmt, skill, words):
+        low = flat(text)
+        assert 'required on a concept' not in low
+        assert '`layer`, `aliases`' not in low
+        assert '`layer` set and' not in low
+    for line in (fmt + '\n' + skill).splitlines():
+        low = line.lower()
+        if 'layer rationale' in low or 'layer tone' in low:
+            assert re.search(r'(has|with) (a |no )?`layer`', low), line
+    assert '`layer` is optional' in flat(fmt)
+
+
+def layer_texts():
+    return [note_format('concept'), skill_text('concept'), context()]
+
+
+def test_layer_is_optional_in_the_instructions():
+    check_layer_optional(*layer_texts())
+
+
+def test_a_required_layer_in_the_instructions_is_caught():
+    fmt, skill, words = layer_texts()
+    assert_rejected(check_layer_optional, fmt, skill,
+                    words + '\nRequired on a concept.\n')
+    assert_rejected(check_layer_optional, fmt + '\n- **Layer rationale:** why.\n',
+                    skill, words)
+    assert_rejected(check_layer_optional, fmt,
+                    skill + '\n- [ ] Correct layer tone\n', words)
+
+
+# 01-L109: every mandatory body part has a check
+
+BODY_CHECKS = {
+    'concept': ('lore content written',),
+    'event': ('origin stated',),
+    'faction': ('founding stated',),
+    'story': ('no where', 'no when', 'who else is present',
+              'no circumstances'),
+}
+
+
+def check_body_checks(name, fmt):
+    for phrase in BODY_CHECKS[name]:
+        assert phrase in checks(fmt), phrase
+
+
+def test_every_mandatory_body_part_is_checked():
+    for name in BODY_CHECKS:
+        check_body_checks(name, note_format(name))
+
+
+def test_a_dropped_body_check_is_caught():
+    for name, old in (('concept', 'Lore content written'),
+                      ('event', 'Origin stated'),
+                      ('faction', 'Founding stated'),
+                      ('story', 'who else is present')):
+        fmt = note_format(name)
+        start = fmt.index('## Review criteria')
+        assert_rejected(check_body_checks, name,
+                        fmt[:start] + mutate(fmt[start:], old, 'x'))
+
+
+# 01-L110: each description rule lives in its format document
+
+def check_description_home(fmt, skill):
+    assert '**description.** 1–2 sentences' in flat(fmt)
+    assert '- description (this document' in checks(fmt)
+    line = next(line for line in skill.splitlines()
+                if line.startswith('**Description field:**'))
+    assert 'note-format.md' in line
+    assert 'sentences' not in line
+
+
+DESCRIBED = ('concept', 'event', 'faction', 'location')
+
+
+def test_each_description_rule_is_in_its_format_document():
+    for name in DESCRIBED:
+        check_description_home(note_format(name), skill_text(name))
+    assert 'one-line summary' not in flat(context())
+
+
+def test_a_description_rule_left_in_a_skill_is_caught():
+    for name in DESCRIBED:
+        fmt, skill = note_format(name), skill_text(name)
+        assert_rejected(check_description_home, mutate(
+            fmt, '- Description (this document', '- Name (this document'),
+            skill)
+        assert_rejected(check_description_home, fmt, mutate(
+            skill, '**Description field:**',
+            '**Description field:** 1–2 sentences,'))
+
+
+# 01-L111: the ingestion review names every blocking check
+
+def check_ingestion_review(skill):
+    block = flat(section(skill, 'Review'))
+    for part in ('per-piece provenance', 'source absence notes',
+                 'source map', 'asset inventory', 'sweep is complete'):
+        assert part in block, part
+
+
+def test_the_ingestion_review_names_every_blocking_check():
+    check_ingestion_review(skill_text('source-ingestion'))
+
+
+def test_an_ingestion_review_without_a_check_is_caught():
+    assert_rejected(check_ingestion_review, mutate(
+        skill_text('source-ingestion'), 'the asset inventory', 'the rest'))
+
+
+# 01-L764: a source is a link
+
+def check_source_links(skill):
+    block = skill.split('```yaml', 1)[1].split('```', 1)[0]
+    entry = block.split('sources:', 1)[1].strip().splitlines()[0]
+    assert re.match(r'- "\[[^\]]+\]\(<?[^)]+>?\)"$', entry), entry
+    assert 'as a link to its file or web page' in flat(skill)
+
+
+def test_ingestion_writes_sources_as_links():
+    check_source_links(skill_text('source-ingestion'))
+
+
+def test_a_bare_source_path_is_caught():
+    skill = skill_text('source-ingestion')
+    start = skill.index('  - "[')
+    end = skill.index('\n', start)
+    assert_rejected(check_source_links,
+                    skill[:start] + '  - <source path>' + skill[end:])
+
+
+# 01-L117: no skill promises an export the field map lacks
+
+def check_export_promises(faction, location, export):
+    assert 'faction notes in `notes/`' not in flat(export)
+    assert 'faction notes are not exported yet' in flat(faction)
+    assert 'picture prompts' in flat(location)
+    assert 'other text is not exported yet' in flat(location)
+    for text in (faction, location):
+        assert 'export skills derive' not in flat(text)
+
+
+def export_texts():
+    return [skill_text('faction'), skill_text('location'),
+            skill_text('ainime-export')]
+
+
+def test_no_skill_promises_a_missing_export_step():
+    check_export_promises(*export_texts())
+
+
+def test_a_promised_faction_export_is_caught():
+    faction, location, export = export_texts()
+    assert_rejected(check_export_promises, faction + (
+        '\nExport skills derive their output from this note.\n'),
+        location, export)
+
+
+# 01-L107: the critic reads back what the writer reads back
+
+def readback_sections(text):
+    found = re.search(r'(?:every|each) (background[^.]*?) entr(?:y|ies) against',
+                      flat(text))
+    assert found, 'no readback'
+    return set(re.split(r', | and ', found.group(1)))
+
+
+def check_critic_readback(critic, rules):
+    phase = section(critic, 'Phase 2: Review')
+    assert readback_sections(phase) == readback_sections(
+        section(rules, 'The evidence readback'))
+    assert 'not itself reviewed' in flat(phase)
+
+
+def test_the_critic_reads_back_the_same_sections():
+    check_critic_readback(review(), standard())
+
+
+def test_a_narrower_critic_readback_is_caught():
+    assert_rejected(check_critic_readback, mutate(
+        review(), 'Background, Soul and Voice / Dialogue',
+        'Background and Soul'), standard())
+
+
+# 01-L119, 01-L120, 01-L765: the introduction note
+
+def check_introduction_note(fmt, words):
+    rule = flat(section(fmt, 'Frontmatter'))
+    assert "parent of an introduction is the character's own note" in rule
+    listed = checks(fmt)
+    assert "another character's note" in listed
+    assert 'agreement with the introduction entry' in listed
+    assert 'corrected after it' in flat(fmt)
+    assert "the character's own note for an introduction" in flat(words)
+
+
+def test_the_introduction_note_has_one_parent_and_follows_the_entry():
+    check_introduction_note(note_format('story'), context())
+
+
+def test_an_introduction_note_without_its_parent_is_caught():
+    fmt = note_format('story')
+    assert_rejected(check_introduction_note, mutate(
+        fmt, "another character's note", 'a note'), context())
+    assert_rejected(check_introduction_note, fmt, mutate(
+        context(), "the character's own note for an introduction",
+        'any note'))
+
+
+# 01-L122, 01-L761: when the completion tag is set and lost
+
+def check_no_tag_at_self_check(*texts):
+    early = re.compile(r'(mark (it|the note) `complete`|takes `complete`)'
+                       r' when [^.]*self-check')
+    for text in texts:
+        assert not early.search(flat(text))
+
+
+def tagging_texts():
+    return [creative(), context()] + [skill_text(n) for n in ENTITY_TYPES]
+
+
+def test_no_document_sets_the_tag_at_the_self_check():
+    check_no_tag_at_self_check(*tagging_texts())
+    for name in ENTITY_TYPES:
+        text = flat(skill_text(name))
+        assert 'ready for the critic' in text, name
+        assert '`../creative-step.md`, closure' in text, name
+
+
+def test_a_tag_at_the_self_check_is_caught():
+    assert_rejected(check_no_tag_at_self_check, creative() + (
+        '\nMark it `complete` when the entity skill\'s self-check passes.\n'))
+
+
+def check_closure(step):
+    rule = flat(section(step, 'Closure'))
+    for part in ('at the end of the revision step', 'no escalated finding',
+                 'written in bulk', 'takes the tag off in the same edit',
+                 'takes the tag again only after the critic has read',
+                 'a corrected spelling or a repaired link is not'):
+        assert part in rule, part
+
+
+def test_closure_states_when_the_tag_is_set_and_lost():
+    check_closure(creative())
+
+
+def test_a_tag_that_survives_an_edit_is_caught():
+    assert_rejected(check_closure, mutate(
+        creative(), 'takes the tag off in the same edit', 'keeps the tag'))
+
+
+def check_context_tags(words):
+    rule = flat(section(words, 'Status lifecycle'))
+    assert '`project/direction.md`' in rule
+    assert 'prerequisites' in rule
+    assert '`skills/creative-step.md`, closure' in rule
+
+
+def test_the_word_list_names_the_direction_document_and_cites_closure():
+    check_context_tags(context())
+
+
+def test_a_word_list_without_the_direction_document_is_caught():
+    assert_rejected(check_context_tags, mutate(
+        context(), 'and `project/direction.md` take', 'takes'))
+
+
+# 01-L760: the creative step returns invented seeds and applies the answers
+
+def check_step_returns_seeds(step):
+    hand_on = flat(section(step, 'Hand on'))
+    assert 'every invented story seed as one list' in hand_on
+    revision = flat(section(step, 'Revision step'))
+    assert 'struck seed' in revision
+    assert 'card-format.md`, story seeds' in revision
+
+
+def test_the_creative_step_returns_invented_seeds():
+    check_step_returns_seeds(creative())
+
+
+def test_a_step_that_drops_the_seed_list_is_caught():
+    assert_rejected(check_step_returns_seeds, mutate(
+        creative(), 'every invented Story Seed as one list', 'nothing else'))

@@ -21,7 +21,7 @@ Story note types:
 
 **Intention** (scope: intention) — A specific story possibility within an arc. Not a scripted outcome: a soft target the world is set up to enable.
 
-**Introduction** (scope: introduction) — First-contact scene for a specific character. Created during or after character note work, not during the story notes phase.
+**Introduction** (scope: introduction) — First-contact scene for a specific character, an optional working-out of the Introduction entry in the character note (`note-format.md`, Frontmatter). Created during or after character note work, not during the story notes phase.
 
 `note-format.md` is the governing document for the note structure, scope values, the `up` field, the description, section contents, required entries and section-scoped writing rules. Read it before writing any section.
 
@@ -70,7 +70,7 @@ Frontmatter and filename follow `../creative-step.md` (the example name here is 
 
 ## Self-Check Before Marking Complete (arc, intention, introduction notes)
 
-Mark the note `complete` when every item passes (`../creative-step.md`, Closure).
+A note that passes every item is ready for the critic and takes `complete` later (`../creative-step.md`, Closure).
 
 **Frontmatter**
 - [ ] `scope` and `up` set; description written last (`note-format.md`, Frontmatter)
