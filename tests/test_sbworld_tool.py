@@ -562,8 +562,12 @@ def test_control_the_second_of_two_runs_alone_completes(tmp_path):
     fx = three(tmp_path)
     other_manifest = fx / "other-manifest.json"
     other_manifest.write_bytes((fx / "manifest.json").read_bytes())
-    assert tool.main(["prune", "--world", str(fx / "world.json"), "--manifest", str(other_manifest),
+    other_world = fx / "other-world.json"
+    other_world.write_bytes((fx / "world.json").read_bytes())
+    edit_json(other_world, lambda w: w.update(characters=[{"x": f"asset://sandboxWorldAssets/{i}"} for i in (A1, A2)]))
+    assert tool.main(["prune", "--world", str(other_world), "--manifest", str(other_manifest),
                       "--assets", str(fx / "assets"), *IN_PLACE]) == 0
+    assert sorted(p.name for p in (fx / "assets").iterdir()) == [f"{A1}.png", f"{A2}.png"]
 
 
 def finish_by_hand(fx, q):
@@ -813,3 +817,214 @@ def test_in_place_keeps_the_old_manifest_with_its_line_ends(tmp_path):
     [q] = quarantines(fx)
     assert (q / "manifest.before-prune.json").read_bytes() == crlf
     assert b"\r" not in (fx / "manifest.json").read_bytes()
+
+
+# ------------------------------------------------------------ prune: values a rewrite or a scan would lose
+
+def replace_bytes(path: Path, old: bytes, new: bytes) -> None:
+    data = path.read_bytes()
+    assert old in data
+    path.write_bytes(data.replace(old, new, 1))
+
+
+@pytest.mark.parametrize("name,old,new", [
+    ("manifest.json", b'"format": "sandbox-world",', b'"format": "sandbox-world", "format": "sandbox-world",'),
+    ("manifest.json", b'"mime": "image/png",', b'"mime": "image/png", "mime": "image/png",'),
+    ("world.json", b'"moods": [', b'"moods": [], "moods": ['),
+], ids=["manifest-top", "manifest-nested", "world"])
+def test_prune_refuses_a_repeated_key(tmp_path, capsys, name, old, new):
+    fx = make_fixture(tmp_path / "fx", referenced=(A1,), missing=0)
+    replace_bytes(fx / name, old, new)
+    before = snapshot(fx)
+    assert tool.main(prune_args(fx, *IN_PLACE)) == 1
+    assert "repeated key" in one_error(capsys)
+    assert snapshot(fx) == before
+
+
+@pytest.mark.parametrize("number", [b"0.123456789012345678", b"1e400", b"NaN", b"-Infinity"])
+def test_prune_refuses_a_number_the_rewrite_would_change(tmp_path, capsys, number):
+    fx = make_fixture(tmp_path / "fx", referenced=(A1,), missing=0)
+    replace_bytes(fx / "manifest.json", b'"bundledMusic": []', b'"bundledMusic": [' + number + b']')
+    before = snapshot(fx)
+    assert tool.main(prune_args(fx, *IN_PLACE)) == 1
+    assert "number" in one_error(capsys)
+    assert snapshot(fx) == before
+
+
+def test_control_prune_accepts_a_number_that_only_changes_spelling(tmp_path):
+    fx = make_fixture(tmp_path / "fx", referenced=(A1,), missing=0)
+    replace_bytes(fx / "manifest.json", b'"bundledMusic": []', b'"bundledMusic": [1.0, 1.00, 1e2, 0.1]')
+    assert tool.main(prune_args(fx, *IN_PLACE)) == 0
+
+
+def test_prune_keeps_a_picture_referenced_with_an_escaped_slash(tmp_path, capsys):
+    fx = make_fixture(tmp_path / "fx", referenced=(A1, A2), missing=0)
+    plain = f"asset://sandboxWorldAssets/{A2}".encode()
+    replace_bytes(fx / "world.json", plain, plain.replace(b"/", b"\\/"))
+    assert tool.main(prune_args(fx)) == 0
+    assert "0 assets would be removed" in capsys.readouterr().out
+
+
+def test_prune_stops_when_the_saved_manifest_changes_before_the_replace(tmp_path, monkeypatch, capsys):
+    fx = three(tmp_path)
+    original = (fx / "manifest.json").read_bytes()
+    pictures = snapshot(fx / "assets")
+    real_copy = tool.copy_checked
+    calls = []
+
+    def change_saved(*args):
+        calls.append(args)
+        result = real_copy(*args)
+        if len(calls) == 2:
+            Path(calls[0][1]).write_bytes(b"somebody else")
+        return result
+
+    monkeypatch.setattr(tool, "copy_checked", change_saved)
+    assert tool.main(prune_args(fx, *IN_PLACE)) == 1
+    assert len(calls) == 3
+    assert "manifest.before-prune.json" in one_error(capsys)
+    assert (fx / "manifest.json").read_bytes() == original
+    assert snapshot(fx / "assets") == pictures
+
+
+def test_a_file_at_a_copy_name_stays_when_the_source_cannot_be_read(tmp_path, monkeypatch):
+    fx = three(tmp_path)
+    monkeypatch.setattr(tool, "stamp", lambda: "fixed")
+    source, theirs = fx / "assets" / f"{A2}.png", fx / "assets-pruned-fixed" / f"{A2}.png"
+    real_read = Path.read_bytes
+    reached = []
+
+    def unreadable_once(self):
+        if self == source and not reached:
+            reached.append(1)
+            theirs.write_bytes(png(A2))  # equal bytes, written by another writer
+            raise OSError("injected failure")
+        return real_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", unreadable_once)
+    assert tool.main(prune_args(fx, *IN_PLACE)) == 1
+    monkeypatch.undo()
+    assert reached and theirs.read_bytes() == png(A2)
+
+
+@pytest.mark.parametrize("key", ["characters", "moods"])
+def test_prune_refuses_a_counted_list_the_world_file_lacks(tmp_path, capsys, key):
+    fx = make_fixture(tmp_path / "fx", referenced=(A1,), missing=0)
+    if key == "characters":  # keep one reference, so that the all-assets refusal is not what stops the run
+        edit_json(fx / "world.json", lambda w: w.update(cover=f"asset://sandboxWorldAssets/{A1}"))
+    edit_json(fx / "world.json", lambda w: w.pop(key))
+    before = snapshot(fx)
+    assert tool.main(prune_args(fx, *IN_PLACE)) == 1
+    assert key in one_error(capsys)
+    assert snapshot(fx) == before
+
+
+def test_control_prune_accepts_a_missing_list_counted_as_zero(tmp_path):
+    fx = make_fixture(tmp_path / "fx", referenced=(A1,), missing=0)
+    edit_json(fx / "world.json", lambda w: w.pop("moods"))
+    edit_json(fx / "manifest.json", lambda m: m["counts"].update(moods=0))
+    assert tool.main(prune_args(fx, *IN_PLACE)) == 0
+
+
+@pytest.mark.parametrize("apply", [(), IN_PLACE], ids=["dry", "in-place"])
+def test_prune_refuses_a_folder_in_place_of_a_picture(tmp_path, capsys, apply):
+    fx = make_fixture(tmp_path / "fx", referenced=(A1,), missing=0)
+    (fx / "assets" / f"{A1}.png").unlink()
+    (fx / "assets" / f"{A1}.png").mkdir()
+    before = snapshot(fx)
+    assert tool.main(prune_args(fx, *apply)) == 1
+    assert "not a file" in one_error(capsys)
+    assert snapshot(fx) == before
+
+
+def test_the_recovery_text_does_not_claim_to_know_where_a_differing_picture_came_from():
+    for text in (tool.WAYS_OUT, tool.__doc__):
+        assert "did not come from that run" not in text and "cannot tell why" in text
+
+
+# ------------------------------------------------------------ malformed input ends in one error line
+
+def test_prune_manifest_argument_that_is_a_folder_dot(tmp_path, capsys):
+    fx = three(tmp_path)
+    assert tool.main(["prune", "--world", str(fx / "world.json"), "--manifest", ".",
+                      "--assets", str(fx / "assets"), *IN_PLACE]) == 1
+    one_error(capsys)
+
+
+@pytest.mark.parametrize("apply", [("--apply",), IN_PLACE], ids=["new-file", "in-place"])
+def test_prune_refuses_a_lone_surrogate_in_the_manifest(tmp_path, capsys, apply):
+    fx = make_fixture(tmp_path / "fx", referenced=(A1,), missing=0)
+    edit_json(fx / "manifest.json", lambda m: m.update(worldName="\ud800"))
+    before = snapshot(fx)
+    assert tool.main(prune_args(fx, *apply)) == 1
+    one_error(capsys)
+    assert snapshot(fx) == before
+
+
+def test_prune_refuses_an_assets_folder_that_cannot_be_listed(tmp_path, monkeypatch, capsys):
+    fx = three(tmp_path)
+    before = snapshot(fx)
+    real_iterdir = Path.iterdir
+    reached = []
+
+    def denied(self):
+        if self.name == "assets":
+            reached.append(1)
+            raise PermissionError("injected failure")
+        return real_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", denied)
+    assert tool.main(prune_args(fx)) == 1
+    monkeypatch.undo()
+    assert reached
+    one_error(capsys)
+    assert snapshot(fx) == before
+
+
+def patched_zip(path: Path, members, old: bytes, new: bytes) -> Path:
+    """A zip whose stored member name is changed after writing; zipfile would not write such a name itself."""
+    write_zip(path, members)
+    data = path.read_bytes()
+    assert data.count(old) == 2 and len(old) == len(new)  # local header and central directory
+    path.write_bytes(data.replace(old, new))
+    return path
+
+
+@pytest.mark.parametrize("members,old,new", [
+    (GOOD[:3] + [("assets/é.png", b"x")], "é".encode(), b"\xff\xfe"),
+    ([GOOD[0], ("world.jsonQQ", b"{}"), *GOOD[2:]], b"world.jsonQQ", b"world.json\x00Q"),
+    ([*GOOD[:2], ("assets_", b""), GOOD[3]], b"assets_", b"assets\\"),
+], ids=["name-not-utf8", "name-with-null", "name-with-backslash"])
+def test_extract_refuses_a_member_name_that_is_not_plain(tmp_path, capsys, members, old, new):
+    out = patched_zip(tmp_path / "a.sbworld", members, old, new)
+    assert tool.main(["extract", str(out), "--into", str(tmp_path / "ex")]) == 1
+    one_error(capsys)
+    assert [p.name for p in tmp_path.iterdir()] == ["a.sbworld"]
+
+
+# ------------------------------------------------------------ extract: another writer in the temporary folder
+
+@pytest.mark.parametrize("theirs,then_fail", [("theirs.txt", True), ("world.json", False)],
+                         ids=["extra-file", "member-name"])
+def test_extract_keeps_a_file_it_did_not_create(tmp_path, monkeypatch, capsys, theirs, then_fail):
+    out = write_zip(tmp_path / "a.sbworld", GOOD)
+    real_read = zipfile.ZipFile.read
+    reached = []
+
+    def other_writer(self, member, *args):
+        if getattr(member, "filename", member) == ("assets/a.png" if then_fail else "world.json"):
+            [partial] = tmp_path.glob("ex.partial-*")
+            (partial / theirs).write_bytes(b"theirs")
+            reached.append(partial)
+            if then_fail:
+                raise OSError("injected failure")
+        return real_read(self, member, *args)
+
+    monkeypatch.setattr(zipfile.ZipFile, "read", other_writer)
+    assert tool.main(["extract", str(out), "--into", str(tmp_path / "ex")]) == 1
+    monkeypatch.undo()
+    [partial] = reached
+    assert (partial / theirs).read_bytes() == b"theirs"
+    assert [p.name for p in partial.rglob("*")] == [theirs]
+    assert partial.name in one_error(capsys)
+    assert not (tmp_path / "ex").exists()
