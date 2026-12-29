@@ -56,9 +56,6 @@
           "type": "text",
           "required": true
         },
-        "trigger-context": {
-          "type": "text"
-        },
         "keywords": {
           "type": "list",
           "required": false

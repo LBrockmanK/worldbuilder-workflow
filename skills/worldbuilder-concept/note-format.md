@@ -23,7 +23,7 @@
 
 ### Frontmatter
 
-`layer` takes `surface` (freely shareable), `mid` (contextual) or `deep` (revealed late). `aliases` is the most important field of a concept note: the export skill derives keyword triggers from it, and aliases become lorebook keyword candidates at export. See Alias writing below.
+`layer` takes `surface` (freely shareable), `mid` (contextual) or `deep` (revealed late). `aliases` is the most important field of a concept note. When the note has no filled `keywords` list, the export skill derives keyword triggers from `aliases` and from key terms in the note body (`../../CONTEXT.md`, Properties), and aliases become lorebook keyword candidates at export. See Alias writing below.
 
 ---
 
@@ -113,11 +113,11 @@ A note is not finalized until each of these is present or waived (`../creative-s
 
 ## Alias writing
 
-The export skill derives keyword triggers from `aliases`, so write them for how topics come up in dialogue.
+When a note has no filled `keywords` list, the export skill derives keyword triggers from `aliases` and from the note body (`../../CONTEXT.md`, Properties), so write `aliases` for how topics come up in dialogue.
 
 - **Coverage:** include every realistic phrasing. For a note about the mill, include "the mill," "old mill," "Harrow's mill," "the water wheel." A single overly precise phrase that never appears verbatim never triggers.
-- **Plural and possessive forms:** matching is typically exact-string. "mill" does not match "mill's" or "mills." Include the forms that appear in dialogue.
-- **Specificity:** short generic terms match too broadly. "inn" fires on "innocent," and "well" on "well-lit." Prefer multi-word aliases where ambiguity exists: "the inn," "the old well."
+- **Plural and possessive forms:** matching is by whole word. "mill" does not match "mill's" or "mills." Include the forms that appear in dialogue. The one exception is an alias that holds a Japanese, Chinese or Korean character, which matches anywhere in the text, also inside a longer run of characters: "水車" also matches inside "水車小屋".
+- **Specificity:** short generic terms match too broadly. A short generic word also matches unrelated uses of the same whole word, for example "well" in "all is well". Prefer multi-word aliases where ambiguity exists: "the inn," "the old well."
 - **Local names:** characters use the names they know, not the canonical title. Include both.
 - **Common mistakes:** a single generic word that fires constantly; forgetting local names or synonyms; so many required terms that the combination almost never matches.
 

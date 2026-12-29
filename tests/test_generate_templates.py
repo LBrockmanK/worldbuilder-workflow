@@ -61,7 +61,6 @@ class RosterTests(unittest.TestCase):
                    'location': {'type': 'text'},
                    'layer': {'type': 'text'}}, 'event.md'),
         'concept': ({'layer': {'type': 'text', 'required': True},
-                     'trigger-context': {'type': 'text'},
                      'keywords': {'type': 'list', 'required': False}},
                     'concept.md'),
         'story': ({'scope': {'type': 'text', 'required': True},
