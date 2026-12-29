@@ -8,8 +8,11 @@ import ast
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+
+import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -1351,3 +1354,113 @@ def test_a_diff_script_that_calls_the_file_the_truth_is_caught():
     assert_rejected(check_diff_script_cites_the_rule, mutate(
         read('scripts', 'export_diff.py'), 'exports/ainime/world.json.',
         'exports/ainime/world.json.  That file is the source of truth.'))
+
+
+# -- the synthetic world: the parts a script decides ------------------------
+
+TRACE = os.path.join(ROOT, 'tests', 'fixtures', 'instruction_trace')
+
+
+def script(name, *args):
+    done = subprocess.run(
+        [sys.executable, '-X', 'utf8', os.path.join(ROOT, 'scripts', name),
+         *args], capture_output=True, text=True, encoding='utf-8')
+    return done.returncode, done.stdout
+
+
+def check_notes(world, *args, only=None):
+    folder = os.path.join(world, 'notes')
+    names = [only] if only else sorted(os.listdir(folder))
+    return script('check_notes.py', '--world-root', world, *args,
+                  *[os.path.join(folder, n) for n in names])
+
+
+@pytest.mark.parametrize('name, count', [('valid', 9), ('faulted', 15)])
+def test_a_trace_set_passes_both_scripts(name, count):
+    world = os.path.join(TRACE, name)
+    code, out = check_notes(world)
+    assert code == 0, out
+    assert f'{count} note(s) checked, 0 failure(s), 0 skipped' in out
+    code, out = script('check_coverage.py', 'world', '--world-root', world)
+    assert code == 0, out
+    assert '0 failure(s), 0 flagged, 0 pending' in out
+
+
+def test_the_control_passes_only_under_its_waiver():
+    world = os.path.join(TRACE, 'waived')
+    code, out = check_notes(world, '--waive', 'introduction')
+    assert code == 0, out
+    assert 'WAIVED Tessa: introduction' in out
+    code, out = script('check_coverage.py', 'world', '--world-root', world)
+    assert code == 0, out
+    code, out = check_notes(world)
+    assert code == 1
+    assert 'section Story Seeds is missing' in out
+
+
+def omit(tmp_path, note, old, new):
+    """A copy of the valid world with one change to one note."""
+    world = str(tmp_path / 'world')
+    shutil.copytree(os.path.join(TRACE, 'valid'), world)
+    path = os.path.join(world, 'notes', note)
+    with open(path, encoding='utf-8') as handle:
+        text = mutate(handle.read(), old, new)
+    with open(path, 'w', encoding='utf-8') as handle:
+        handle.write(text)
+    return check_notes(world, only=note)
+
+
+def test_a_removed_introduction_entry_fails(tmp_path):
+    code, out = omit(tmp_path, 'Tessa.md', '**Introduction**', '**First day**')
+    assert code == 1
+    assert 'Story Seeds has no Introduction entry' in out
+
+
+def test_a_removed_story_seeds_section_fails(tmp_path):
+    code, out = omit(tmp_path, 'Tessa.md', '## Story Seeds', '## Later')
+    assert code == 1
+    assert 'section Story Seeds is missing' in out
+
+
+@pytest.mark.parametrize('target, message', [
+    ('../project/direction.md', 'which is not a character note'),
+    ('Long-Winter.md', 'which is not a character note'),
+    ('Salt-Tithe.md', 'which is not a character note'),
+    ('Nobody.md', 'cannot be found'),
+    ('../reference/sheets/Tessa.md', 'which is not a character note'),
+])
+def test_a_wrong_parent_of_an_introduction_fails(tmp_path, target, message):
+    code, out = omit(tmp_path, 'Tessa-introduction.md', '(Tessa.md)',
+                     f'({target})')
+    assert code == 1
+    assert message in out
+
+
+def test_a_wrong_layer_fails(tmp_path):
+    code, out = omit(tmp_path, 'Lantern-Oath.md', 'layer: mid',
+                     'layer: hidden')
+    assert code == 1
+    assert "property layer is 'hidden'" in out
+
+
+def check_trace_ledger(note):
+    ledger = section(note, 'Coverage ledger')
+    cells = [line.split('|')[5].strip() for line in ledger.splitlines()
+             if line.startswith('|')][2:]
+    assert any(cells)
+    for cell in cells:
+        assert cell in ('', 'the exported appearance text'), cell
+
+
+def trace_note():
+    return read('tests', 'fixtures', 'instruction_trace', 'valid', 'notes',
+                'Tessa.md')
+
+
+def test_the_trace_ledger_names_no_platform_field():
+    check_trace_ledger(trace_note())
+
+
+def test_a_field_name_in_the_trace_ledger_is_caught():
+    assert_rejected(check_trace_ledger, mutate(
+        trace_note(), 'the exported appearance text', '`appearance`'))
