@@ -66,6 +66,8 @@ These skills are distributed as a Claude Code plugin package. Install the plugin
 
 Once installed, invoke any skill using the `/` command prefix in Claude Code (e.g., `/worldbuilder-setup`, `/worldbuilder-character`).
 
+The plugin's scripts require Python 3 and PyYAML; install PyYAML with `python -m pip install --user pyyaml`.
+
 ---
 
 ## Project vocabulary
