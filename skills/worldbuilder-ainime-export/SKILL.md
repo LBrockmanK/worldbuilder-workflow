@@ -124,7 +124,7 @@ Fields the script does not cover (characters, lore entries, calendar events) are
 - **The daily directive (`dailyPlannerDirective`).** It follows the foundation document when that document has a Daily Directive section. When it has none, the directive is platform-only content and is edited in the world file. Where the field holds the document's text and an addition made only for the platform, the rule for the opening story arc applies: correct the document first, then the affected passage of the world file, and do not apply the field whole.
 - **The story direction (`arcManagerGuidance`).** It follows `project/direction.md`, and at export it also carries the intentions with no concrete trigger day (Story Direction and Triggers), and the home of each is its intention story note. Correct the direction text in the document and a carried intention in its note, then the affected passage of the world file. While the field holds a carried intention, do not apply it whole.
 
-While any of these 3 fields holds such an expansion, addition or carried intention, do not run `--apply-all`: it writes every differing field, these among them. Name the other fields with `--apply`.
+While any of these 3 fields holds such an expansion, addition or carried intention, do not run `--apply-all`: it writes every differing field that it would not clear, these among them. Name the other fields with `--apply`.
 
 ---
 

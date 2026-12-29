@@ -648,7 +648,7 @@ CLAUSES = {
         'While the field holds a carried intention, do not apply it whole.',
     )),
     'protected-apply-all': ('skills/worldbuilder-ainime-export/SKILL.md', ('Updating an Existing Export',), (
-        'While any of these 3 fields holds such an expansion, addition or carried intention, do not run `--apply-all`: it writes every differing field, these among them.',
+        'While any of these 3 fields holds such an expansion, addition or carried intention, do not run `--apply-all`: it writes every differing field that it would not clear, these among them.',
         'Name the other fields with `--apply`.',
     )),
     'title-links': ('skills/worldbuilder-world-foundation/SKILL.md', ('Sections',), (

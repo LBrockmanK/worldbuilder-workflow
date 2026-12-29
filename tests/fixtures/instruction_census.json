@@ -256,10 +256,14 @@
  },
  "field-apply": {
   "skills/worldbuilder-ainime-export/SKILL.md": [
+   "an empty section, or a direction document with no text, shows as clearing its field; only `--apply <field>` does that, and `--apply-all` skips it.",
    "name the other fields with `--apply`.",
    "python \"<worldbuilder>/scripts/export_diff.py\" \"<project-root>\" --apply communitydescription arcmanagerguidance",
    "python \"<worldbuilder>/scripts/export_diff.py\" \"<project-root>\" --apply-all ```",
-   "while any of these 3 fields holds such an expansion, addition or carried intention, do not run `--apply-all`: it writes every differing field, these among them."
+   "while any of these 3 fields holds such an expansion, addition or carried intention, do not run `--apply-all`: it writes every differing field that it would not clear, these among them."
+  ],
+  "skills/worldbuilder-ainime-export/export-procedure.md": [
+   "`sbworld_tool.py prune --apply` leaves out of an extracted layout's manifest the assets that its world file no longer references: it writes a new, dated manifest and moves no picture, and with `--in-place` it replaces the manifest and moves those pictures into an `assets-pruned-<date and time>/` folder."
   ]
  },
  "first-meeting": {
