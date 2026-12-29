@@ -48,6 +48,18 @@ Tessa is 24 and rows a ferry skiff from the Tide Market steps in Hollin Reach.
 - On salt-tithe day she sets 3 sacks on the scale and leaves 1 more under the thwart of her skiff. (source: 2026-12-28-hollin-reach-notes.md)
 - She answers a call for a ferry at any hour, Lamplight Night included. (source: 2026-12-28-hollin-reach-notes.md)
 - Bram's stern lamp has a heron cut into its base. (source: 2026-12-28-hollin-reach-notes.md)
+- The player first meets her on the morning of their first market day, at the Tide Market steps, while the bridge is down. (source: 2026-12-28-hollin-reach-notes.md)
+- At that meeting she calls her fare over Corin's, asks where the player is headed and names her price in coin or in a day's work. (source: 2026-12-28-hollin-reach-notes.md)
+- After the player has crossed with her several times, a week comes when the harbour payment on the skiff falls due. (source: 2026-12-28-hollin-reach-notes.md)
+- In that week Hask walks down her jetty at dawn with the ledger book under his arm while the player sits in the skiff. (source: 2026-12-28-hollin-reach-notes.md)
+- Tessa then unties, rows for the far bank and asks the player to keep low. (source: 2026-12-28-hollin-reach-notes.md)
+- On the far bank she offers the player fish for silence before she asks for any help. (source: 2026-12-28-hollin-reach-notes.md)
+- Salt-tithe day is held at the guild hall, and the player stands beside her in the queue. (source: 2026-12-28-hollin-reach-notes.md)
+- If the player sees the sack under the thwart, she says it feeds her brother and asks what the player wants for silence. (source: 2026-12-28-hollin-reach-notes.md)
+- One Lamplight Night after dark, with thin ice on the river, a call for a ferry comes from the far bank while the other boats are tied up for the meal. (source: 2026-12-28-hollin-reach-notes.md)
+- Tessa lights the stern lamp, unties and goes to answer the call with the player aboard. (source: 2026-12-28-hollin-reach-notes.md)
+- For that crossing she takes the second oar out of the shed as her spare and hands it to the player. (source: 2026-12-28-hollin-reach-notes.md)
+- On some slack days the player is at the boats while she hauls salt. (source: 2026-12-28-hollin-reach-notes.md)
 
 ## Occupations
 

@@ -2001,6 +2001,13 @@ def check_complete_foundation(text):
         for part in ('Tension:', 'Connections:', 'Trajectory:', 'Hook:',
                      'Named connection:'):
             assert part in line, part
+    opening = flat(section(text, 'Opening Situation'))
+    for part in (
+            "the ferriers are busy and the guild's stores are lower than usual",
+            "a ferrier calls a fare from the steps and waits for the player's "
+            'answer',
+            'the town watches how the player pays what they owe'):
+        assert part in opening, part
 
 
 def trace_foundation(name):
@@ -2016,3 +2023,16 @@ def test_a_complete_foundation_holds_its_required_content(name):
 def test_a_household_without_its_trajectory_is_caught():
     assert_rejected(check_complete_foundation, mutate(
         trace_foundation('valid'), 'Trajectory:', 'Later:'))
+
+
+@pytest.mark.parametrize('part', [
+    # the visible state
+    "The ferriers are busy and the guild's stores are lower than usual. ",
+    # the invitation to engage
+    "A ferrier calls a fare from the steps and waits for the player's answer. ",
+    # what the player's arrival means to the community
+    ', so the town watches how the player pays what they owe',
+])
+def test_an_opening_situation_without_one_part_is_caught(part):
+    assert_rejected(check_complete_foundation,
+                    mutate(trace_foundation('valid'), part, ''))

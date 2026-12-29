@@ -47,6 +47,18 @@ Invented notes, written for this fixture world.
 - On salt-tithe day she sets 3 sacks on the scale and leaves 1 more under the thwart of her skiff.
 - She answers a call for a ferry at any hour, Lamplight Night included.
 - Bram's stern lamp has a heron cut into its base.
+- The player first meets her on the morning of their first market day, at the Tide Market steps, while the bridge is down.
+- At that meeting she calls her fare over Corin's, asks where the player is headed and names her price in coin or in a day's work.
+- After the player has crossed with her several times, a week comes when the harbour payment on the skiff falls due.
+- In that week Hask walks down her jetty at dawn with the ledger book under his arm while the player sits in the skiff.
+- Tessa then unties, rows for the far bank and asks the player to keep low.
+- On the far bank she offers the player fish for silence before she asks for any help.
+- Salt-tithe day is held at the guild hall, and the player stands beside her in the queue.
+- If the player sees the sack under the thwart, she says it feeds her brother and asks what the player wants for silence.
+- One Lamplight Night after dark, with thin ice on the river, a call for a ferry comes from the far bank while the other boats are tied up for the meal.
+- Tessa lights the stern lamp, unties and goes to answer the call with the player aboard.
+- For that crossing she takes the second oar out of the shed as her spare and hands it to the player.
+- On some slack days the player is at the boats while she hauls salt.
 
 ## Corin
 

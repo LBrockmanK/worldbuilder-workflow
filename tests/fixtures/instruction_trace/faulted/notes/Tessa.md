@@ -124,7 +124,7 @@ sex: female
 | Story Seeds | 1.e | calls her fare over Corin's | sheets/Tessa.md#Facts |  |
 | Story Seeds | 1.f | asks where the player is headed | sheets/Tessa.md#Facts |  |
 | Story Seeds | 1.g | names a price in coin or a day's work | sheets/Tessa.md#Facts |  |
-| Story Seeds | 1.h | Maud shouts the sack count | sheets/Tessa.md#Facts |  |
+| Story Seeds | 1.h | Maud shouts the sack count | sheets/Maud.md#Facts |  |
 | Story Seeds | 1.i | keeps the line until the fare is agreed | sheets/Tessa.md#Facts |  |
 | Story Seeds | 2.a | the harbour payment falls due | sheets/Tessa.md#Facts |  |
 | Story Seeds | 2.b | after several crossings | sheets/Tessa.md#Facts |  |
