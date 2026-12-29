@@ -193,7 +193,7 @@ class GeneratorTests(unittest.TestCase):
         self.assertIn('tp.file.rename', picker)     # rename before include
         self.assertIn('let content = await tp.file.include(tmpl);', picker)
         self.assertIn(
-            'content = content.replace(/^title: .*$/m, () => "title: " + JSON.stringify(title));',
+            r'content = content.replace(/^title: [^\r\n]*/m, () => "title: " + quoted);',
             picker)
         self.assertIn('if (!type) { return; }', picker)
         self.assertIn('try { await tp.file.rename(name); }', picker)
@@ -921,15 +921,17 @@ class ReviewFindingTests(unittest.TestCase):
                        {'types': {'character': {'template_file': 5}}},
                        {'types': {'character': {'template': 5}}},
                        {'types': {'character': {'fields': ['a']}}},
-                       {'types': {'character': {'fields': {'a': 'text'}}}}):
+                       {'types': {'character': {'fields': {'a': 'text'}}}},
+                       {'types': {}}, {'types': ''},
+                       {'types': {'character': {'template_file': 0}}},
+                       {'types': {'character': {'template_file': ''}}},
+                       {'types': {'character': {'template_file': None}}},
+                       {'types': {'character': {'template_file': []}}}):
             self.put('roster.json', roster)
             for dirs in (('--dir', 'notes=character'), ()):
                 with self.subTest(roster=roster, dirs=dirs), \
                         mock.patch.object(GEN, 'TYPES_JSON',
                                           self.path('roster.json')):
-                    if roster in ({'types': []}, {'types': 'character'}) \
-                            and not dirs:
-                        continue
                     code, _, err = self.run_in_process('--check', dirs=dirs)
                     self.assertEqual(code, 2, err)
                     self.assertEqual(len(err.splitlines()), 1, err)
@@ -964,6 +966,140 @@ class ReviewFindingTests(unittest.TestCase):
             self.assert_settings_refused(
                 b'{"x": ' + number + b'}', *self.ALL_MODES,
                 say=number.decode())
+
+
+class LastReviewTests(unittest.TestCase):
+    """Faults that the last review of the generator found."""
+
+    DIRS = PreservationTests.DIRS
+    setUp = PreservationTests.setUp
+    path = PreservationTests.path
+    put = PreservationTests.put
+    get = PreservationTests.get
+    files = PreservationTests.files
+    replaced_folders = PreservationTests.replaced_folders
+    run_gen = PreservationTests.run_gen
+    run_in_process = PreservationTests.run_in_process
+
+    def test_a_changed_temporary_file_does_not_replace_the_settings(self):
+        self.put(SETTINGS, b'{}')
+        real, reached = GEN.write_temp, []
+
+        def change(path, data):
+            temp = real(path, data)
+            if path.endswith('data.json') and os.path.exists(path):
+                reached.append(temp)
+                with open(temp, 'wb') as f:
+                    f.write(b'not json')
+            return temp
+
+        with mock.patch.object(GEN, 'write_temp', change):
+            code, _, err = self.run_in_process('--obsidian')
+        self.assertTrue(reached)
+        self.assertEqual(code, 1, err)
+        self.assertIn('temporary file', err)
+        self.assertIn('written: ', err)
+        self.assertEqual(self.get(SETTINGS), b'{}')
+
+    def test_a_backup_that_became_a_link_keeps_the_live_settings(self):
+        self.put(SETTINGS, b'{}')
+        reached = []
+
+        def is_link(path):
+            found = ('_templates-replaced-' in str(path)
+                     and str(path).endswith('data.json'))
+            if found:
+                reached.append(path)
+            return found
+
+        with mock.patch.object(os.path, 'islink', is_link):
+            code, _, err = self.run_in_process('--obsidian',
+                                               '--replace-existing')
+        self.assertTrue(reached)
+        self.assertEqual(code, 1, err)
+        self.assertIn('the backup', err)
+        self.assertEqual(self.get(SETTINGS), b'{}')
+
+    def test_type_names_that_differ_only_in_case_are_refused(self):
+        self.put('roster.json', {'types': {'Plan': {}, 'plan': {}}})
+        for dirs in (('--dir', 'a=Plan', '--dir', 'b=plan'),
+                     ('--dir', 'a=Plan,plan'), ()):
+            with self.subTest(dirs=dirs), \
+                    mock.patch.object(GEN, 'TYPES_JSON',
+                                      self.path('roster.json')):
+                code, _, err = self.run_in_process(dirs=dirs)
+                self.assertEqual(code, 2, err)
+                self.assertEqual(len(err.splitlines()), 1, err)
+                self.assertEqual(self.files(), ['roster.json'])
+
+    @unittest.skipUnless(os.name == 'nt', 'junctions exist only on Windows')
+    def test_a_junction_is_refused_without_isjunction(self):
+        self.put('elsewhere/type-character.md', EDITED)
+        link = self.path('_templates')
+        made = subprocess.run(
+            ['cmd', '/c', 'mklink', '/J', link, self.path('elsewhere')],
+            capture_output=True, text=True)
+        if made.returncode:
+            self.skipTest(f'cannot make a junction here: {made.stderr}')
+        try:
+            # As before Python 3.12: the attribute is absent.
+            with mock.patch.object(os.path, 'isjunction', None, create=True):
+                del os.path.isjunction
+                self.assertFalse(hasattr(os.path, 'isjunction'))
+                code, _, err = self.run_in_process('--replace-existing')
+            self.assertEqual(code, 2, err)
+            self.assertIn('is a symbolic link', err)
+            self.assertEqual(self.get('elsewhere/type-character.md'), EDITED)
+        finally:
+            os.rmdir(link)
+
+    def assert_published_is_reported(self, failures):
+        real, reached = os.remove, []
+
+        def remove(path):
+            final = str(path).rsplit('.', 2)[0]
+            if (str(path).endswith('.tmp') and final.endswith('.md')
+                    and os.path.exists(final) and len(reached) < failures):
+                reached.append(path)
+                raise PermissionError('held by another program')
+            real(path)
+
+        with mock.patch.object(os, 'remove', remove):
+            code, out, err = self.run_in_process()
+        self.assertTrue(reached)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(
+            len([n for n in self.files() if n.endswith('.md')]), 4)
+        return err
+
+    def test_a_temporary_name_removed_on_retry_is_not_a_failure(self):
+        self.assert_published_is_reported(1)
+        self.assertEqual([n for n in self.files() if n.endswith('.tmp')], [])
+
+    def test_a_temporary_name_that_stays_is_named(self):
+        err = self.assert_published_is_reported(2)
+        self.assertIn('left the temporary file', err)
+
+    def test_settings_unreadable_at_the_last_comparison_are_a_late_failure(
+            self):
+        self.put(SETTINGS, b'{}')
+        real, reached = open, []
+
+        def fake(path, mode='r', *args, **kwargs):
+            if str(path).endswith('data.json') and mode == 'rb':
+                reached.append(path)
+                if len(reached) > 1:
+                    raise PermissionError('denied')
+            return real(path, mode, *args, **kwargs)
+
+        with mock.patch.object(GEN, 'open', fake, create=True):
+            code, _, err = self.run_in_process('--obsidian')
+        self.assertEqual(len(reached), 2)
+        self.assertEqual(code, 1, err)
+        self.assertIn('written: ', err)
+        self.assertIn('type-character.md', err)
+        self.assertIn('not written: ', err)
+        self.assertEqual(self.get(SETTINGS), b'{}')
 
 
 class OpenViewTests(unittest.TestCase):

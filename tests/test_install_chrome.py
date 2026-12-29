@@ -318,6 +318,42 @@ class ReviewFindingTests(Base):
         self.assertEqual(tree(self.root), {})
 
 
+class LastReviewTests(Base):
+    def test_a_changed_temporary_file_does_not_replace_the_ignore_file(self):
+        write(self.path('.gitignore'), b'first\n')
+        r = self.run_faulted('''
+real = m.write_temporary
+def write_temporary(path, data):
+    temp = real(path, data)
+    if path.endswith('.gitignore'):
+        with open(temp, 'wb') as f:
+            f.write(b'substituted')
+        reached()
+    return temp
+m.write_temporary = write_temporary
+''')
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(read(self.path('.gitignore')), b'first\n')
+        self.assertIn('temporary file', r.stderr)
+        self.assertIn('Not written', r.stderr)
+        self.assert_no_temporary()
+
+    def test_a_published_file_is_reported_when_its_temporary_name_stays(self):
+        r = self.run_faulted('''
+real = os.remove
+def remove(path):
+    if '.gitignore.' not in path and 'Home.md.' in path:
+        reached()
+        raise PermissionError('held by another program')
+    real(path)
+os.remove = remove
+''')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('Home.md', r.stdout)
+        self.assertIn('left the temporary file', r.stderr)
+        self.assertEqual(read(self.path('.gitignore')), FOUR)
+
+
 class IgnoreFileTests(Base):
     def assert_ignore(self, before, after):
         write(self.path('.gitignore'), before)

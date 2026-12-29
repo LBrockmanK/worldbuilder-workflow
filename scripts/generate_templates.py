@@ -19,6 +19,7 @@ import argparse
 import json
 import math
 import os
+import stat
 import sys
 import time
 import unicodedata
@@ -46,8 +47,12 @@ RENAME_LINES = (
 TITLE_LINES = (
     '// tp.file.title is captured before the rename; stamp the real name',
     'const title = name && !renameFailed ? name : tp.file.title;',
-    # A JSON string is a quoted YAML string: "Yes" and "#1" stay text.
-    'content = content.replace(/^title: .*$/m, () => "title: " + JSON.stringify(title));',
+    # A JSON string is a quoted YAML string: "Yes" and "#1" stay text. YAML
+    # reads three more characters as line breaks, so they are escaped too.
+    r'const quoted = JSON.stringify(title).replace(/[\u0085\u2028\u2029]/g,',
+    r'  (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));',
+    # In JavaScript `.` and `$` stop at U+2028; the whole line is replaced.
+    r'content = content.replace(/^title: [^\r\n]*/m, () => "title: " + quoted);',
     'tR += content;',
 )
 
@@ -55,9 +60,20 @@ TITLE_LINES = (
 def load_roster():
     try:
         with open(TYPES_JSON, encoding='utf-8') as f:
-            return json.load(f)
+            config = json.load(f)
     except (OSError, ValueError) as e:
         fail(2, f'cannot read the type roster {TYPES_JSON}: {e}')
+    types = config.get('types') if isinstance(config, dict) else None
+    if not (isinstance(types, dict) and types
+            and all(isinstance(spec, dict) for spec in types.values())):
+        fail(2, f'the type roster {TYPES_JSON} does not hold a non-empty '
+                '`types` object of objects')
+    for name, spec in types.items():
+        ref = spec.get('template_file')
+        if 'template_file' in spec and not (isinstance(ref, str) and ref):
+            fail(2, f'the type {name!r} in {TYPES_JSON} has a template_file '
+                    'that is not a file name')
+    return config
 
 
 def type_body(spec):
@@ -201,7 +217,10 @@ def publish_new(temp_path, final_path):
     """Give a finished temporary file its name. A link never replaces a
     file, so a name that is taken raises FileExistsError."""
     os.link(temp_path, final_path)
-    os.remove(temp_path)
+    try:
+        os.remove(temp_path)
+    except OSError:
+        pass  # the caller removes it again
 
 
 def probe_publish(folder):
@@ -228,11 +247,20 @@ def create_file(path, data):
             raise LinkRefused(no_link_message(os.path.dirname(path), e))
     finally:
         if os.path.exists(temp):
-            os.remove(temp)
+            # A failure here must not hide that the file was published.
+            try:
+                os.remove(temp)
+            except OSError as e:
+                print(f'left the temporary file {temp}: {e}', file=sys.stderr)
 
 
 class LinkRefused(Exception):
     pass
+
+
+class LateFailure(Exception):
+    """A failed check at the moment of a replace; the run reports it with
+    the account of what was written."""
 
 
 class RepeatedKey(ValueError):
@@ -281,6 +309,16 @@ def blocking_file(path):
     return None
 
 
+def is_junction(path):
+    if hasattr(os.path, 'isjunction'):  # Python 3.12 and later
+        return os.path.isjunction(path)
+    try:
+        tag = os.lstat(path).st_reparse_tag  # only Windows has it
+    except (OSError, AttributeError):
+        return False
+    return tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+
+
 def link_below(out, path):
     """The first symbolic link or Windows junction on the way from `out` down
     to `path`, `path` itself included, or None. `out` and what lies above it
@@ -288,9 +326,8 @@ def link_below(out, path):
     current = out
     for part in os.path.relpath(path, out).split(os.sep):
         current = os.path.join(current, part)
-        # os.path.islink is false for a junction; isjunction is Python 3.12+
-        isjunction = getattr(os.path, 'isjunction', lambda p: False)
-        if os.path.islink(current) or isjunction(current):
+        # os.path.islink is false for a junction
+        if os.path.islink(current) or is_junction(current):
             return current
     return None
 
@@ -374,8 +411,9 @@ def holds(path, data):
 
 
 def write_settings(path, old, new, copy=None):
-    """Create the settings file, or replace it if it still holds `old` and
-    the backup `copy`, where one was made, does too."""
+    """Create the settings file, or replace it if it still holds `old`,
+    the backup `copy`, where one was made, is no link and does too, and the
+    temporary file holds `new`."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if old is None:
         try:
@@ -388,13 +426,25 @@ def write_settings(path, old, new, copy=None):
     # not caught.
     temp = write_temp(path, new)
     try:
-        if read_bytes(path) != old:
+        try:
+            with open(path, 'rb') as f:
+                now = f.read()
+        except FileNotFoundError:
+            now = None
+        except OSError as e:
+            raise LateFailure(f'cannot read {path} again, so it was left as '
+                              f'it is: {e}')
+        if now != old:
             fail(1, f'{path} changed during the run; it was left as it is. '
                     'The templates are written; run again to merge it.')
-        if copy and not holds(copy, old):
+        # A link in the backup's place could lead to the live file itself.
+        if copy and (os.path.islink(copy) or not holds(copy, old)):
             fail(1, f'the backup {copy} no longer holds the old settings; '
                     f'{path} was left as it is. The templates are written; '
                     'run again to merge it.')
+        if not holds(temp, new):
+            raise LateFailure(f'the temporary file {temp} no longer holds '
+                              f'what the run wrote; {path} was left as it is')
         os.replace(temp, path)
     finally:
         if os.path.exists(temp):
@@ -478,8 +528,12 @@ def plan_outputs(config, args):
         for t in types:
             if t not in emitted:
                 name = f'type-{t}.md'
-                outputs[name.casefold()] = (
-                    name, type_template(config, t).encode('utf-8'))
+                data = type_template(config, t).encode('utf-8')
+                first, first_data = outputs.setdefault(name.casefold(),
+                                                       (name, data))
+                if first_data != data:
+                    fail(2, f'two types give the template names {first!r} '
+                            f'and {name!r}, which differ only in case')
                 emitted.add(t)
         name = (f'new-{dir_slug(path)}.md' if args.dir else 'new-note.md')
         # A backslash or a colon leads out of _templates on Windows.
@@ -607,6 +661,8 @@ def run(args, emitted, attachments, outputs):
                            if backup else None)
     except LinkRefused as e:
         fail(2, f'{e}; {account()}')
+    except LateFailure as e:
+        fail(1, f'{e}; {account()}')
     except FileExistsError as e:
         fail(1, f'a name was taken during the run ({e}); {account()}')
     except OSError as e:

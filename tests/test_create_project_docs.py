@@ -296,7 +296,12 @@ class DocumentFailureTests(unittest.TestCase):
         path = os.path.join(self.tmp, 'roster.json')
         for roster in (b'[]', b'{}', b'{"types": null}', b'{"types": []}',
                        b'{"types": {"plan": null}}',
-                       b'{"types": {"plan": {"template_file": 5}}}'):
+                       b'{"types": {"plan": {"template_file": 5}}}',
+                       b'{"types": {}}',
+                       b'{"types": {"plan": {"template_file": 0}}}',
+                       b'{"types": {"plan": {"template_file": ""}}}',
+                       b'{"types": {"plan": {"template_file": null}}}',
+                       b'{"types": {"plan": {"template_file": []}}}'):
             with self.subTest(roster=roster):
                 self.write(path, roster)
                 r = self.run_faulted(f'm.TYPES_FILE = {path!r}\nreached()')
@@ -307,15 +312,30 @@ class DocumentFailureTests(unittest.TestCase):
     def test_a_name_outside_the_output_code_page_prints(self):
         root = os.path.join(self.tmp, chr(0x6708))
         env = dict(os.environ, PYTHONIOENCODING='cp1252')
-        for mode in (('--check',), (), ()):
-            with self.subTest(mode=mode):
+        # A check, a run that writes, and a run that finds the documents.
+        for mode, code in ((('--check',), 0), ((), 0), ((), 1)):
+            with self.subTest(mode=mode, code=code):
                 r = subprocess.run(
                     [sys.executable, SCRIPT, '--project-root', root,
                      '--name', 'Test World', *mode],
                     capture_output=True, env=env)
+                self.assertEqual(r.returncode, code, r.stderr)
                 self.assertNotIn(b'Traceback', r.stderr)
 
-        self.assertEqual(r.returncode, 1, r.stderr)
+    def test_a_published_document_is_reported_when_its_temporary_name_stays(
+            self):
+        r = self.run_faulted('''
+real = os.remove
+def remove(path):
+    if 'plan.md.' in path:
+        reached()
+        raise PermissionError('held by another program')
+    real(path)
+os.remove = remove
+''')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('plan.md', r.stdout)
+        self.assertIn('left the temporary file', r.stderr)
 
     def test_a_file_above_the_project_root_is_refused(self):
         blocker = os.path.join(self.tmp, 'blocker')

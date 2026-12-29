@@ -95,7 +95,12 @@ def create_doc(path, text):
                           f'{os.path.dirname(path)}: {e}')
     finally:
         if os.path.lexists(temp_path):
-            os.remove(temp_path)
+            # A failure here must not hide that the file was published.
+            try:
+                os.remove(temp_path)
+            except OSError as e:
+                print(f'left the temporary file {temp_path}: {e}',
+                      file=sys.stderr)
 
 
 def main():
@@ -133,6 +138,13 @@ def main():
     try:
         with open(TYPES_FILE, 'r', encoding='utf-8') as f:
             types_data = json.load(f)['types']
+        if not (isinstance(types_data, dict) and types_data):
+            raise ValueError('`types` is not a non-empty object')
+        for name, spec in types_data.items():
+            ref = spec.get('template_file')  # AttributeError: not an object
+            if 'template_file' in spec and not (isinstance(ref, str) and ref):
+                raise ValueError(f'the type {name!r} has a template_file '
+                                 'that is not a file name')
         for doc_type, title_suffix, desc_prefix in PROJECT_DOCS:
             path = os.path.join(project_dir, f'{doc_type}.md')
             documents[path] = render_doc(

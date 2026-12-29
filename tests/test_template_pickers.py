@@ -104,6 +104,22 @@ class PickerTests(unittest.TestCase):
                         front = yaml.safe_load(line)
                         self.assertEqual(front['title'], name)
 
+    def test_a_unicode_line_separator_stays_in_the_title(self):
+        for picker, _ in PICKERS:
+            for code in (0x85, 0x2028, 0x2029):
+                name = 'Mira' + chr(code) + 'Vale'
+                for fails in (False, True):
+                    with self.subTest(picker=picker, code=code, fails=fails):
+                        requested, real = (('Other', name) if fails
+                                           else (name, 'Untitled'))
+                        text = self.run_picker(picker, fails, 'module',
+                                               requested, real)['text']
+                        # str.splitlines would split at these characters.
+                        [line] = [x for x in text.split('\n')
+                                  if x.startswith('title: ')]
+                        self.assertNotIn(chr(code), line)
+                        self.assertEqual(yaml.safe_load(line)['title'], name)
+
     def test_control_a_successful_rename_stamps_the_name(self):
         for picker, mixed in PICKERS:
             with self.subTest(picker=picker):

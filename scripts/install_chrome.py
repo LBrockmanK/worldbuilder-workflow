@@ -140,11 +140,17 @@ def create_file(path, data):
                           f'{os.path.dirname(path)}: {e}')
     finally:
         if os.path.lexists(temp_path):
-            os.remove(temp_path)
+            # A failure here must not hide that the file was published.
+            try:
+                os.remove(temp_path)
+            except OSError as e:
+                print(f'left the temporary file {temp_path}: {e}',
+                      file=sys.stderr)
 
 
 def replace_if_unchanged(path, old, new):
-    """Replace path with new, unless its bytes are no longer old."""
+    """Replace path with new, unless its bytes are no longer old or the
+    temporary file no longer holds new."""
     temp_path = write_temporary(path, new)
     try:
         try:
@@ -155,6 +161,9 @@ def replace_if_unchanged(path, old, new):
             raise Stop(1, f'{path} changed during the run')
         if os.name != 'nt':
             os.chmod(temp_path, os.stat(path).st_mode & 0o7777)
+        if read_bytes(temp_path) != new:
+            raise Stop(1, f'the temporary file {temp_path} no longer holds '
+                          f'what the run wrote; {path} was left as it is')
         os.replace(temp_path, path)
     finally:
         if os.path.lexists(temp_path):
