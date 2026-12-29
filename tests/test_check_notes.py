@@ -1307,5 +1307,23 @@ class FixWaveThree(CheckerCase):
         self.assertFalse(any('lists no name' in l for l in lines), lines)
 
 
+class MissingPyYAML(unittest.TestCase):
+    """A stand-in yaml module that fails to import is found before the real one."""
+
+    def test_a_missing_pyyaml_is_one_error_line_and_exit_2(self):
+        with tempfile.TemporaryDirectory() as stand_in:
+            with open(os.path.join(stand_in, 'yaml.py'), 'w') as f:
+                f.write("raise ImportError('stand-in: no yaml')\n")
+            env = dict(os.environ, PYTHONPATH=stand_in,
+                       PYTHONDONTWRITEBYTECODE='1')
+            result = subprocess.run(
+                [sys.executable, SCRIPT, 'x.md'], env=env,
+                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            'ERROR PyYAML is not installed; install it with: '
+            'python -m pip install --user pyyaml'])
+
+
 if __name__ == '__main__':
     unittest.main()
