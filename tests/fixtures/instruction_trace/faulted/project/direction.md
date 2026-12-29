@@ -26,4 +26,4 @@ Quiet scenes are valid and wanted. A scene can be a crossing, a meal or an hour 
 
 ## Opening arc
 
-The opening arc is the arc note `notes/Long-Winter.md`, which is still open.
+The first frost has come, a few weeks after the autumn flood took the bridge, and the guild's stores are lower than usual. Ice on the river would stop the boats and the ferriers' earnings. The guild wants payment before it lends grain, and the ferriers want grain on trust.

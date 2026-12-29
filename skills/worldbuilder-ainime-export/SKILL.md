@@ -21,7 +21,7 @@ This skill is the builder's instruction for the Export work item. Before running
 - [ ] `project/foundation.md` tagged `complete` (all sections present)
 - [ ] `project/direction.md` tagged `complete`
 - [ ] Every note in `notes/` of a type the Field Map names as a source (character, concept, event, location and story notes) is tagged `complete`
-- [ ] Once the opening arc note exists, `project/direction.md` holds no sketch of the opening arc (`../worldbuilder-story/SKILL.md`, Opening arc sketch)
+- [ ] Once the opening arc note is `complete`, `project/direction.md` holds no sketch of the opening arc (`../worldbuilder-story/SKILL.md`, Opening arc sketch)
 - [ ] Every character has an Introduction entry in Story Seeds
 
 A `complete` tag counts only with a review behind it. Where the item that wrote or last changed a note holds no critic's report and no review of the note, the critic reads the note first, and the tag counts after the corrections.
@@ -122,7 +122,7 @@ Fields the script does not cover (characters, lore entries, calendar events) are
 
 - **The opening story arc (`initialStoryArc`).** The situation the player arrives into follows the foundation document's Opening Situation section. Once the opening arc note exists, who is involved and what happens in the arc follow that note. A manual expansion written only for the platform stays in the world file. Once the field holds an expansion, correct a fact at its home first (the foundation document or the arc note), then in the affected passage of the world file. Do not apply the field whole from the document, because that overwrites the expansion.
 - **The daily directive (`dailyPlannerDirective`).** It follows the foundation document when that document has a Daily Directive section. When it has none, the directive is platform-only content and is edited in the world file. Where the field holds the document's text and an addition made only for the platform, the rule for the opening story arc applies: correct the document first, then the affected passage of the world file, and do not apply the field whole.
-- **The story direction (`arcManagerGuidance`).** It follows `project/direction.md`, and at export it also carries the intentions with no concrete trigger day (Story Direction and Triggers), each at home in its intention story note. Correct the direction text in the document and a carried intention in its note, then the affected passage of the world file. While the field holds a carried intention, do not apply it whole.
+- **The story direction (`arcManagerGuidance`).** It follows `project/direction.md`, and at export it also carries the intentions with no concrete trigger day (Story Direction and Triggers), and the home of each is its intention story note. Correct the direction text in the document and a carried intention in its note, then the affected passage of the world file. While the field holds a carried intention, do not apply it whole.
 
 While any of these three fields holds such an expansion, addition or carried intention, do not run `--apply-all`: it writes every differing field, these among them. Name the other fields with `--apply`.
 

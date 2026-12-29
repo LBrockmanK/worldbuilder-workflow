@@ -42,6 +42,7 @@ Invented notes, written for this fixture world.
 - On market mornings she holds the skiff against the steps and calls her fare. She takes coin or a day's work, and she keeps the line in her fist until the fare is agreed.
 - She pays for favours in fish or rope.
 - On slack days she hauls salt up from the boats and is paid in salt.
+- On salt-tithe day she sets 3 sacks on the scale and leaves 1 more under the thwart of her skiff.
 - She answers a call for a ferry at any hour, Lamplight Night included.
 - Bram's stern lamp has a heron cut into its base.
 

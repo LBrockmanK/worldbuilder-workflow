@@ -43,6 +43,7 @@ Tessa is 24 and rows a ferry skiff from the Tide Market steps in Hollin Reach.
 - On market mornings she holds the skiff against the steps and calls her fare. She takes coin or a day's work, and she keeps the line in her fist until the fare is agreed. (source: 2026-12-28-hollin-reach-notes.md)
 - She pays for favours in fish or rope. (source: 2026-12-28-hollin-reach-notes.md)
 - On slack days she hauls salt up from the boats and is paid in salt. (source: 2026-12-28-hollin-reach-notes.md)
+- On salt-tithe day she sets 3 sacks on the scale and leaves 1 more under the thwart of her skiff. (source: 2026-12-28-hollin-reach-notes.md)
 - She answers a call for a ferry at any hour, Lamplight Night included. (source: 2026-12-28-hollin-reach-notes.md)
 - Bram's stern lamp has a heron cut into its base. (source: 2026-12-28-hollin-reach-notes.md)
 

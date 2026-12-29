@@ -217,7 +217,7 @@ Per-phase "done" definitions. If any item is unresolved, surface it to the user 
 
 **Cast plan complete** — the coverage check above passes; every entry has household, type, species/age, role, archetype (where the lists apply), key relationships, summary.
 
-**Character notes complete** — every character of the cast plan has a note; each note is `complete` (`../creative-step.md`, Closure).
+**Character notes complete** — for each character, the character's note is `complete` (`../creative-step.md`, Closure).
 
 **Relationship review complete** — after all character notes: every character's Relationships section read against the full current cast; entries that no longer reflect the most interesting dynamic updated; this is not a symmetry check — asymmetry is often the most interesting thing.
 

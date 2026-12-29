@@ -1396,13 +1396,14 @@ def test_an_untagged_direction_document_is_caught():
 
 def check_arc_sketch(story, skill):
     rule = flat(section(story, 'Opening arc sketch'))
-    for part in ('until the opening arc note is written',
+    for part in ('until the opening arc note is complete',
                  'removes the sketch', 'lists the removal',
                  'revision step', 'written in bulk',
                  '`../creative-step.md`, closure'):
         assert part in rule, part
     ready = flat(section(skill, 'Prerequisites'))
-    assert 'no sketch of the opening arc' in ready
+    assert ('once the opening arc note is `complete`, `project/direction.md` '
+            'holds no sketch of the opening arc') in ready
 
 
 def test_the_opening_arc_has_one_home():
@@ -1412,6 +1413,34 @@ def test_the_opening_arc_has_one_home():
 def test_a_sketch_that_stays_on_one_route_is_caught():
     assert_rejected(check_arc_sketch, mutate(
         skill_text('story'), 'written in bulk', 'written later'), export())
+
+
+def test_a_sketch_removed_before_the_arc_note_is_complete_is_caught():
+    assert_rejected(check_arc_sketch, mutate(
+        skill_text('story'), 'until the opening arc note is complete',
+        'until the opening arc note is written'), export())
+    assert_rejected(check_arc_sketch, skill_text('story'), mutate(
+        export(), 'Once the opening arc note is `complete`',
+        'Once the opening arc note exists'))
+
+
+# the phase entry for characters is read per character, not per cast member
+def check_character_phase_entry(skill):
+    entry = flat(next(line for line in skill.splitlines()
+                      if line.startswith('**Character notes complete**')))
+    assert "the character's note is `complete`" in entry
+    assert 'cast plan' not in entry
+
+
+def test_a_cast_member_may_have_no_note():
+    check_character_phase_entry(foundation())
+
+
+def test_a_note_required_for_the_whole_cast_is_caught():
+    assert_rejected(check_character_phase_entry, mutate(
+        foundation(), "the character's note is `complete`",
+        'every character of the cast plan has a note; each note is '
+        '`complete`'))
 
 
 # 01-L124: every output "Foundation complete" asks for has a question
@@ -1728,8 +1757,8 @@ def check_direction_field(skill):
     bullet = flat(next(line for line in rule.splitlines()
                        if line.startswith('- **The story direction')))
     for part in ('`arcmanagerguidance`', 'intentions with no concrete trigger',
-                 'intention story note', 'a carried intention in its note',
-                 'do not apply it whole'):
+                 'the home of each is its intention story note',
+                 'a carried intention in its note', 'do not apply it whole'):
         assert part in bullet, part
     assert 'any of these three fields' in low
 
@@ -1742,6 +1771,9 @@ def test_a_story_direction_field_applied_whole_is_caught():
     skill = export()
     assert_rejected(check_direction_field, mutate(
         skill, 'do not apply it whole', 'apply it whole'))
+    assert_rejected(check_direction_field, mutate(
+        skill, 'and the home of each is its intention story note',
+        'each at home in its intention story note'))
     assert_rejected(check_direction_field, mutate(
         skill, 'Three of those fields', 'Two of those fields'))
     assert_rejected(check_direction_field, mutate(
