@@ -436,7 +436,7 @@ violation pattern — it does not reproduce the full rule text.
 - Block form, a trigger/condition note (same section). Violation: a seed
   with no trigger or condition.
 - Block form, 2-4 sentences of scenario prose (same section). Violation:
-  no scenario prose, one sentence, or more than 4.
+  no scenario prose, 1 sentence, or more than 4.
 - Mark of an invented seed (same section, Invented seeds), read against
   the `invented` rows of the ledger where the note has one. Violation: a
   row reads `invented` and the seed has no `*(invented)*` mark, or a

@@ -29,8 +29,8 @@ sex: female
 | Background | 1.a | Bram is her father | sheets/Tessa.md#Facts |  |
 | Background | 1.b | Bram drowned off the Tide Market steps | sheets/Tessa.md#Facts |  |
 | Background | 1.c | Bram rowed the skiff | sheets/Tessa.md#Facts |  |
-| Background | 1.d | the skiff is hers | sheets/Tessa.md#Facts |  |
-| Background | 1.e | 30 silver is owing on the skiff | sheets/Tessa.md#Facts |  |
+| Background | 1.d | the skiff is hers | sheets/Tessa.md#Facts | the introduction story note and the Debt Called In intention note |
+| Background | 1.e | 30 silver is owing on the skiff | sheets/Tessa.md#Facts | the Debt Called In intention note |
 | Background | 2.a | her mother went downriver | sheets/Tessa.md#Facts |  |
 | Background | 2.b | her mother works in the salt pans | sheets/Tessa.md#Facts |  |
 | Background | 2.c | she runs the household | sheets/Tessa.md#Facts |  |
@@ -57,21 +57,22 @@ sex: female
 | Body | preamble 6.c | sea boots | sheets/Tessa.md#Facts | the exported appearance text |
 | Body | preamble 7 | heron tattoo under the left collarbone | sheets/Tessa.md#Facts | the exported appearance text |
 | Body | 1.a | turns her left palm down on her thigh when she talks about money | sheets/Tessa.md#Facts |  |
-| Body | 1.b | holds it there | sheets/Tessa.md#Facts |  |
+| Body | 1.b | holds it there until the talk moves on | sheets/Tessa.md#Facts |  |
 | Body | 2.a | stands with her feet wide on a moving deck | sheets/Tessa.md#Facts |  |
 | Body | 2.b | keeps both knees loose | sheets/Tessa.md#Facts |  |
 | Body | 3.a | wets a finger before a hard answer | sheets/Tessa.md#Facts |  |
 | Body | 3.b | holds it up to check the wind | sheets/Tessa.md#Facts |  |
 | Body | 3.c | does it indoors as well as out | sheets/Tessa.md#Facts |  |
-| Soul | 1.a | drops 1 coin in 3 into the tin under the stern board | sheets/Tessa.md#Facts |  |
-| Soul | 1.b | does it before she buys food | sheets/Tessa.md#Facts |  |
-| Soul | 1.c | wants the skiff paid off | sheets/Tessa.md#Facts |  |
-| Soul | 1.d | wants to hold it in her own name | sheets/Tessa.md#Facts |  |
+| Soul | 1.a | silver comes in | sheets/Tessa.md#Facts |  |
+| Soul | 1.b | drops 1 coin in 3 into the tin under the stern board | sheets/Tessa.md#Facts |  |
+| Soul | 1.c | does it before she buys food | sheets/Tessa.md#Facts |  |
+| Soul | 1.d | wants the skiff paid off | sheets/Tessa.md#Facts |  |
+| Soul | 1.e | wants to hold it in her own name | sheets/Tessa.md#Facts |  |
 | Soul | 2.a | unties when Hask walks down her jetty | sheets/Tessa.md#Facts |  |
 | Soul | 2.b | rows to the far bank | sheets/Tessa.md#Facts |  |
 | Soul | 2.c | stays there until he leaves | sheets/Tessa.md#Facts |  |
-| Soul | 2.d | is afraid he will take the skiff | sheets/Tessa.md#Facts |  |
-| Soul | 3.a | refuses an offer to let a debt stand | sheets/Tessa.md#Facts |  |
+| Soul | 2.d | is afraid he will take the skiff for the debt | sheets/Tessa.md#Facts |  |
+| Soul | 3.a | refuses an offer to let a debt stand | sheets/Tessa.md#Facts | the Long Winter arc note |
 | Soul | 3.b | pays in rope or fish | sheets/Tessa.md#Facts |  |
 | Soul | 3.c | pays the same week | sheets/Tessa.md#Facts |  |
 | Soul | 3.d | believes a waiting lender gains a claim | sheets/Tessa.md#Facts |  |
@@ -80,16 +81,18 @@ sex: female
 | Soul | 4.c | mends other people's nets afterwards | sheets/Tessa.md#Facts |  |
 | Soul | 4.d | mends them for free | sheets/Tessa.md#Facts |  |
 | Soul | 4.e | ranks her table above the guild's rule | sheets/Tessa.md#Facts |  |
-| Soul | 5.a | puts Maud off until the next market day | sheets/Tessa.md#Facts |  |
-| Soul | 5.b | walks home the long way past the guild hall | sheets/Tessa.md#Facts |  |
-| Soul | 5.c | wants the guild's winter share | sheets/Tessa.md#Facts |  |
-| Soul | 5.d | wants her boat free of the guild's rules | sheets/Tessa.md#Facts |  |
-| Soul | 6.a | picks up a coil of line | sheets/Tessa.md#Facts |  |
-| Soul | 6.b | starts splicing | sheets/Tessa.md#Facts |  |
-| Soul | 6.c | answers in single words | sheets/Tessa.md#Facts |  |
-| Soul | 6.d | goes on until the voice is lowered | sheets/Tessa.md#Facts |  |
-| Soul | 6.e | busy hands kept her out of her father's quarrels | sheets/Tessa.md#Facts |  |
-| Relationships | 1.a | takes Corin's cheaper fare as aimed at her | sheets/Tessa.md#Facts |  |
+| Soul | 5.a | Maud asks her to sign on with the Wharf Guild | sheets/Tessa.md#Facts |  |
+| Soul | 5.b | puts Maud off until the next market day | sheets/Tessa.md#Facts |  |
+| Soul | 5.c | walks home the long way past the guild hall | sheets/Tessa.md#Facts |  |
+| Soul | 5.d | wants the guild's winter share | sheets/Tessa.md#Facts |  |
+| Soul | 5.e | wants her boat free of the guild's rules | sheets/Tessa.md#Facts |  |
+| Soul | 6.a | someone raises their voice near her | sheets/Tessa.md#Facts |  |
+| Soul | 6.b | picks up a coil of line | sheets/Tessa.md#Facts |  |
+| Soul | 6.c | starts splicing | sheets/Tessa.md#Facts |  |
+| Soul | 6.d | answers in single words | sheets/Tessa.md#Facts |  |
+| Soul | 6.e | goes on until the voice is lowered | sheets/Tessa.md#Facts |  |
+| Soul | 6.f | busy hands kept her out of her father's quarrels as a child | sheets/Tessa.md#Facts |  |
+| Relationships | 1.a | takes Corin's cheaper fare as aimed at her | sheets/Tessa.md#Facts | the Corin character note |
 | Relationships | 1.b | drops her fare by a copper | sheets/Tessa.md#Facts |  |
 | Relationships | 1.c | drops it before he finishes calling | sheets/Tessa.md#Facts |  |
 | Relationships | 1.d | Corin envies her skiff | sheets/Tessa.md#Facts |  |
@@ -111,25 +114,25 @@ sex: female
 | Relationships | 6.a | Finn is her younger brother | sheets/Tessa.md#Facts |  |
 | Relationships | 6.b | Finn asks to row the skiff | sheets/Tessa.md#Facts |  |
 | Relationships | 6.c | takes the asking as a risk to him | sheets/Tessa.md#Facts |  |
-| Relationships | 6.d | keeps the second oar locked in the shed | sheets/Tessa.md#Facts |  |
+| Relationships | 6.d | keeps the spare oar locked in the shed | sheets/Tessa.md#Facts |  |
 | Relationships | 7.a | Ilse is her mother | sheets/Tessa.md#Facts |  |
 | Relationships | 7.b | is still sore that Ilse left | sheets/Tessa.md#Facts |  |
 | Relationships | 7.c | Ilse left for the salt pans | sheets/Tessa.md#Facts |  |
 | Relationships | 7.d | answers the letters | sheets/Tessa.md#Facts |  |
 | Relationships | 7.e | answers with news of Finn alone | sheets/Tessa.md#Facts |  |
-| Story Seeds | 1.a | meets the player on the morning of the first market day | sheets/Tessa.md#Facts |  |
-| Story Seeds | 1.b | meets at the Tide Market steps | sheets/Tessa.md#Facts |  |
-| Story Seeds | 1.c | meets while the bridge is down | sheets/Tessa.md#Facts |  |
+| Story Seeds | 1.a | meets the player on the morning of the first market day | sheets/Tessa.md#Facts | the introduction story note |
+| Story Seeds | 1.b | meets at the Tide Market steps | sheets/Tessa.md#Facts | the introduction story note |
+| Story Seeds | 1.c | meets while the bridge is down | sheets/Tessa.md#Facts | the introduction story note |
 | Story Seeds | 1.d | holds her skiff against the steps | sheets/Tessa.md#Facts |  |
-| Story Seeds | 1.e | calls her fare over Corin's | sheets/Tessa.md#Facts |  |
+| Story Seeds | 1.e | calls her fare over Corin's | sheets/Tessa.md#Facts | the introduction story note |
 | Story Seeds | 1.f | asks where the player is headed | sheets/Tessa.md#Facts |  |
-| Story Seeds | 1.g | names a price in coin or a day's work | sheets/Tessa.md#Facts |  |
+| Story Seeds | 1.g | names a price in coin or a day's work | sheets/Tessa.md#Facts | the introduction story note |
 | Story Seeds | 1.h | Maud shouts the sack count | sheets/Maud.md#Facts |  |
-| Story Seeds | 1.i | keeps the line until the fare is agreed | sheets/Tessa.md#Facts |  |
+| Story Seeds | 1.i | keeps the line until the fare is agreed | sheets/Tessa.md#Facts | the introduction story note |
 | Story Seeds | 2.a | the harbour payment falls due | sheets/Tessa.md#Facts |  |
-| Story Seeds | 2.b | after several crossings | sheets/Tessa.md#Facts |  |
+| Story Seeds | 2.b | after several crossings | sheets/Tessa.md#Facts | the Debt Called In intention note |
 | Story Seeds | 2.c | Hask walks down the jetty at dawn | sheets/Tessa.md#Facts |  |
-| Story Seeds | 2.d | Hask carries the ledger book | sheets/Tessa.md#Facts |  |
+| Story Seeds | 2.d | Hask carries the ledger book | sheets/Tessa.md#Facts | the Debt Called In intention note |
 | Story Seeds | 2.e | the player sits in the skiff | sheets/Tessa.md#Facts |  |
 | Story Seeds | 2.f | unties | sheets/Tessa.md#Facts |  |
 | Story Seeds | 2.g | rows for the far bank | sheets/Tessa.md#Facts |  |
@@ -138,23 +141,22 @@ sex: female
 | Story Seeds | 2.j | offers it before she asks for help | sheets/Tessa.md#Facts |  |
 | Story Seeds | 3.a | sets 3 sacks on the scale | sheets/Tessa.md#Facts |  |
 | Story Seeds | 3.b | leaves 1 sack under the thwart | sheets/Tessa.md#Facts |  |
-| Story Seeds | 3.c | says the hidden sack feeds her brother | sheets/Tessa.md#Facts |  |
-| Story Seeds | 3.d | asks a price for silence | sheets/Tessa.md#Facts |  |
+| Story Seeds | 3.c | the player sees the hidden sack | sheets/Tessa.md#Facts |  |
+| Story Seeds | 3.d | says the hidden sack feeds her brother | sheets/Tessa.md#Facts |  |
+| Story Seeds | 3.e | asks a price for silence | sheets/Tessa.md#Facts |  |
 | Story Seeds | 4.a | it is Lamplight Night after dark | sheets/Tessa.md#Facts |  |
-| Story Seeds | 4.b | the ice is thin | sheets/Tessa.md#Facts |  |
+| Story Seeds | 4.b | the ice is thin | sheets/Tessa.md#Facts | the Lamplight Night event note |
 | Story Seeds | 4.c | lights the stern lamp | sheets/Tessa.md#Facts |  |
 | Story Seeds | 4.d | hands the player the spare oar | sheets/Tessa.md#Facts |  |
 | Story Seeds | 4.e | goes to answer a call from the far bank | sheets/Tessa.md#Facts |  |
 | Story Seeds | 5.a | it is a spring evening after the ice goes out | invented |  |
-| Story Seeds | 5.b | finds Bram's old stern lamp under a loose board | invented |  |
+| Story Seeds | 5.b | finds Bram's old stern lamp under a loose board on the jetty | invented |  |
 | Story Seeds | 5.c | a heron is cut into its base | invented |  |
 | Story Seeds | 5.d | the heron matches her tattoo | invented |  |
 | Story Seeds | 5.e | asks the player to hold it | invented |  |
 | Story Seeds | 5.f | scrapes the glass clean | invented |  |
 | Story Seeds | 5.g | talks about Bram's last night | invented |  |
 | Story Seeds | 6.a | it is a slack day with the player at the boats | sheets/Tessa.md#Facts |  |
-| Story Seeds | 6.b | hauls salt up from the boats | sheets/Tessa.md#Facts |  |
-| Story Seeds | 6.c | is paid in salt | sheets/Tessa.md#Facts |  |
 
 ## Background
 
@@ -187,7 +189,7 @@ Her hair is brown and cut to the jaw. Her eyes are grey. Wind has burned the ski
 - **Hask:** She reads his ledger book as a threat to the skiff, and she answers him with his full title while she keeps the boat between them. *(Authority)*
 - **Widow Pell:** She owes Pell for feeding her brother through the weeks after the flood, and she leaves fish on Pell's step before dawn so that the debt is settled before Pell can refuse it. *(Obligation)*
 - **Bram:** When one of her knots slips, she ties it 3 more times the way Bram, her dead father, tied it. *(Ghost, Kin)*
-- **Finn:** When Finn, her younger brother, asks to row the skiff, she takes the asking as a risk to him, so she keeps the second oar locked in the shed. *(Kin)*
+- **Finn:** When Finn, her younger brother, asks to row the skiff, she takes the asking as a risk to him, so she keeps the spare oar locked in the shed. *(Kin)*
 - **Ilse:** She is still sore that her mother, Ilse, left for the salt pans, so she answers Ilse's letters with news of Finn alone. *(Kin)*
 
 ## Story Seeds

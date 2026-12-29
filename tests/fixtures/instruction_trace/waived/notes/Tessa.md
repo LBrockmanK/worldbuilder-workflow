@@ -63,14 +63,15 @@ sex: female
 | Body | 3.a | wets a finger before a hard answer | sheets/Tessa.md#Facts |  |
 | Body | 3.b | holds it up to check the wind | sheets/Tessa.md#Facts |  |
 | Body | 3.c | does it indoors as well as out | sheets/Tessa.md#Facts |  |
-| Soul | 1.a | drops 1 coin in 3 into the tin under the stern board | sheets/Tessa.md#Facts |  |
-| Soul | 1.b | does it before she buys food | sheets/Tessa.md#Facts |  |
-| Soul | 1.c | wants the skiff paid off | sheets/Tessa.md#Facts |  |
-| Soul | 1.d | wants to hold it in her own name | sheets/Tessa.md#Facts |  |
+| Soul | 1.a | silver comes in | sheets/Tessa.md#Facts |  |
+| Soul | 1.b | drops 1 coin in 3 into the tin under the stern board | sheets/Tessa.md#Facts |  |
+| Soul | 1.c | does it before she buys food | sheets/Tessa.md#Facts |  |
+| Soul | 1.d | wants the skiff paid off | sheets/Tessa.md#Facts |  |
+| Soul | 1.e | wants to hold it in her own name | sheets/Tessa.md#Facts |  |
 | Soul | 2.a | unties when Hask walks down her jetty | sheets/Tessa.md#Facts |  |
 | Soul | 2.b | rows to the far bank | sheets/Tessa.md#Facts |  |
 | Soul | 2.c | stays there until he leaves | sheets/Tessa.md#Facts |  |
-| Soul | 2.d | is afraid he will take the skiff | sheets/Tessa.md#Facts |  |
+| Soul | 2.d | is afraid he will take the skiff for the debt | sheets/Tessa.md#Facts |  |
 | Soul | 3.a | refuses an offer to let a debt stand | sheets/Tessa.md#Facts |  |
 | Soul | 3.b | pays in rope or fish | sheets/Tessa.md#Facts |  |
 | Soul | 3.c | pays the same week | sheets/Tessa.md#Facts |  |
@@ -80,15 +81,17 @@ sex: female
 | Soul | 4.c | mends other people's nets afterwards | sheets/Tessa.md#Facts |  |
 | Soul | 4.d | mends them for free | sheets/Tessa.md#Facts |  |
 | Soul | 4.e | ranks her table above the guild's rule | sheets/Tessa.md#Facts |  |
-| Soul | 5.a | puts Maud off until the next market day | sheets/Tessa.md#Facts |  |
-| Soul | 5.b | walks home the long way past the guild hall | sheets/Tessa.md#Facts |  |
-| Soul | 5.c | wants the guild's winter share | sheets/Tessa.md#Facts |  |
-| Soul | 5.d | wants her boat free of the guild's rules | sheets/Tessa.md#Facts |  |
-| Soul | 6.a | picks up a coil of line | sheets/Tessa.md#Facts |  |
-| Soul | 6.b | starts splicing | sheets/Tessa.md#Facts |  |
-| Soul | 6.c | answers in single words | sheets/Tessa.md#Facts |  |
-| Soul | 6.d | goes on until the voice is lowered | sheets/Tessa.md#Facts |  |
-| Soul | 6.e | busy hands kept her out of her father's quarrels | sheets/Tessa.md#Facts |  |
+| Soul | 5.a | Maud asks her to sign on with the Wharf Guild | sheets/Tessa.md#Facts |  |
+| Soul | 5.b | puts Maud off until the next market day | sheets/Tessa.md#Facts |  |
+| Soul | 5.c | walks home the long way past the guild hall | sheets/Tessa.md#Facts |  |
+| Soul | 5.d | wants the guild's winter share | sheets/Tessa.md#Facts |  |
+| Soul | 5.e | wants her boat free of the guild's rules | sheets/Tessa.md#Facts |  |
+| Soul | 6.a | someone raises their voice near her | sheets/Tessa.md#Facts |  |
+| Soul | 6.b | picks up a coil of line | sheets/Tessa.md#Facts |  |
+| Soul | 6.c | starts splicing | sheets/Tessa.md#Facts |  |
+| Soul | 6.d | answers in single words | sheets/Tessa.md#Facts |  |
+| Soul | 6.e | goes on until the voice is lowered | sheets/Tessa.md#Facts |  |
+| Soul | 6.f | busy hands kept her out of her father's quarrels as a child | sheets/Tessa.md#Facts |  |
 | Relationships | 1.a | takes Corin's cheaper fare as aimed at her | sheets/Tessa.md#Facts |  |
 | Relationships | 1.b | drops her fare by a copper | sheets/Tessa.md#Facts |  |
 | Relationships | 1.c | drops it before he finishes calling | sheets/Tessa.md#Facts |  |
@@ -113,7 +116,7 @@ sex: female
 | Relationships | 6.a | Finn is her younger brother | sheets/Tessa.md#Facts |  |
 | Relationships | 6.b | Finn asks to row the skiff | sheets/Tessa.md#Facts |  |
 | Relationships | 6.c | takes the asking as a risk to him | sheets/Tessa.md#Facts |  |
-| Relationships | 6.d | keeps the second oar locked in the shed | sheets/Tessa.md#Facts |  |
+| Relationships | 6.d | keeps the spare oar locked in the shed | sheets/Tessa.md#Facts |  |
 | Relationships | 7.a | Ilse is her mother | sheets/Tessa.md#Facts |  |
 | Relationships | 7.b | is still sore that Ilse left | sheets/Tessa.md#Facts |  |
 | Relationships | 7.c | Ilse left for the salt pans | sheets/Tessa.md#Facts |  |
@@ -151,5 +154,5 @@ Her hair is brown and cut to the jaw. Her eyes are grey. Wind has burned the ski
 - **Hask:** She takes his ledger book as a threat to the skiff, and she answers him with his full title while she keeps the boat between them. *(Authority)*
 - **Widow Pell:** She owes Pell for feeding her brother through the weeks after the flood, and she leaves fish on Pell's step before dawn so that the debt is settled before Pell can refuse it. *(Obligation)*
 - **Bram:** When one of her knots slips, she ties it 3 more times the way Bram, her dead father, tied it. *(Ghost, Kin)*
-- **Finn:** When Finn, her younger brother, asks to row the skiff, she takes the asking as a risk to him, so she keeps the second oar locked in the shed. *(Kin)*
+- **Finn:** When Finn, her younger brother, asks to row the skiff, she takes the asking as a risk to him, so she keeps the spare oar locked in the shed. *(Kin)*
 - **Ilse:** She is still sore that her mother, Ilse, left for the salt pans, so she answers Ilse's letters with news of Finn alone. *(Kin)*

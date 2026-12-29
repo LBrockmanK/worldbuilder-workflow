@@ -6,10 +6,15 @@ for each rule, every sentence, list item or table row that states it, with its
 condition, subject and verb. One test reads them on the branch. One test
 removes each and reverses its polarity, and expects the rule to fail.
 
+A second place can state the opposite of a rule without touching the listed
+sentences. For those topics, a census lists every statement of a set of files
+that matches the topic (`CENSUS`, and `fixtures/instruction_census.json`).
+
 The other checks are one function over the text it reads, so the same function
 runs on the real files and on a mutation that puts an old conflict back.
 """
 import ast
+import glob
 import json
 import os
 import re
@@ -20,6 +25,8 @@ import sys
 import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+import check_notes as check_notes_script  # noqa: E402
 
 
 def read(*parts):
@@ -119,9 +126,21 @@ def assert_reversals_rejected(check, text, clause, within=None):
         assert_rejected(check, text[:start] + changed + text[start + len(part):])
 
 
+def group(text, title):
+    """The text under the bold line `title`, up to the next bold line or
+    heading."""
+    start = re.search(r'^' + re.escape(title) + r'[ \t]*$', text, re.M)
+    assert start, 'missing group: ' + title
+    rest = text[start.end():]
+    end = re.search(r'^(\*\*|#)', rest, re.M)
+    return rest[:end.start()] if end else rest
+
+
 def part_of(text, titles):
     for title in titles:
-        if title == 'Updating an Existing Export':
+        if title.startswith('**'):
+            text = group(text, title)
+        elif title == 'Updating an Existing Export':
             # not `section`: a comment in a code block reads as a heading there
             text = text.split('## ' + title, 1)[1].split('\n## ', 1)[0]
         else:
@@ -162,6 +181,19 @@ CLAUSES = {
         'Isolation binds the drafting of entries.',
         'After the entries are drafted, a verification pass reads the whole card for the Completion Checklist and the evidence readback, and does not rewrite the Core sections.',
     )),
+    'isolation-relationships': ('skills/worldbuilder-character/relationships.md', (), (
+        "Do not read the character's existing Core sections (Background, Body, Soul) while forming entries.",
+    )),
+    'isolation-relationships-skill': ('skills/worldbuilder-character/SKILL.md', (), (
+        "Do not read the character's existing Core sections while writing relationships.",
+    )),
+    'writer-readback': ('skills/source-extraction-standard.md', ('The evidence readback',), (
+        'After a card is written, the writer re-reads every Background, Soul and Voice / Dialogue entry against the evidence its ledger row cites; an `inferred:` row is read back against the facts and addresses its cell names.',
+    )),
+    'limit-repairs': ('skills/worldbuilder-character/relationships.md', (), (
+        'The writer keeps each relationship as it is and returns the lack of variety to the human as a question, with a proposed change.',
+        "A count over a limit (Archetype Distribution, Limits) goes to the human as a question with a proposed change.",
+    )),
     'isolation-handover': ('skills/worldbuilder-character/SKILL.md', (), (
         'Run the verification pass, then hand on to the critic.',
     )),
@@ -190,7 +222,7 @@ CLAUSES = {
         "The block is written only when the human asks for it for that character, in the item's Specification (`card-format.md`, Addon blocks, Intimate Dynamics).",
         'Never raise it or ask about it.',
     )),
-    'evidence-readback-check': ('skills/worldbuilder-character/card-format.md', ('Checks',), (
+    'evidence-readback-check': ('skills/worldbuilder-character/card-format.md', ('Checks', '**Document-level:**'), (
         'Evidence readback, for a note with a coverage ledger (`skills/source-extraction-standard.md`, The evidence readback).',
         'Violation: an entry that says more than the evidence its row cites.',
     )),
@@ -208,14 +240,14 @@ CLAUSES = {
     'feeling-pointer': ('skills/worldbuilder-character/relationships.md', (), (
         "This character's feelings about the other person and interpretations of what they observe are legitimate content, under the condition in `../writing-style.md`, Style Model.",
     )),
-    'seed-structure-checks': ('skills/worldbuilder-character/card-format.md', ('Checks',), (
-        'Story Seeds section and its Introduction entry present (this document, Addon blocks — Story Seeds), both unless `introduction` is waived.',
-        'Violation: missing section or entry with no recorded waiver.',
-        'Violation: a seed with no title.',
-        'Violation: a seed with no trigger or condition.',
-        'Violation: no scenario prose, one sentence, or more than 4.',
-        'Mark of an invented seed (same section, Invented seeds), read against the `invented` rows of the ledger where the note has one.',
-        "Violation: a row reads `invented` and the seed has no `*(invented)*` mark, or a marked seed's row cites a source.",
+    'seed-structure-checks': ('skills/worldbuilder-character/card-format.md', ('Checks', '**Story Seeds entries:**'), (
+        'Block form, a short title (this document, Addon blocks — Story Seeds). Violation: a seed with no title.',
+        'Block form, a trigger/condition note (same section). Violation: a seed with no trigger or condition.',
+        'Block form, 2-4 sentences of scenario prose (same section). Violation: no scenario prose, 1 sentence, or more than 4.',
+        'Mark of an invented seed (same section, Invented seeds), read against the `invented` rows of the ledger where the note has one. Violation: a row reads `invented` and the seed has no `*(invented)*` mark, or a marked seed\'s row cites a source.',
+    )),
+    'seed-section-check': ('skills/worldbuilder-character/card-format.md', ('Checks', '**Document-level:**'), (
+        'Story Seeds section and its Introduction entry present (this document, Addon blocks — Story Seeds), both unless `introduction` is waived. Violation: missing section or entry with no recorded waiver.',
     )),
     'introduction-waiver': ('skills/worldbuilder-character/card-format.md', ('Story Seeds',), (
         '**The `introduction` waiver:** under a recorded `introduction` waiver, neither the Introduction entry nor the Story Seeds section is required, and the critic raises neither as missing.',
@@ -277,7 +309,7 @@ CLAUSES = {
         'It does not fail the card, and neither the writer nor the session repairs it without that decision.',
         'A likeness the human keeps is recorded in the item with the answer and passes the check from then on.',
     )),
-    'archetype-limits-check': ('skills/worldbuilder-character/card-format.md', ('Checks',), (
+    'archetype-limits-check': ('skills/worldbuilder-character/card-format.md', ('Checks', '**Relationship entries:**'), (
         'Archetype limits (`relationships.md`, Archetype Distribution, Limits).',
         'Violation: a count over a limit with no recorded answer of the human; always `escalate`.',
     )),
@@ -301,23 +333,23 @@ CLAUSES = {
         'For a note with a coverage ledger, read each Background, Soul and Voice / Dialogue entry against the evidence its ledger row cites (`../source-extraction-standard.md`, The evidence readback).',
         'The ledger is read as evidence and is not itself reviewed, although it sits in the exempt Design Notes.',
     )),
-    'background-positive-check': ('skills/worldbuilder-character/card-format.md', ('Checks',), (
+    'background-positive-check': ('skills/worldbuilder-character/card-format.md', ('Checks', '**Background entries:**'), (
         'Positive statements (`skills/writing-style.md`, Write positive statements and Four Failure Modes).',
         'Violation: either half of the pair says what is not there or does not happen ("not", "never", "without") instead of what is or does.',
     )),
-    'concept-body-check': ('skills/worldbuilder-concept/note-format.md', ('Review criteria', 'Checks'), (
+    'concept-body-check': ('skills/worldbuilder-concept/note-format.md', ('Review criteria', 'Checks', '**Lore:**'), (
         'Lore content written (this document, Lore).',
         'Violation: no statement of what is true about the thing.',
     )),
-    'event-body-check': ('skills/worldbuilder-event/note-format.md', ('Review criteria', 'Checks'), (
+    'event-body-check': ('skills/worldbuilder-event/note-format.md', ('Review criteria', 'Checks', '**What Happens:**'), (
         'Origin stated (this document, What Happens).',
         'Violation: no statement of what the event commemorates or why it exists.',
     )),
-    'faction-body-check': ('skills/worldbuilder-faction/note-format.md', ('Review criteria', 'Checks'), (
+    'faction-body-check': ('skills/worldbuilder-faction/note-format.md', ('Review criteria', 'Checks', '**Origin & Structure:**'), (
         'Founding stated (this document, Origin & Structure).',
         'Violation: no account of how the faction came to exist or of its original purpose.',
     )),
-    'story-body-check': ('skills/worldbuilder-story/note-format.md', ('Review criteria', 'Checks'), (
+    'story-body-check': ('skills/worldbuilder-story/note-format.md', ('Review criteria', 'Checks', '**Situation:**'), (
         'Introduction elements, for an introduction note (this document, Situation).',
         'Each of these is a violation of its own: no where; no when; no statement of who else is present; no circumstances that make it a natural first meeting.',
     )),
@@ -327,7 +359,7 @@ CLAUSES = {
         'A description that does not say when the lore activates is incomplete.',
         'Written last (`../../CONTEXT.md`, Properties).',
     )),
-    'concept-description-check': ('skills/worldbuilder-concept/note-format.md', ('Review criteria', 'Checks'), (
+    'concept-description-check': ('skills/worldbuilder-concept/note-format.md', ('Review criteria', 'Checks', '**Frontmatter:**'), (
         'Description (this document, Note structure — Frontmatter), unless `concept-description` is waived.',
         'Violation: more than 2 sentences, or it does not say what the knowledge is, or it does not say when it matters in scenes.',
     )),
@@ -336,7 +368,7 @@ CLAUSES = {
         '1–2 sentences on what this event does to the community, not what it is.',
         'Written last (`../../CONTEXT.md`, Properties).',
     )),
-    'event-description-check': ('skills/worldbuilder-event/note-format.md', ('Review criteria', 'Checks'), (
+    'event-description-check': ('skills/worldbuilder-event/note-format.md', ('Review criteria', 'Checks', '**Frontmatter:**'), (
         'Description (this document, Note structure — Frontmatter).',
         'Violation: more than 2 sentences, or it says what the event is and not what it does to the community.',
     )),
@@ -346,7 +378,7 @@ CLAUSES = {
         'A reader who sees only this field knows what to expect when the faction enters a scene.',
         'Written last (`../../CONTEXT.md`, Properties).',
     )),
-    'faction-description-check': ('skills/worldbuilder-faction/note-format.md', ('Review criteria', 'Checks'), (
+    'faction-description-check': ('skills/worldbuilder-faction/note-format.md', ('Review criteria', 'Checks', '**Frontmatter:**'), (
         'Description (this document, Note structure — Frontmatter).',
         'Violation: more than 2 sentences, or it describes the faction in the abstract and not what a player meets in scenes.',
     )),
@@ -356,7 +388,7 @@ CLAUSES = {
         'It is not a physical description, which goes in Form & History, and it holds no design rationale and no export recommendation.',
         'Written last (`../../CONTEXT.md`, Properties).',
     )),
-    'location-description-check': ('skills/worldbuilder-location/note-format.md', ('Review criteria', 'Checks'), (
+    'location-description-check': ('skills/worldbuilder-location/note-format.md', ('Review criteria', 'Checks', '**Frontmatter:**'), (
         'Description (this document, Note structure — Frontmatter).',
         'Violation: more than 2 sentences, a physical description in place of what makes the place distinctive, design rationale or an export recommendation.',
     )),
@@ -423,9 +455,9 @@ CLAUSES = {
         'The note agrees with the entry and is corrected after it.',
         "The parent of an arc is the direction document; the parent of an intention is its arc; the parent of an introduction is the character's own note.",
     )),
-    'introduction-note-checks': ('skills/worldbuilder-story/note-format.md', ('Review criteria', 'Checks'), (
+    'introduction-note-checks': ('skills/worldbuilder-story/note-format.md', ('Review criteria', 'Checks', '**Frontmatter:**'), (
         "For an introduction the parent is the character's own note, so a link to another character's note is a violation.",
-        "Agreement with the Introduction entry, for an introduction note (this document, Note structure — Frontmatter), read against the character's note, given as reference material.",
+        "Agreement with the Introduction entry, for an introduction note (this document, Note structure — Frontmatter), read against the character's note, given as reference material. Violation: the place, time, people or circumstances of the meeting differ from the entry.",
     )),
     'introduction-note-words': ('CONTEXT.md', (), (
         "`up` (story, text) — the parent note: the direction document for an arc, the arc for an intention, the character's own note for an introduction.",
@@ -469,7 +501,6 @@ CLAUSES = {
         '**Story notes complete** — opening arc note written (evocative, not scripted); key intention notes written for major story possibilities; each note is `complete` (`../creative-step.md`, Closure).',
         '**Location notes complete** — every named location from the foundation document has a note; each note is `complete` (`../creative-step.md`, Closure).',
         '**Faction notes complete** — every household cluster from the foundation document has a faction note; each note is `complete` (`../creative-step.md`, Closure).',
-        "**Character notes complete** — for each character, the character's note is `complete` (`../creative-step.md`, Closure).",
     )),
     'export-review-criteria': ('skills/worldbuilder-ainime-export/SKILL.md', ('Review',), (
         '**Criteria:** the pre-flight check, the can-this-ever-fire detection, the derived-output check and the two-part audit in `export-procedure.md`.',
@@ -618,6 +649,7 @@ CLAUSES = {
     )),
     'protected-apply-all': ('skills/worldbuilder-ainime-export/SKILL.md', ('Updating an Existing Export',), (
         'While any of these 3 fields holds such an expansion, addition or carried intention, do not run `--apply-all`: it writes every differing field, these among them.',
+        'Name the other fields with `--apply`.',
     )),
     'title-links': ('skills/worldbuilder-world-foundation/SKILL.md', ('Sections',), (
         'A title stays plain text.',
@@ -652,6 +684,196 @@ def test_a_removed_or_reversed_rule_is_caught(rule):
     for clause in clauses:
         assert_reversals_rejected(check_rule, text, clause,
                                   lambda whole: part_of(whole, titles))
+
+
+# F15: the character phase closes on reviewed notes, whatever its roster
+
+def check_character_phase(skill):
+    line = flat(next(line for line in skill.splitlines()
+                     if line.startswith('**Character notes complete**')))
+    assert re.fullmatch(
+        r"\*\*character notes complete\*\* — for each character[^,.;]*, the "
+        r"character's note is `complete` \(`\.\./creative-step\.md`, closure\)\.",
+        line.strip()), line
+
+
+def test_the_character_phase_closes_on_reviewed_notes():
+    check_character_phase(read('skills', 'worldbuilder-world-foundation',
+                               'SKILL.md'))
+
+
+def test_any_roster_of_the_character_phase_is_accepted():
+    check_character_phase(mutate(
+        foundation(), 'for each character,', 'for each character in the cast plan,'))
+
+
+@pytest.mark.parametrize('new, old', [
+    ("the character's note is `complete`", "the character's note is drafted"),
+    ("the character's note is `complete`", "the character's note is never `complete`"),
+    ("the character's note is `complete` (`../creative-step.md`, Closure)",
+     "the character's note is `complete`"),
+])
+def test_a_character_phase_without_the_reviewed_note_is_caught(new, old):
+    assert_rejected(check_character_phase, mutate(foundation(), new, old))
+
+
+# F8: the reversed predicates of the structure and agreement checks
+
+@pytest.mark.parametrize('rule, new, old', [
+    ('seed-structure-checks', '2-4 sentences of scenario prose',
+     '3-5 sentences of scenario prose'),
+    ('seed-structure-checks', 'Block form, a short title', 'Block form, no title'),
+    ('introduction-note-checks', 'differ from the entry', 'match the entry'),
+])
+def test_a_reversed_predicate_of_a_check_is_caught(rule, new, old):
+    path, titles, clauses = CLAUSES[rule]
+    changed = mutate(read(*path.split('/')), new, old)
+    assert_rejected(lambda text: holds(part_of(text, titles), *clauses), changed)
+
+
+# F9: a check of a group belongs to that group
+
+def test_a_check_moved_to_another_group_is_caught():
+    path, titles, clauses = CLAUSES['background-positive-check']
+    card = read(*path.split('/'))
+    start = card.index('- Positive statements (`skills/writing-style.md`')
+    end = card.index('\n\n', start)
+    item = card[start:end].split('\n- ')[0]
+    moved = mutate(card.replace(item + '\n', '', 1), '**Body preamble:**\n',
+                   '**Body preamble:**\n' + item + '\n')
+    assert_rejected(lambda text: holds(part_of(text, titles), *clauses), moved)
+
+
+# -- every statement on a topic ---------------------------------------------
+
+CHARACTER_GLOB = 'skills/worldbuilder-character/*.md'
+INSTRUCTIONS = ('skills/**/*.md', 'agents/*.md', 'CONTEXT.md')
+EXPORT_SKILL = ('skills/worldbuilder-ainime-export/SKILL.md',
+                'skills/worldbuilder-ainime-export/export-procedure.md')
+
+# name: the topic, the files it covers, a statement against the rule
+CENSUS = {
+    'cast-plan': (
+        r'project/plan\.md|cast plan|blueprint note',
+        (CHARACTER_GLOB, 'agents/writer.md'),
+        'Each worker writes its own Blueprint notes into project/plan.md.'),
+    'core-sections': (
+        r'isolation|core sections?|(?=.*\b(re-?)?read(s|ing)?\b)'
+        r'(?=.*\b(core|background|body|soul|card)\b)',
+        (CHARACTER_GLOB, 'skills/creative-step.md'),
+        'Read Background, Body and Soul while forming entries.'),
+    'evidence-readback': (
+        r'read[- ]?back|re-?reads?\b|against the evidence',
+        ('skills/source-extraction-standard.md',
+         'skills/worldbuilder-review/SKILL.md', CHARACTER_GLOB),
+        'The writer never re-reads every Background, Soul and Voice / '
+        'Dialogue entry.'),
+    'archetype-limits': (
+        r'\blimits?\b|variety|\b(chang|repair|fix)\w*\b[^.]*'
+        r'\b(relationship|archetype)',
+        (CHARACTER_GLOB,),
+        'A count over a limit is repaired by the worker.'),
+    'field-apply': (
+        r'--apply', EXPORT_SKILL, 'Name these 3 fields with `--apply`.'),
+    'intimate-request': (
+        r'intimate dynamics',
+        (CHARACTER_GLOB, 'skills/worldbuilder-world-foundation/SKILL.md',
+         'skills/creative-step.md', 'agents/writer.md'),
+        'Add Intimate Dynamics when the project plan flags it.'),
+    'first-meeting': (
+        r'first meeting|introduction entry|introduction (story )?note',
+        INSTRUCTIONS,
+        'The introduction note decides the first meeting.'),
+    'complete-tag': (
+        r'`complete`', INSTRUCTIONS,
+        'Mark it `complete` when the self-check passes.'),
+    'arc-sketch': (
+        r'sketch', INSTRUCTIONS,
+        'Keep the sketch after the arc note is complete.'),
+    'feelings': (
+        r'feelings?\b', (CHARACTER_GLOB, 'skills/writing-style.md'),
+        "An entry may state the other person's feelings."),
+    'description-length': (
+        r'\d sentences?\b|description[^.]*\bsentences?\b',
+        tuple('skills/worldbuilder-%s/*.md' % name for name in
+              ('concept', 'event', 'faction', 'location')),
+        'The description runs to 3 sentences.'),
+    'concept-layer': (
+        r'`layer`',
+        ('skills/worldbuilder-concept/*.md', 'CONTEXT.md') + EXPORT_SKILL,
+        'Every concept note sets a `layer`.'),
+    'export-reach': (
+        r'export',
+        ('skills/worldbuilder-faction/*.md',
+         'skills/worldbuilder-location/*.md'),
+        'Export skills derive their output from this note.'),
+    'correction-home': (
+        r'source of truth|which copy counts|every edit|correction goes',
+        ('skills/worldbuilder-ainime-export/*.md',),
+        'The world file is the source of truth for every edit.'),
+}
+# held by `check_character_phase`, which leaves the roster open
+HELD_ELSEWHERE = '**character notes complete**'
+
+
+def census_texts(name):
+    paths = []
+    for pattern in CENSUS[name][1]:
+        found = glob.glob(pattern, root_dir=ROOT, recursive=True)
+        assert found, pattern
+        paths += [path.replace(os.sep, '/') for path in found]
+    return {path: read(*path.split('/')) for path in sorted(set(paths))}
+
+
+def census_found(name, texts):
+    """Each statement of `texts` on the topic, by file."""
+    topic = CENSUS[name][0]
+    found = {}
+    for path, text in texts.items():
+        said = [s for s in statements(text) if re.search(topic, s)
+                and not s.startswith(HELD_ELSEWHERE)]
+        if said:
+            found[path] = sorted(said)
+    return found
+
+
+def check_census(name, texts):
+    listed = json.loads(read('tests', 'fixtures', 'instruction_census.json'))
+    assert census_found(name, texts) == listed[name], name
+
+
+@pytest.mark.parametrize('name', CENSUS)
+def test_every_statement_on_the_topic_is_listed(name):
+    check_census(name, census_texts(name))
+
+
+@pytest.mark.parametrize('name', CENSUS)
+def test_an_added_statement_on_the_topic_is_caught(name):
+    texts = census_texts(name)
+    listed = json.loads(read('tests', 'fixtures', 'instruction_census.json'))
+    said = next(iter(listed[name]))
+    others = [p for p in texts if p not in listed[name]] or [
+        p for p in texts if p != said]
+    # in another section of a file that states the topic, and in another file
+    for path in [said] + others[:1]:
+        changed = dict(texts)
+        changed[path] += '\n\n## Later\n\n' + CENSUS[name][2] + '\n'
+        assert_rejected(check_census, name, changed)
+
+
+@pytest.mark.parametrize('name', CENSUS)
+def test_a_changed_or_removed_statement_on_the_topic_is_caught(name):
+    texts = census_texts(name)
+    listed = json.loads(read('tests', 'fixtures', 'instruction_census.json'))
+    for path, said in listed[name].items():
+        for statement in said:
+            pattern = re.compile(
+                r'\s+'.join(map(re.escape, statement.split())), re.I)
+            assert pattern.search(texts[path]), statement
+            for new in ('', 'Never ' + statement):
+                changed = dict(texts)
+                changed[path] = pattern.sub(lambda m: new, texts[path], count=1)
+                assert_rejected(check_census, name, changed)
 
 
 # -- loaders ----------------------------------------------------------------
@@ -694,10 +916,6 @@ def foundation():
 
 def export():
     return skill_text('ainime-export')
-
-
-def procedure():
-    return read('skills', 'worldbuilder-ainime-export', 'export-procedure.md')
 
 
 def card_assembly():
@@ -1030,9 +1248,11 @@ def test_seeds_holding_outcomes_is_caught():
 
 # a bullet of the checklist that says when its phrase counts
 BY_CONTEXT = re.compile(r'\((when|in the) ')
-# the interpretive pattern: the verb and `as`, anywhere in one sentence
-INTERPRETIVE = re.compile(r'\b(reads?|frames?|positions?)\b[^.!?]*?\bas\b',
-                          re.I)
+# the interpretive pattern: the verb and `as`, anywhere in one sentence; an
+# `as` that a subject and a verb follow says when, not what the thing is read as
+INTERPRETIVE = re.compile(
+    r'\b(reads?|frames?|positions?)\b[^.!?]*?\bas\b'
+    r'(?!\s+(?:he|she|they|it|(?-i:[A-Z]\w+))\s+\w+)', re.I)
 
 
 def slop_patterns(checklist):
@@ -1042,10 +1262,18 @@ def slop_patterns(checklist):
     sentence. A phrase that the checklist qualifies by context ("she carries
     [X]" when X is abstract, "register" in the communication sense) is not
     matched: a script cannot judge it. The advice lines that start with
-    "Fix:" list replacements and are no bullet."""
+    "Fix:" list replacements and are no bullet. The examples that a qualified
+    bullet quotes are matched word for word."""
     found = [INTERPRETIVE]
     for line in checklist.splitlines():
-        if not line.startswith('- ') or BY_CONTEXT.search(line):
+        if not line.startswith('- '):
+            continue
+        context = BY_CONTEXT.search(line)
+        if context:
+            # the examples the bullet quotes as banned, word for word
+            found += [re.compile(r'(?<![\w])' + re.escape(e.rstrip(',')) +
+                                 r'(?![\w])', re.I)
+                      for e in re.findall(r'"([^"]+)"', line[context.start():])]
             continue
         for phrase in re.findall(r'"([^"]+)"', line):
             if INTERPRETIVE.search(phrase.replace('[X]', 'x')):
@@ -1088,7 +1316,7 @@ def test_approved_examples_use_no_listed_phrase():
 
 
 @pytest.mark.parametrize('sentence', [
-    'She has no language for it.', 'There is something cold about him.',
+    'She carries grief.', 'She has no language for it.', 'There is something cold about him.',
     'The dock serves as her home.',
     'She reads his weekly visits to her shop as threats.',
     'He frames every late payment from the ferry landing as theft.',
@@ -1100,7 +1328,8 @@ def test_a_listed_phrase_in_an_example_is_caught(sentence):
 
 
 @pytest.mark.parametrize('sentence', [
-    'She carries a rope.', 'She reads the ledger. She sits as he talks.'])
+    'She carries a rope.', 'She reads the ledger. She sits as he talks.',
+    'She reads the ledger aloud as he rows.'])
 def test_a_plain_action_is_accepted(sentence):
     check_examples_without_slop(with_sentence(sentence),
                                 character('card-format.md'))
@@ -1896,13 +2125,23 @@ def test_a_wrong_layer_fails(tmp_path):
     assert "property layer is 'hidden'" in out
 
 
-def check_trace_ledger(note):
+def ledger_rows(note):
+    """The cells of each ledger row."""
     ledger = section(note, 'Coverage ledger')
-    cells = [line.split('|')[5].strip() for line in ledger.splitlines()
-             if line.startswith('|')][2:]
+    rows = [[cell.strip() for cell in line.split('|')[1:-1]]
+            for line in ledger.splitlines() if line.startswith('|')]
+    return rows[2:]
+
+
+# a platform field name: in code marks, camel case or snake case
+FIELD_NAME = re.compile(r'`|\b[a-z]+[A-Z]|[A-Za-z]_[A-Za-z]')
+
+
+def check_trace_ledger(note):
+    cells = [row[4] for row in ledger_rows(note)]
     assert any(cells)
     for cell in cells:
-        assert cell in ('', 'the exported appearance text'), cell
+        assert not FIELD_NAME.search(cell), cell
 
 
 def trace_note():
@@ -1914,35 +2153,112 @@ def test_the_trace_ledger_names_no_platform_field():
     check_trace_ledger(trace_note())
 
 
-def test_a_field_name_in_the_trace_ledger_is_caught():
+@pytest.mark.parametrize('name', ['`appearance`', 'spriteSets', 'sprite_sets'])
+def test_a_field_name_in_the_trace_ledger_is_caught(name):
     assert_rejected(check_trace_ledger, mutate(
-        trace_note(), 'the exported appearance text', '`appearance`'))
+        trace_note(), 'the exported appearance text', name))
+
+
+def test_another_plain_destination_is_accepted():
+    check_trace_ledger(mutate(
+        trace_note(), 'the exported appearance text', 'the release notes'))
+
+
+# the claims of each entry of the valid character: one row per claim
+CLAIMS = {
+    'Background': (5, 5, 6, 3),
+    'Body': (2, 2, 3),
+    'Soul': (5, 4, 4, 5, 5, 6),
+    'Relationships': (4, 5, 3, 5, 4, 4, 5),
+    'Story Seeds': (9, 10, 7, 8, 7),
+}
+
+
+def check_every_claim_has_its_row(note):
+    found = {}
+    for row in ledger_rows(note):
+        if not row[1].startswith('preamble'):
+            key = (row[0], int(row[1].split('.')[0]))
+            found[key] = found.get(key, 0) + 1
+    assert found == {(name, number): count
+                     for name, counts in CLAIMS.items()
+                     for number, count in enumerate(counts, 1)}
+    assert len([r for r in ledger_rows(note)
+                if r[1].startswith('preamble')]) == 11
+    for row in ledger_rows(note):
+        if row[0] == 'Story Seeds' and row[1] in ('1.a', '1.b', '1.c'):
+            assert 'the introduction story note' in row[4], row
+
+
+def test_the_valid_character_has_a_row_for_each_claim():
+    check_every_claim_has_its_row(trace_note())
+
+
+def test_a_removed_ledger_row_is_caught():
+    note = trace_note()
+    lines = [line for line in section(note, 'Coverage ledger').splitlines()
+             if line.startswith('|')][2:]
+    assert lines
+    for line in lines:
+        assert_rejected(check_every_claim_has_its_row,
+                        mutate(note, line + '\n', ''))
+
+
+def test_a_meeting_row_without_its_copy_is_caught():
+    assert_rejected(check_every_claim_has_its_row, mutate(
+        trace_note(), 'first market day | sheets/Tessa.md#Facts | the '
+        'introduction story note |', 'first market day | sheets/Tessa.md#Facts '
+        '| |'))
 
 
 # F16: the direction document holds its sketch while the arc note is open
 
-def check_sketch_while_arc_open(direction, *arc_notes):
-    if not any('  - complete' in note for note in arc_notes):
+# the arc the direction document's sketch opens; other arcs do not count
+OPENING_ARC = 'Long-Winter.md'
+
+
+def is_complete(note):
+    """Whether the note's frontmatter, as the repository reads it, holds the
+    `complete` tag."""
+    front = check_notes_script.split_frontmatter(note.split('\n'))[0]
+    tags = front.get('tags') or []
+    return 'complete' in ([tags] if isinstance(tags, str) else tags)
+
+
+def check_sketch_follows_the_arc(direction, arc):
+    """An open opening arc keeps the sketch; a complete one has removed it."""
+    sketched = bool(re.search(r'^## Opening arc[ \t]*$', direction, re.M))
+    assert sketched != is_complete(arc)
+    if sketched:
         assert section(direction, 'Opening arc').strip()
 
 
-def trace_direction_and_arcs(name):
+def trace_direction_and_arc(name):
     base = os.path.join(TRACE, name)
-    folder = os.path.join(base, 'notes')
-    notes = [read(folder, n) for n in sorted(os.listdir(folder))]
-    return [read(base, 'project', 'direction.md'),
-            *[n for n in notes if '\nscope: arc\n' in n]]
+    arc = os.path.join(base, 'notes', OPENING_ARC)
+    # a set with no arc note yet has an open arc
+    return (read(base, 'project', 'direction.md'),
+            read(arc) if os.path.exists(arc) else '')
 
 
 @pytest.mark.parametrize('name', SETS)
-def test_an_open_arc_keeps_its_sketch(name):
-    check_sketch_while_arc_open(*trace_direction_and_arcs(name))
+def test_the_sketch_follows_the_opening_arc(name):
+    check_sketch_follows_the_arc(*trace_direction_and_arc(name))
 
 
 def test_a_sketch_gone_before_the_arc_note_is_complete_is_caught():
-    direction, arc = trace_direction_and_arcs('valid')
-    assert_rejected(check_sketch_while_arc_open,
+    direction, arc = trace_direction_and_arc('valid')
+    assert_rejected(check_sketch_follows_the_arc,
                     mutate(direction, '## Opening arc', '## Later arc'), arc)
+
+
+@pytest.mark.parametrize('tags', ['tags: [complete]', 'tags:\n  - complete'])
+def test_a_complete_arc_removes_its_sketch(tags):
+    direction, arc = trace_direction_and_arc('valid')
+    complete = mutate(arc, 'tags: []', tags)
+    assert_rejected(check_sketch_follows_the_arc, direction, complete)
+    check_sketch_follows_the_arc(
+        direction.split('## Opening arc')[0], complete)
 
 
 # -- the right examples of the writing style --------------------------------

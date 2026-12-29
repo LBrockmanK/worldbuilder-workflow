@@ -1,0 +1,330 @@
+{
+ "arc-sketch": {
+  "skills/worldbuilder-ainime-export/SKILL.md": [
+   "once the opening arc note is `complete`, `project/direction.md` holds no sketch of the opening arc (`../worldbuilder-story/skill.md`, opening arc sketch)"
+  ],
+  "skills/worldbuilder-story/SKILL.md": [
+   "completing the opening arc note also changes `project/direction.md` (opening arc sketch, below).",
+   "opening arc sketch",
+   "removing the sketch does not take the `complete` tag off `project/direction.md`: the arc note that replaces the sketch has been reviewed, and the rest of the document is unchanged.",
+   "the completion action that completes that note removes the sketch from `project/direction.md` and lists the removal among its changes.",
+   "the direction document holds a broad sketch of the opening arc until the opening arc note is complete."
+  ],
+  "skills/worldbuilder-world-foundation/SKILL.md": [
+   "**direction complete** — `project/direction.md` has the sections the story skill's ongoing story direction names, each present when it applies to the world (romance pacing only when the world weighs in on romance; the hidden layer only when the world has one; quiet scenes always), and the opening arc sketched at a broad level (the story skill's opening arc sketch)."
+  ]
+ },
+ "archetype-limits": {
+  "skills/worldbuilder-character/SKILL.md": [
+   "**intimate dynamics:** ask about attraction expression, hesitation and limits, and any specific dynamic."
+  ],
+  "skills/worldbuilder-character/automated-workflow.md": [
+   "**distribution:** count each character's archetypes against the limits in `relationships.md`, archetype distribution.",
+   "a count over a limit goes to the human as that section says; this step does not repair it.",
+   "reports: entries written, distribution, uncertainties, displaced content (`relationships.md`, displaced content) and any count over an archetype limit with a proposed change"
+  ],
+  "skills/worldbuilder-character/card-format.md": [
+   "archetype limits (`relationships.md`, archetype distribution, limits).",
+   "hesitation and limits: what makes them slow down or hold a boundary",
+   "violation: a count over a limit with no recorded answer of the human; always `escalate`."
+  ],
+  "skills/worldbuilder-character/intimate.md": [
+   "**hesitation and limits:** what makes them slow down, pull back, or hold a line — this is where tension and pacing come from"
+  ],
+  "skills/worldbuilder-character/relationships.md": [
+   "**limits.**",
+   "**variety is a property of the relationships, not of the labels.**",
+   "a change to the relationship itself is the human's decision: propose it.",
+   "a count over a limit (archetype distribution, limits) goes to the human as a question with a proposed change.",
+   "a count over a limit flags the likeness for the human's decision: return it as a question with a proposed change.",
+   "an annotation that does not fit is a defect however well it serves the distribution — fix it by changing the archetype to the one that fits.",
+   "archetypes are a blueprinting tool for variety; they do not appear in the final card as labels.",
+   "the writer keeps each relationship as it is and returns the lack of variety to the human as a question, with a proposed change.",
+   "what the card fixes is the starting state — the other character may grow into the relationship later, and that is a story event rather than a card entry."
+  ]
+ },
+ "cast-plan": {
+  "skills/worldbuilder-character/relationships.md": [
+   "a person with no entry in the cast plan gets none made: the session keeps the note in the item's record and lists it for the human.",
+   "return it with your step's results as a blueprint note that names the other character.",
+   "the other character's internal life is not observable and belongs in *their* card or in their cast plan, not here.",
+   "the session that dispatched the workers writes the returned items into that character's entry of the cast plan once, after all workers of the batch have returned."
+  ]
+ },
+ "complete-tag": {
+  "CONTEXT.md": [
+   "an entity note takes `complete` after the critic has read it and the corrections are applied, and loses it at a substantive edit (`skills/creative-step.md`, closure).",
+   "it carries at most one status tag, and that tag closes it: `complete`, `deprecated`, `abandoned` or `archived` (`priority` and `deferred` are behavioral, not statuses)."
+  ],
+  "skills/creative-step.md": [
+   "a note takes `complete` at the end of the revision step, after the critic's report is applied and no escalated finding is open.",
+   "a substantive edit of a note that carries `complete` takes the tag off in the same edit.",
+   "when the report is applied and no escalated finding is open, each note takes `complete` (`## what every entity note shares`, closure)."
+  ],
+  "skills/worldbuilder-ainime-export/SKILL.md": [
+   "`project/direction.md` tagged `complete`",
+   "`project/foundation.md` tagged `complete` (all sections present)",
+   "a `complete` tag counts only with a review behind it.",
+   "every note in `notes/` of a type the field map names as a source (character, concept, event, location and story notes) is tagged `complete`",
+   "once the opening arc note is `complete`, `project/direction.md` holds no sketch of the opening arc (`../worldbuilder-story/skill.md`, opening arc sketch)"
+  ],
+  "skills/worldbuilder-character/SKILL.md": [
+   "every invented seed marked and listed in the step's return; the answer comes before `complete` (`card-format.md`, story seeds)",
+   "it takes `complete` later (`../creative-step.md`, closure)."
+  ],
+  "skills/worldbuilder-character/card-format.md": [
+   "every invented seed goes to the human as one list, as a question to keep or strike each, and the answer comes before the note takes `complete`.",
+   "the critic reads it against this document's checks, and an existing introduction note is brought into agreement with it, before the note takes `complete`.",
+   "when the struck seed is an invented introduction entry, replace the entry, or have the item's specification waive `introduction` with a recorded reason, before the note takes `complete`."
+  ],
+  "skills/worldbuilder-concept/SKILL.md": [
+   "a note that passes every item is ready for the critic and takes `complete` later (`../creative-step.md`, closure)."
+  ],
+  "skills/worldbuilder-event/SKILL.md": [
+   "a note that passes every item is ready for the critic and takes `complete` later (`../creative-step.md`, closure).",
+   "an event may be proposed as a spin-off in any phase; the note is written once `project/direction.md` is `complete`."
+  ],
+  "skills/worldbuilder-faction/SKILL.md": [
+   "a note that passes every item is ready for the critic and takes `complete` later (`../creative-step.md`, closure)."
+  ],
+  "skills/worldbuilder-location/SKILL.md": [
+   "a note that passes every item is ready for the critic and takes `complete` later (`../creative-step.md`, closure)."
+  ],
+  "skills/worldbuilder-story/SKILL.md": [
+   "**arc, intention, and introduction notes (wide phase):** once the direction document is tagged `complete`, this skill creates the story notes that extend it.",
+   "a note that passes every item is ready for the critic and takes `complete` later (`../creative-step.md`, closure).",
+   "removing the sketch does not take the `complete` tag off `project/direction.md`: the arc note that replaces the sketch has been reviewed, and the rest of the document is unchanged."
+  ],
+  "skills/worldbuilder-world-foundation/SKILL.md": [
+   "**concept and event notes complete** — all three layers present (surface, mid, deep); background npc guidelines concept note written; event notes written for all named recurring events; each note is `complete` (`../creative-step.md`, closure).",
+   "**faction notes complete** — every household cluster from the foundation document has a faction note; each note is `complete` (`../creative-step.md`, closure).",
+   "**location notes complete** — every named location from the foundation document has a note; each note is `complete` (`../creative-step.md`, closure).",
+   "**story notes complete** — opening arc note written (evocative, not scripted); key intention notes written for major story possibilities; each note is `complete` (`../creative-step.md`, closure).",
+   "once the foundation document and the direction document are both `complete`, concept, event, story, location, and faction notes are all independent of each other — any can proceed in any order, in parallel.",
+   "the direction document, tagged `complete`, comes before any wide-phase notes.",
+   "when the human confirms the foundation document is complete, set its status tag to `complete`."
+  ]
+ },
+ "concept-layer": {
+  "CONTEXT.md": [
+   "`layer` (event, concept, text) — the knowledge layer: surface, mid or deep."
+  ],
+  "skills/worldbuilder-ainime-export/SKILL.md": [
+   "**`availablefromday`** — set based on the note's `layer` frontmatter:",
+   "a concept with no `layer` gets no `availablefromday`, so the game may use the entry from the first day.",
+   "| concept notes | the lore, the `keywords` a note states and the `layer` | ids, derived keywords, `enabled` |"
+  ],
+  "skills/worldbuilder-ainime-export/export-procedure.md": [
+   "`availablefromday` is set per layer on every entry whose concept note has a `layer`, and is at most the world's own limit: three years of calendar length, unless the world's settings file sets another.",
+   "an entry from a concept with no `layer` carries none, and the export report names each such concept."
+  ],
+  "skills/worldbuilder-concept/SKILL.md": [
+   "`aliases` complete (`note-format.md`, alias writing), or waived in the specification (waiver: `../creative-step.md`, required entries and waivers); `layer` set when the concept has one; other fields per the concept entry in the plugin's type roster",
+   "`aliases` is complete and `layer` is set when the concept has one; other fields follow the concept entry in the plugin's type roster.",
+   "for a concept with a `layer`, content written at that layer tone; iceberg split present if the belief/truth gap is narratively live (`note-format.md`, lore)",
+   "present with both subsections; narrative purpose stated, and a layer rationale for a concept with a `layer` (`note-format.md`, design notes)",
+   "verify every note has `aliases` and `description` filled or waived (`layer` is optional)"
+  ],
+  "skills/worldbuilder-concept/note-format.md": [
+   "**in-world quoted text:** exempt from the writing-style checks, including the hedged speech (\"they say...\") that the layer tone calls for in a concept with a `layer` of `mid`.",
+   "**layer rationale:** for a concept with a `layer`, why it is classified surface, mid or deep, and what would be lost one layer higher or lower.",
+   "`layer` is optional.",
+   "a concept with no `layer` gets none.",
+   "a concept with no `layer` is not judged.",
+   "layer tone, for a concept with a `layer` (this document, lore — the three-layer structure).",
+   "the tones below apply to a concept that has a `layer`."
+  ]
+ },
+ "core-sections": {
+  "skills/creative-step.md": [
+   "read the whole item: its specification, its work section and the entity notes written so far, except as the character skill's source isolation says."
+  ],
+  "skills/worldbuilder-character/SKILL.md": [
+   "after each core section",
+   "after the entries are drafted, a verification pass reads the whole card for the completion checklist and the evidence readback, and does not rewrite the core sections.",
+   "do not read the character's existing core sections while writing relationships.",
+   "do not read the character's existing core sections.",
+   "each core section (background, body, soul) has at least one entry.",
+   "economic conditions, climate, social expectations, isolation, proximity to danger?",
+   "isolation binds the drafting of entries.",
+   "source isolation",
+   "the key difference is source isolation: the creative step works from the reference documents, not from any existing card prose.",
+   "the reference documents are the evidence base; the core sections are pre-written prose that creates convergence patterns in the output."
+  ],
+  "skills/worldbuilder-character/automated-workflow.md": [
+   "every worker that writes or checks card content must read the governing documents.",
+   "it is read-only and never edits a card.",
+   "reads the reference material, and from the character's own card only what `skill.md`, source isolation, allows while drafting (the core sections are not read)",
+   "runs the verification pass of `skill.md`, source isolation",
+   "the core sections are not read while drafting when reference material exists; the verification pass reads the whole card (`skill.md`, source isolation) |",
+   "the critic reads the entity notes, each note's governing format document (the review criteria section of `card-format.md`) and all reference material used (`../worldbuilder-review/skill.md`)."
+  ],
+  "skills/worldbuilder-character/card-format.md": [
+   "each core section has at least one entry (this document, core block section).",
+   "the player (the user interacting with the character on the target platform) is not referenced in core sections or relationships.",
+   "violation: entry reads as a neutral account that could appear on either character's card, or describes the other character's internal states."
+  ],
+  "skills/worldbuilder-character/relationships.md": [
+   "do not read the character's existing core sections (background, body, soul) while forming entries."
+  ]
+ },
+ "correction-home": {
+  "skills/worldbuilder-ainime-export/SKILL.md": [
+   "a correction goes to the home first and is then carried to `world.json`.",
+   "where a correction is made first is set under which copy counts, below.",
+   "which copy counts",
+   "which copy counts, below, says when a note or sheet is corrected first."
+  ],
+  "skills/worldbuilder-ainime-export/export-procedure.md": [
+   "use the project's versioned `world.json` as the source of truth, never the copy inside an old archive."
+  ],
+  "skills/worldbuilder-ainime-export/expression-standard.md": [
+   "it is the source of truth for the sprite expression tiers and the sprite background rule."
+  ]
+ },
+ "description-length": {
+  "skills/worldbuilder-concept/note-format.md": [
+   "1–2 sentences covering what this piece of world knowledge is and when it matters in scenes.",
+   "violation: more than 2 sentences, or it does not say what the knowledge is, or it does not say when it matters in scenes."
+  ],
+  "skills/worldbuilder-event/note-format.md": [
+   "1–2 sentences on what this event does to the community, not what it is.",
+   "violation: more than 2 sentences, or it says what the event is and not what it does to the community."
+  ],
+  "skills/worldbuilder-faction/note-format.md": [
+   "1–2 sentences on what this group is, what it does to scenes and what a player can expect from any member, behavioral rather than descriptive.",
+   "violation: more than 2 sentences, or it describes the faction in the abstract and not what a player meets in scenes."
+  ],
+  "skills/worldbuilder-location/note-format.md": [
+   "**entry format:** 1-3 sentences.",
+   "1–2 sentences on what this place is, what makes it distinctive and what role it plays in the setting's social and narrative life.",
+   "cutting a physical form entry that runs past 3 sentences: auto-fix when the extra sentences are layout elaboration around one concrete detail.",
+   "violation: more than 2 sentences, a physical description in place of what makes the place distinctive, design rationale or an export recommendation.",
+   "violation: more than 3 sentences, no concrete detail, or a floor plan."
+  ]
+ },
+ "evidence-readback": {
+  "skills/source-extraction-standard.md": [
+   "after a card is written, the writer re-reads every background, soul and voice / dialogue entry against the evidence its ledger row cites; an `inferred:` row is read back against the facts and addresses its cell names.",
+   "re-read the sweep documents for the character.",
+   "the evidence readback",
+   "the evidence readback and the judgement that a source supports a claim stay with the writer and the critic.",
+   "| the evidence readback compares each claim's degree with the cited lines."
+  ],
+  "skills/worldbuilder-character/SKILL.md": [
+   "after the entries are drafted, a verification pass reads the whole card for the completion checklist and the evidence readback, and does not rewrite the core sections.",
+   "when working from source material: the coverage ledger, the evidence readback and the checker run are done as `../source-extraction-standard.md` sets out in the coverage ledger, the evidence readback and the checker"
+  ],
+  "skills/worldbuilder-character/card-format.md": [
+   "evidence readback, for a note with a coverage ledger (`skills/source-extraction-standard.md`, the evidence readback)."
+  ],
+  "skills/worldbuilder-review/SKILL.md": [
+   "**evidence readback.**",
+   "for a note with a coverage ledger, read each background, soul and voice / dialogue entry against the evidence its ledger row cites (`../source-extraction-standard.md`, the evidence readback).",
+   "whether an invented seed carries its mark is not part of this readback; the card format's checks cover it."
+  ]
+ },
+ "export-reach": {
+  "skills/worldbuilder-faction/SKILL.md": [
+   "faction notes are not exported yet."
+  ],
+  "skills/worldbuilder-faction/note-format.md": [
+   "a reference kept only in design notes never reaches the model, because design notes is excluded from export."
+  ],
+  "skills/worldbuilder-location/SKILL.md": [
+   "its other text is not exported yet.",
+   "the export reads a location note for its picture prompts."
+  ],
+  "skills/worldbuilder-location/note-format.md": [
+   "a reference kept only in design notes never reaches the model, because design notes is excluded from export.",
+   "it is not a physical description, which goes in form & history, and it holds no design rationale and no export recommendation.",
+   "violation: more than 2 sentences, a physical description in place of what makes the place distinctive, design rationale or an export recommendation."
+  ]
+ },
+ "feelings": {
+  "skills/worldbuilder-character/relationships.md": [
+   "behavioral signature: guilt-driven or expectation-driven action shaped by the debt rather than by feeling.",
+   "behavioral signature: values-based friction that transcends personal feeling.",
+   "confidant** — someone the character trusts with vulnerability, real feelings, or information hidden from others.",
+   "desire** — someone the character is attracted to, in love with, or romantically entangled with, including unrequited feelings and past relationships.",
+   "this character's feelings about the other person and interpretations of what they observe are legitimate content, under the condition in `../writing-style.md`, style model."
+  ],
+  "skills/writing-style.md": [
+   "an entry may state the character's own feelings about the other person and readings of them.",
+   "it still says what the feeling makes the character do, and it never states what the other person thinks or feels."
+  ]
+ },
+ "field-apply": {
+  "skills/worldbuilder-ainime-export/SKILL.md": [
+   "name the other fields with `--apply`.",
+   "python \"<worldbuilder>/scripts/export_diff.py\" \"<project-root>\" --apply communitydescription arcmanagerguidance",
+   "python \"<worldbuilder>/scripts/export_diff.py\" \"<project-root>\" --apply-all ```",
+   "while any of these 3 fields holds such an expansion, addition or carried intention, do not run `--apply-all`: it writes every differing field, these among them."
+  ]
+ },
+ "first-meeting": {
+  "skills/worldbuilder-ainime-export/SKILL.md": [
+   "check all introduction notes to ensure each character's introduction scene can actually occur before their `availablefromday`.",
+   "every character has an introduction entry in story seeds"
+  ],
+  "skills/worldbuilder-character/SKILL.md": [
+   "it is optional, and the introduction entry decides the first meeting (`card-format.md`, story seeds).",
+   "story seeds section present with its introduction entry, both unless `introduction` is waived; the waiver does not reach the export (`card-format.md`, story seeds; target range there)",
+   "the introduction note is also a story note (introduction scope).",
+   "within each section, follow the depth-of-access progression defined in `card-format.md`: immediate (what is apparent on first meeting), then over time (what emerges with familiarity), then hidden/foundational (what is rarely seen or never spoken)."
+  ],
+  "skills/worldbuilder-character/card-format.md": [
+   "**required entry — introduction:** every character's story seeds must include an introduction entry describing the character's first meeting with the player.",
+   "**the `introduction` waiver:** under a recorded `introduction` waiver, neither the introduction entry nor the story seeds section is required, and the critic raises neither as missing.",
+   "a replacement introduction entry is new text.",
+   "an introduction story note is an optional, longer working-out of it (`../worldbuilder-story/note-format.md`) and must agree with the entry.",
+   "it does not reach the export: the export requires an introduction entry for every character it ships, so a waived character gets its entry before the export.",
+   "story seeds section and its introduction entry present (this document, addon blocks — story seeds), both unless `introduction` is waived.",
+   "the critic reads it against this document's checks, and an existing introduction note is brought into agreement with it, before the note takes `complete`.",
+   "the introduction entry decides the first meeting.",
+   "when the first meeting changes, correct the entry first and the story note after it.",
+   "when the struck seed is an invented introduction entry, replace the entry, or have the item's specification waive `introduction` with a recorded reason, before the note takes `complete`."
+  ],
+  "skills/worldbuilder-story/SKILL.md": [
+   "**arc, intention, and introduction notes (wide phase):** once the direction document is tagged `complete`, this skill creates the story notes that extend it.",
+   "**introduction** (scope: introduction) — first-contact scene for a specific character, an optional working-out of the introduction entry in the character note (`note-format.md`, frontmatter).",
+   "for arc, intention and introduction notes, a creative step starts and ends as `../creative-step.md` says; the interview answers it works from are in the item's specification, and the questions behind them are in `## interview` below.",
+   "none here — arc, intention and introduction notes are reviewed at the critic step of the worldbuilder entity item, and the direction document is reviewed at the review of the foundation item; no deliverable checks off at this skill.",
+   "self-check before marking complete (arc, intention, introduction notes)",
+   "state of affairs before player involvement stated; preconditions named for arc and intention notes only; for an introduction note, each of its elements present and agreement with the character's introduction entry (`note-format.md`, situation; note structure — frontmatter)",
+   "the questions for arc, intention and introduction notes follow the order of a narrative arc, from the standing state to what stays open.",
+   "they do not use the design notes / situation / story possibilities structure — that structure applies to arc, intention, and introduction notes only."
+  ],
+  "skills/worldbuilder-story/note-format.md": [
+   "**introduction notes:**",
+   "**introduction notes:** how the scene plays, what the character does, and what invitation it extends to the player.",
+   "agreement with the introduction entry, for an introduction note (this document, note structure — frontmatter), read against the character's note, given as reference material.",
+   "defines the note structure, scope values, section contents, required entries and section-scoped writing rules for arc, intention and introduction notes.",
+   "each of these is a violation of its own: no where; no when; no statement of who else is present; no circumstances that make it a natural first meeting.",
+   "introduction elements, for an introduction note (this document, situation).",
+   "it is an optional, longer working-out of the introduction entry in the character note, which decides the first meeting (`../worldbuilder-character/card-format.md`, story seeds).",
+   "the circumstances that make this a natural first meeting."
+  ]
+ },
+ "intimate-request": {
+  "skills/worldbuilder-character/SKILL.md": [
+   "**intimate dynamics:** ask about attraction expression, hesitation and limits, and any specific dynamic.",
+   "**intimate dynamics:** cover the areas in `intimate.md`, with at least one friction point.",
+   "**intimate dynamics:** include the block only when the human asks for it for this character, and record the request in the item's specification.",
+   "other selected addon blocks completed (relationships, intimate dynamics, voice / dialogue as determined in the specification)",
+   "relationships, then intimate dynamics, then voice / dialogue, then story seeds."
+  ],
+  "skills/worldbuilder-character/card-format.md": [
+   "**intimate dynamics entries (when included):**",
+   "intimate dynamics",
+   "when/behavior/because format, same as soul (this document, addon blocks — intimate dynamics; `intimate.md`)."
+  ],
+  "skills/worldbuilder-character/intimate.md": [
+   "intimate dynamics (optional section)",
+   "intimate dynamics follow the same principles as all other sections: behavioral descriptions, friction, and causality produce better results than labels.",
+   "only read this if the item's specification records that the human asked for intimate dynamics for this character.",
+   "the block is written only when the human asks for it for that character, in the item's specification (`card-format.md`, addon blocks, intimate dynamics).",
+   "the depth-of-access progression (see `card-format.md`) applies as a conceptual guide to intimate dynamics:"
+  ]
+ }
+}
