@@ -85,6 +85,7 @@ A note that passes every item is ready for the critic and takes `complete` later
 - [ ] Present with both subsections; narrative purpose stated, and a layer rationale for a concept with a `layer` (`note-format.md`, Design Notes)
 
 **Lore**
+- [ ] The Lore section is written (`note-format.md`, Lore)
 - [ ] For a concept with a `layer`, content written at that layer tone; iceberg split present if the belief/truth gap is narratively live (`note-format.md`, Lore)
 
 **Implications**

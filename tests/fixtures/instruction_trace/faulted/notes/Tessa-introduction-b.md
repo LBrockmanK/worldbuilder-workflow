@@ -25,8 +25,8 @@ up: "[Tessa](Tessa.md)"
 ## Situation
 
 - It is the morning of the player's first market day.
-- Corin waits with his ferry nearby, and Maud sets out her stall.
-- The bridge is down and the lodging house stands on the far bank, so a new arrival has to hire a ferry.
+- Corin and Maud are both present: Corin waits for a fare of his own, and Maud counts her sacks.
+- The player has a load to move before dark and no boat of their own, so hiring a ferrier is the first thing to arrange.
 
 ## Story Possibilities
 

@@ -1356,6 +1356,63 @@ def test_a_diff_script_that_calls_the_file_the_truth_is_caught():
         'exports/ainime/world.json.  That file is the source of truth.'))
 
 
+# -- the writer's self-check agrees with the critic's Checks ----------------
+
+SELF_CHECK = 'Self-Check Before Marking Complete'
+
+
+def check_story_self_check(skill):
+    block = flat(section(skill, SELF_CHECK + ' (arc, intention, introduction '
+                                             'notes)'))
+    assert 'preconditions named for arc and intention notes only' in block
+    assert re.search(r'for an introduction note, each of its elements present '
+                     r'and agreement with the character\'s introduction entry '
+                     r'\(`note-format\.md`', block)
+
+
+def check_concept_self_check(skill):
+    assert 'the lore section is written (`note-format.md`, lore)' in flat(
+        section(skill, SELF_CHECK))
+
+
+def check_event_self_check(skill):
+    assert ('the origin is written (`note-format.md`, what happens)'
+            in flat(section(skill, SELF_CHECK)))
+
+
+def test_the_story_self_check_follows_the_note_scope():
+    check_story_self_check(skill_text('story'))
+
+
+def test_preconditions_asked_of_every_story_note_are_caught():
+    skill = skill_text('story')
+    line = next(line for line in skill.splitlines()
+                if 'preconditions named for arc' in line)
+    assert_rejected(check_story_self_check, mutate(
+        skill, line, '- [ ] State of affairs before player involvement '
+        'stated; preconditions named (`note-format.md`, Situation)'))
+
+
+def test_the_concept_self_check_asks_for_lore():
+    check_concept_self_check(skill_text('concept'))
+
+
+def test_a_concept_self_check_without_lore_is_caught():
+    assert_rejected(check_concept_self_check, mutate(
+        skill_text('concept'),
+        '- [ ] The Lore section is written (`note-format.md`, Lore)\n', ''))
+
+
+def test_the_event_self_check_asks_for_the_origin():
+    check_event_self_check(skill_text('event'))
+
+
+def test_an_event_self_check_without_the_origin_is_caught():
+    assert_rejected(check_event_self_check, mutate(
+        skill_text('event'),
+        '- [ ] The Origin is written (`note-format.md`, What Happens)\n', ''))
+
+
 # -- the synthetic world: the parts a script decides ------------------------
 
 TRACE = os.path.join(ROOT, 'tests', 'fixtures', 'instruction_trace')

@@ -76,6 +76,7 @@ A note that passes every item is ready for the critic and takes `complete` later
 
 **What Happens**
 - [ ] Timing, participants and physical activities stated (`note-format.md`, What Happens)
+- [ ] The Origin is written (`note-format.md`, What Happens)
 - [ ] Cultural shorthand written here when the event is modeled on real events
 
 **Scene Effects**

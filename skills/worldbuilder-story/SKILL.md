@@ -80,7 +80,7 @@ A note that passes every item is ready for the critic and takes `complete` later
 - [ ] Not padded
 
 **Situation**
-- [ ] State of affairs before player involvement stated; preconditions named (`note-format.md`, Situation)
+- [ ] State of affairs before player involvement stated; preconditions named for arc and intention notes only; for an introduction note, each of its elements present and agreement with the character's Introduction entry (`note-format.md`, Situation; Note structure — Frontmatter)
 
 **Story Possibilities**
 - [ ] Every required entry present or waived (`note-format.md`, Required entries)
