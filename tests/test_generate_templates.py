@@ -6,6 +6,7 @@ assert against the shipped roster itself, which is the single source of
 truth for worldbuilder's types and status tags.
 """
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -559,10 +560,19 @@ class PreservationTests(unittest.TestCase):
             with self.assertRaises(KeyboardInterrupt):
                 self.run_in_process('--obsidian')
         self.assertEqual(len(calls), 3)
-        self.assertEqual(len(self.files()), 2)
+        published = {name: self.get(name) for name in self.files()}
+        self.assertEqual(len(published), 2)
         r = self.run_gen('--obsidian')
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(len(self.files()), 5)
+        completed = {name: self.get(name) for name in self.files()}
+        self.assertEqual(len(completed), 5)
+        for name, data in published.items():
+            self.assertEqual(completed[name], data, name)
+        # The same bytes as a run that nothing stopped.
+        shutil.rmtree(self.dir)
+        os.mkdir(self.dir)
+        self.assertEqual(self.run_gen('--obsidian').returncode, 0)
+        self.assertEqual({n: self.get(n) for n in self.files()}, completed)
 
     # -- folders and picker names
     def test_one_folder_named_twice_is_refused(self):
@@ -596,6 +606,199 @@ class PreservationTests(unittest.TestCase):
                     json.loads(self.get(SETTINGS))['folder_templates'],
                     [{'folder': f, 'template': f'_templates/{name}'}
                      for f in (first, second)])
+
+
+class ReviewFindingTests(unittest.TestCase):
+    """Losses and unclear failures that a review of the generator found."""
+
+    DIRS = PreservationTests.DIRS
+    setUp = PreservationTests.setUp
+    path = PreservationTests.path
+    put = PreservationTests.put
+    get = PreservationTests.get
+    files = PreservationTests.files
+    replaced_folders = PreservationTests.replaced_folders
+    run_gen = PreservationTests.run_gen
+    run_in_process = PreservationTests.run_in_process
+    assert_settings_refused = PreservationTests.assert_settings_refused
+    ALL_MODES = ((), ('--check',), ('--keep-existing',),
+                 ('--replace-existing',))
+
+    def test_a_number_a_rewrite_would_change_is_refused(self):
+        for number in (b'0.123456789012345678', b'1e400', b'NaN',
+                       b'-Infinity'):
+            self.assert_settings_refused(
+                b'{"x": ' + number + b'}', *self.ALL_MODES,
+                say=number.decode())
+
+    def test_control_a_number_that_only_changes_spelling_passes(self):
+        self.put(SETTINGS, b'{"a": 1.00, "b": 1e2, "c": 0.1, "d": -0.0}')
+        r = self.run_gen('--obsidian')
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_picker_name_that_is_not_one_file_name_is_refused(self):
+        self.put('project/plan.md', EDITED)
+        for folder in ('org\\..\\..\\project\\plan', 'a:b', 'a?b', 'a\tb'):
+            with self.subTest(folder=folder):
+                r = self.run_gen('--replace-existing', dirs=(
+                    '--dir', f'{folder}=character,location'))
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn('not a plain file name', r.stderr)
+                self.assertEqual(self.get('project/plan.md'), EDITED)
+                self.assertEqual(self.files(), ['project/plan.md'])
+
+    def test_a_taken_name_in_the_replaced_folder_is_not_overwritten(self):
+        self.put('_templates/type-character.md', EDITED)
+        real, reached = GEN.make_replaced_folder, []
+
+        def take(root):
+            folder = real(root)
+            reached.append(os.path.join(folder, 'type-character.md'))
+            with open(reached[0], 'wb') as f:
+                f.write(b'theirs')
+            return folder
+
+        with mock.patch.object(GEN, 'make_replaced_folder', take), \
+                mock.patch.object(os, 'rename', os.replace):
+            code, _, err = self.run_in_process('--replace-existing')
+        self.assertTrue(reached)
+        self.assertEqual(code, 1, err)
+        with open(reached[0], 'rb') as f:
+            self.assertEqual(f.read(), b'theirs')
+        self.assertEqual(self.get('_templates/type-character.md'), EDITED)
+
+    def assert_link_refused(self, raw):
+        for mode in ((), ('--check',), ('--keep-existing',),
+                     ('--replace-existing',)):
+            with self.subTest(mode=mode):
+                code, _, err = self.run_in_process('--obsidian', *mode)
+                self.assertEqual(code, 2, err)
+                self.assertIn('is a symbolic link to', err)
+                self.assertEqual(self.get(SETTINGS), raw)
+                self.assertEqual(self.files(), [SETTINGS])
+
+    def test_a_linked_settings_file_that_must_change_is_refused(self):
+        # A stand-in for the link test, so that machines without the right
+        # to make links test the refusal too.
+        self.put(SETTINGS, b'{}')
+        with mock.patch.object(os.path, 'islink',
+                               lambda p: str(p).endswith('data.json')):
+            self.assert_link_refused(b'{}')
+
+    def test_a_real_settings_link_is_refused(self):
+        self.put('elsewhere.json', b'{}')
+        os.makedirs(os.path.dirname(self.path(SETTINGS)))
+        try:
+            os.symlink(self.path('elsewhere.json'), self.path(SETTINGS))
+        except OSError as e:
+            self.skipTest(f'cannot make a symbolic link here: {e}')
+        r = self.run_gen('--obsidian')
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn('elsewhere.json', r.stderr)
+        self.assertEqual(self.get('elsewhere.json'), b'{}')
+
+    def test_control_a_linked_settings_file_needing_no_change_passes(self):
+        self.assertEqual(self.run_gen('--obsidian').returncode, 0)
+        with mock.patch.object(os.path, 'islink',
+                               lambda p: str(p).endswith('data.json')):
+            code, _, err = self.run_in_process('--obsidian')
+        self.assertEqual(code, 0, err)
+
+    def test_replace_backs_up_the_settings_for_an_addition_only_merge(self):
+        self.put(SETTINGS, b'{}')
+        r = self.run_gen('--obsidian', '--replace-existing')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        [folder] = self.replaced_folders()
+        self.assertEqual(self.get(f'{folder}/data.json'), b'{}')
+
+    def test_a_folder_spelling_the_plugin_cannot_match_is_a_conflict(self):
+        self.assertEqual(self.run_gen('--obsidian').returncode, 0)
+        data = json.loads(self.get(SETTINGS))
+        data['folder_templates'][0]['folder'] = 'notes/'
+        self.put(SETTINGS, data)
+        before = self.get(SETTINGS)
+        r = self.run_gen('--obsidian')
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn('notes/', r.stderr)
+        r = self.run_gen('--obsidian', '--keep-existing')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('notes/', r.stdout)
+        self.assertEqual(self.get(SETTINGS), before)
+        r = self.run_gen('--obsidian', '--replace-existing')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(
+            [e['folder'] for e in
+             json.loads(self.get(SETTINGS))['folder_templates']],
+            ['notes', 'reference'])
+
+    def test_an_unreadable_input_is_one_error_and_exit_2(self):
+        for target, error in (
+                ('character.md', PermissionError('denied')),
+                ('character.md', UnicodeDecodeError('utf-8', b'\xff', 0, 1,
+                                                    'bad byte')),
+                ('types.json', PermissionError('denied'))):
+            real, reached = open, []
+
+            def fake(path, *args, **kwargs):
+                if str(path).endswith(os.sep + target):
+                    reached.append(path)
+                    raise error
+                return real(path, *args, **kwargs)
+
+            with self.subTest(target=target, error=error), \
+                    mock.patch.object(GEN, 'open', fake, create=True):
+                code, _, err = self.run_in_process('--check')
+                self.assertTrue(reached)
+                self.assertEqual(code, 2, err)
+                self.assertEqual(len(err.splitlines()), 1, err)
+
+    def test_a_failed_close_leaves_no_temporary_file(self):
+        real, reached = open, []
+
+        def fake(path, mode='r', *args, **kwargs):
+            f = real(path, mode, *args, **kwargs)
+            if mode == 'xb' and 'probe' not in path:
+                close = f.close
+
+                def fail_close():
+                    close()
+                    if not reached:
+                        reached.append(path)
+                        raise OSError('disk full')
+
+                wrapper = mock.MagicMock(wraps=f)
+                wrapper.close = fail_close
+                wrapper.__enter__.return_value = wrapper
+                wrapper.__exit__.side_effect = lambda *a: fail_close()
+                return wrapper
+            return f
+
+        with mock.patch.object(GEN, 'open', fake, create=True):
+            code, _, err = self.run_in_process()
+        self.assertTrue(reached)
+        self.assertEqual(code, 1, err)
+        self.assertEqual(self.files(), [])
+
+    def test_a_target_that_is_not_a_usable_file_is_refused(self):
+        for rel in ('_templates/type-character.md', SETTINGS):
+            for mode in self.ALL_MODES:
+                with self.subTest(rel=rel, mode=mode):
+                    shutil.rmtree(self.dir)
+                    os.makedirs(self.path(rel))
+                    r = self.run_gen('--obsidian', *mode)
+                    self.assertEqual(r.returncode, 2, r.stderr)
+                    self.assertIn('is not a file', r.stderr)
+                    self.assertEqual(self.files(), [])
+
+    def test_both_picker_forms_keep_their_text(self):
+        for types, digest in (
+                (['character'], 'b4e010ddc5806191b9700e591fe6ce17'
+                                '03bf74ce439d5ff941c3738bc9991117'),
+                (['character', 'location'],
+                 'dfc03cc6da286296322365a669cab9b5'
+                 '7fa052313db6b5e4623b6d428294459f')):
+            text = GEN.entry_template(types).encode('utf-8')
+            self.assertEqual(hashlib.sha256(text).hexdigest(), digest)
 
 
 class OpenViewTests(unittest.TestCase):

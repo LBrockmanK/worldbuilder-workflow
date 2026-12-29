@@ -265,6 +265,22 @@ os.link = link
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+class UnusableTargetTests(unittest.TestCase):
+    def test_a_target_that_is_not_a_usable_file_is_refused(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, 'project', 'plan.md'))
+            for mode in ((), ('--check',), ('--keep-existing',)):
+                with self.subTest(mode=mode):
+                    r = subprocess.run(
+                        [sys.executable, SCRIPT, '--project-root', root,
+                         '--name', 'Test World', *mode],
+                        capture_output=True, text=True)
+                    self.assertEqual(r.returncode, 2, r.stderr)
+                    self.assertIn('is not a file', r.stderr)
+                    self.assertEqual(os.listdir(os.path.join(root, 'project')),
+                                     ['plan.md'])
+
+
 class ExportDiffLookupTests(unittest.TestCase):
     """export_diff.py needs a world.json to get any further, so these tests
     check the foundation lookup, the narrowest point a small fixture

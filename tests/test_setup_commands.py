@@ -7,6 +7,7 @@ a synthetic project whose path holds a space. An invented folder stands in
 for the scraibe plugin. Step 7 runs a scraibe script, which is not part of
 this repository, so only the form of its command is checked.
 """
+import importlib.util
 import os
 import re
 import shutil
@@ -14,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKILL = os.path.join(ROOT, 'skills', 'worldbuilder-setup', 'SKILL.md')
@@ -24,8 +26,7 @@ SETTINGS = os.path.join('.obsidian', 'plugins', 'templater-obsidian',
                         'data.json')
 OWN_TEXT = b'# Invented World\r\n\r\nMy own invented words.\r\n'
 
-SHELLS = [s for s in (('powershell', 'cmd') if os.name == 'nt' else ('sh',))
-          if shutil.which(s)]
+SHELLS = ('powershell', 'cmd') if os.name == 'nt' else ('sh',)
 
 # Step 6 as it stood before each command took one line.
 OLD_STEP_6 = '''
@@ -110,8 +111,23 @@ class FormTests(unittest.TestCase):
         self.assertEqual(form_problems(commands[0]), [])
 
 
-@unittest.skipUnless(SHELLS, 'no shell to run the commands in')
-class ShellTests(unittest.TestCase):
+class MissingShellTests(unittest.TestCase):
+    def test_each_missing_shell_is_a_skip_that_names_it(self):
+        spec = importlib.util.spec_from_file_location('no_shells', __file__)
+        module = importlib.util.module_from_spec(spec)
+        with mock.patch('shutil.which', return_value=None):
+            spec.loader.exec_module(module)
+        reasons = [getattr(c, '__unittest_skip_why__', '')
+                   for c in vars(module).values() if isinstance(c, type)]
+        for shell in SHELLS:
+            self.assertTrue(any(shell in r for r in reasons), shell)
+
+
+class ShellCases:
+    """The cases of one shell; each shell has its own class below."""
+
+    shell = None
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -180,66 +196,70 @@ class ShellTests(unittest.TestCase):
             f.write(OWN_TEXT)
 
     def test_the_way_of_running_keeps_the_exit_code(self):
-        for shell in SHELLS:
-            with self.subTest(shell=shell):
-                self.new_project(shell)
+        self.new_project(self.shell)
 
     def test_a_complete_setup_and_a_second_run(self):
-        for shell in SHELLS:
-            with self.subTest(shell=shell):
-                project = self.new_project(shell)
-                checks, writes = self.commands(project)
-                self.run_all(shell, checks + writes, [0] * 6)
-                before = tree(project)
-                self.assertIn(SETTINGS, before)
-                self.assertIn('Home.md', before)
-                outputs = self.run_all(shell, writes, [1, 1, 0])
-                differs = [line.strip() for line in outputs[0].splitlines()
-                           if line.startswith('Differs ')]
-                self.assertEqual(len(differs), 1, outputs[0])
-                self.assertTrue(
-                    differs[0].replace('\\', '/').endswith(
-                        SETTINGS.replace('\\', '/')), differs[0])
-                self.assertEqual(tree(project), before)
+        shell = self.shell
+        project = self.new_project(shell)
+        checks, writes = self.commands(project)
+        self.run_all(shell, checks + writes, [0] * 6)
+        before = tree(project)
+        self.assertIn(SETTINGS, before)
+        self.assertIn('Home.md', before)
+        outputs = self.run_all(shell, writes, [1, 1, 0])
+        differs = [line.strip() for line in outputs[0].splitlines()
+                   if line.startswith('Differs ')]
+        self.assertEqual(len(differs), 1, outputs[0])
+        self.assertTrue(
+            differs[0].replace('\\', '/').endswith(
+                SETTINGS.replace('\\', '/')), differs[0])
+        self.assertEqual(tree(project), before)
 
     def test_an_existing_document_is_found_before_anything_is_installed(self):
-        for shell in SHELLS:
-            with self.subTest(shell=shell):
-                project = self.new_project(shell)
-                self.with_own_document(project)
-                checks, _ = self.commands(project)
-                before = tree(project)
-                outputs = self.run_all(shell, checks, [0, 1, 0])
-                self.assertIn('foundation.md', outputs[1])
-                self.assertEqual(tree(project), before)
+        project = self.new_project(self.shell)
+        self.with_own_document(project)
+        checks, _ = self.commands(project)
+        before = tree(project)
+        outputs = self.run_all(self.shell, checks, [0, 1, 0])
+        self.assertIn('foundation.md', outputs[1])
+        self.assertEqual(tree(project), before)
 
     def test_an_error_beside_a_refusal(self):
-        for shell in SHELLS:
-            with self.subTest(shell=shell):
-                project = self.new_project(shell)
-                self.with_own_document(project)
-                os.makedirs(os.path.dirname(os.path.join(project, SETTINGS)))
-                with open(os.path.join(project, SETTINGS), 'wb') as f:
-                    f.write(b'not JSON {')
-                checks, _ = self.commands(project)
-                before = tree(project)
-                self.run_all(shell, checks, [1, 1, 2])
-                self.assertEqual(tree(project), before)
+        project = self.new_project(self.shell)
+        self.with_own_document(project)
+        os.makedirs(os.path.dirname(os.path.join(project, SETTINGS)))
+        with open(os.path.join(project, SETTINGS), 'wb') as f:
+            f.write(b'not JSON {')
+        checks, _ = self.commands(project)
+        before = tree(project)
+        self.run_all(self.shell, checks, [1, 1, 2])
+        self.assertEqual(tree(project), before)
 
     def test_keep_and_complete(self):
-        for shell in SHELLS:
-            with self.subTest(shell=shell):
-                complete = self.new_project(shell, 'complete world')
-                self.run_all(shell, self.commands(complete)[1], [0] * 3)
-                project = self.new_project(shell)
-                self.with_own_document(project)
-                _, writes = self.commands(project)
-                self.run_all(shell, [c + ' --keep-existing' for c in writes],
-                             [0] * 3)
-                after = tree(project)
-                self.assertEqual(
-                    after[os.path.join('project', 'foundation.md')], OWN_TEXT)
-                self.assertEqual(set(after), set(tree(complete)))
+        shell = self.shell
+        complete = self.new_project(shell, 'complete world')
+        self.run_all(shell, self.commands(complete)[1], [0] * 3)
+        project = self.new_project(shell)
+        self.with_own_document(project)
+        _, writes = self.commands(project)
+        self.run_all(shell, [c + ' --keep-existing' for c in writes], [0] * 3)
+        after = tree(project)
+        self.assertEqual(
+            after[os.path.join('project', 'foundation.md')], OWN_TEXT)
+        self.assertEqual(set(after), set(tree(complete)))
+
+
+def shell_case(shell):
+    """The cases of one shell, skipped by name when it is missing."""
+    name = shell.capitalize() + 'Tests'
+    case = type(name, (ShellCases, unittest.TestCase), {'shell': shell})
+    if not shutil.which(shell):
+        case = unittest.skip(f'the shell {shell} is not on this machine')(case)
+    globals()[name] = case
+
+
+for _shell in SHELLS:
+    shell_case(_shell)
 
 
 if __name__ == '__main__':

@@ -17,10 +17,13 @@ compile step used to satisfy).
 """
 import argparse
 import json
+import math
 import os
 import sys
 import time
+import unicodedata
 import uuid
+from decimal import Decimal
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TYPES_JSON = os.path.join(ROOT, 'defaults', 'types.json')
@@ -39,11 +42,23 @@ RENAME_LINES = (
     '  new Toast("Rename failed: " + ((e && e.message) || e));',
     '} }',
 )
+# The end of both picker forms.
+TITLE_LINES = (
+    '// tp.file.title is captured before the rename; stamp the real name',
+    'if (name && !renameFailed) {',
+    '  const safe = name.replace(/\\\\/g, "\\\\\\\\").replace(/"/g, \'\\\\"\');',
+    '  content = content.replace(/^title: .*$/m, () => \'title: "\' + safe + \'"\');',
+    '}',
+    'tR += content;',
+)
 
 
 def load_roster():
-    with open(TYPES_JSON, encoding='utf-8') as f:
-        return json.load(f)
+    try:
+        with open(TYPES_JSON, encoding='utf-8') as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        fail(2, f'cannot read the type roster {TYPES_JSON}: {e}')
 
 
 def type_body(spec):
@@ -56,8 +71,11 @@ def type_body(spec):
     if not os.path.isfile(path):
         print(f'error: missing template file: {path}', file=sys.stderr)
         sys.exit(2)
-    with open(path, encoding='utf-8') as f:
-        return f.read()
+    try:
+        with open(path, encoding='utf-8') as f:
+            return f.read()
+    except (OSError, UnicodeError) as e:
+        fail(2, f'cannot read the template file {path}: {e}')
 
 
 def empty_value(ftype):
@@ -98,12 +116,7 @@ def entry_template(types, type_dir='_templates'):
             *RENAME_LINES,
             f'const tmpl = tp.file.find_tfile({json.dumps(template_path)});',
             'let content = await tp.file.include(tmpl);',
-            '// tp.file.title is captured before the rename; stamp the real name',
-            'if (name && !renameFailed) {',
-            '  const safe = name.replace(/\\\\/g, "\\\\\\\\").replace(/"/g, \'\\\\"\');',
-            '  content = content.replace(/^title: .*$/m, () => \'title: "\' + safe + \'"\');',
-            '}',
-            'tR += content;',
+            *TITLE_LINES,
         ]
     else:
         choices = json.dumps(types)
@@ -115,12 +128,7 @@ def entry_template(types, type_dir='_templates'):
             *RENAME_LINES,
             f'const tmpl = tp.file.find_tfile({json.dumps(type_dir)} + "/type-" + type);',
             'let content = await tp.file.include(tmpl);',
-            '// tp.file.title is captured before the rename; stamp the real name',
-            'if (name && !renameFailed) {',
-            '  const safe = name.replace(/\\\\/g, "\\\\\\\\").replace(/"/g, \'\\\\"\');',
-            '  content = content.replace(/^title: .*$/m, () => \'title: "\' + safe + \'"\');',
-            '}',
-            'tR += content;',
+            *TITLE_LINES,
         ]
     lines.append('%>')
     return '\n'.join(lines)
@@ -180,13 +188,13 @@ def temp_name(path):
 def write_temp(path, data):
     """Write `data` to a new file beside `path` and return its name."""
     temp = temp_name(path)
-    with open(temp, 'xb') as f:
-        try:
+    f = open(temp, 'xb')
+    try:
+        with f:
             f.write(data)
-        except BaseException:
-            f.close()
-            os.remove(temp)
-            raise
+    except BaseException:
+        os.remove(temp)
+        raise
     return temp
 
 
@@ -241,6 +249,24 @@ def unique_keys(pairs):
     return out
 
 
+def kept_number(text):
+    """A decimal number of the settings file, if a rewrite keeps its value."""
+    value = float(text)
+    if math.isinf(value) or Decimal(text) != Decimal(repr(value)):
+        raise ValueError(f'a rewrite would change the number {text}')
+    return value
+
+
+def refused_constant(text):
+    raise ValueError(f'{text} is not a JSON number')
+
+
+def not_usable(path):
+    """True when something that is not a file, or a link to nothing, has
+    the name."""
+    return os.path.lexists(path) and not os.path.isfile(path)
+
+
 def plan_settings(path, attachments, replace):
     """Merge this run's wiring into the settings file, in memory.
 
@@ -252,7 +278,9 @@ def plan_settings(path, attachments, replace):
     if old is not None:
         try:
             data = json.loads(old.decode('utf-8'),
-                              object_pairs_hook=unique_keys)
+                              object_pairs_hook=unique_keys,
+                              parse_float=kept_number,
+                              parse_constant=refused_constant)
         except ValueError as e:
             fail(2, f'cannot read the settings file {path}: {e}')
         if not isinstance(data, dict):
@@ -287,11 +315,17 @@ def plan_settings(path, attachments, replace):
             fail(2, f'{path} connects the folder {name!r} twice')
         if not found:
             added.append({'folder': name, 'template': template})
-        elif found[0]['template'] != template:
-            conflicts.append(f'folder {name!r} -> {found[0]["template"]} '
-                             f'in {path}')
+            continue
+        # Templater compares the entry with the folder's path as it stands
+        # ("/" for the root), so another spelling never matches.
+        spelled = found[0]['folder'] in ((name,) if name else ('', '/'))
+        if found[0]['template'] != template or not spelled:
+            conflicts.append(f'folder {found[0]["folder"]!r} -> '
+                             f'{found[0]["template"]} in {path}')
             if replace:
                 found[0]['template'] = template
+                if not spelled:
+                    found[0]['folder'] = name
                 changed = True
     if added:
         data['folder_templates'] = entries + added
@@ -312,15 +346,14 @@ def write_settings(path, old, new):
             fail(1, f'{path} appeared during the run; it was left as it is. '
                     'The templates are written; run again to merge it.')
         return
-    # A linked settings file stays a link. A save by another program
-    # between the comparison and the replace is not caught.
-    target = os.path.realpath(path)
-    temp = write_temp(target, new)
+    # A save by another program between the comparison and the replace is
+    # not caught.
+    temp = write_temp(path, new)
     try:
-        if read_bytes(target) != old:
+        if read_bytes(path) != old:
             fail(1, f'{path} changed during the run; it was left as it is. '
                     'The templates are written; run again to merge it.')
-        os.replace(temp, target)
+        os.replace(temp, path)
     finally:
         if os.path.exists(temp):
             os.remove(temp)
@@ -347,7 +380,10 @@ def main():
                     'volume takes a hard link; a writing run finds that out '
                     'before it moves or names any file. A program that saves '
                     'the settings file in the instant before it is replaced '
-                    'loses that save.')
+                    'loses that save. Outside Windows, a file that appears in '
+                    'the replaced folder in the instant before a template is '
+                    'moved there is overwritten. A settings file that is a '
+                    'symbolic link and would have to change stops the run.')
     ap.add_argument('--out', required=True)
     ap.add_argument('--dir', action='append', default=[],
                     help='path=type[,type...] — types allowed in that dir')
@@ -387,6 +423,11 @@ def main():
                     name, type_template(config, t).encode('utf-8'))
                 emitted.add(t)
         name = (f'new-{dir_slug(path)}.md' if args.dir else 'new-note.md')
+        # A backslash or a colon leads out of _templates on Windows.
+        if any(c in '/\\:<>"|?*' or unicodedata.category(c) == 'Cc'
+               for c in name):
+            fail(2, f'the folder {path!r} gives the picker name {name!r}, '
+                    'which is not a plain file name on every system')
         data = entry_template(types).encode('utf-8')
         first, first_data = outputs.setdefault(name.casefold(), (name, data))
         if first_data != data:
@@ -398,6 +439,8 @@ def main():
     missing, differing, equal = [], [], []
     for name, data in outputs.values():
         target = os.path.join(templates, name)
+        if not_usable(target):
+            fail(2, f'{target} is not a file')
         old = read_bytes(target)
         if old is None:
             missing.append((target, data))
@@ -411,8 +454,15 @@ def main():
     old_settings = new_settings = None
     conflicts = []
     if args.obsidian:
+        linked = os.path.islink(settings)
+        if not_usable(settings) and not linked:
+            fail(2, f'{settings} is not a file')
         old_settings, new_settings, conflicts = plan_settings(
             settings, attachments, args.replace_existing)
+        if linked and new_settings is not None:
+            fail(2, f'{settings} is a symbolic link to '
+                    f'{os.path.realpath(settings)} and the run would have to '
+                    'change it; nothing was written')
     summary = (f'{len(emitted)} type template(s), '
                f'{len(attachments)} folder attachment(s).')
     differences = [target for target, _ in differing] + conflicts
@@ -458,9 +508,11 @@ def main():
             except OSError as e:
                 fail(2, no_link_message(templates, e))
         replaced = None
-        if args.replace_existing and differences:
+        backup = (args.replace_existing and old_settings is not None
+                  and new_settings is not None)
+        if backup or (args.replace_existing and differences):
             replaced = make_replaced_folder(args.out)
-        if args.replace_existing and conflicts:
+        if backup:
             try:
                 create_file(os.path.join(replaced, 'data.json'), old_settings)
             except LinkRefused:
@@ -471,6 +523,10 @@ def main():
             if target in moving:
                 # The folder is new and this run's own: nothing is replaced.
                 moved = os.path.join(replaced, os.path.basename(target))
+                # Outside Windows a rename replaces a taken name.
+                if os.path.lexists(moved):
+                    fail(1, f'{moved} appeared during the run; {target} stays '
+                            f'in place; {account()}')
                 os.rename(target, moved)
                 print(f'moved {target} to {moved}')
             create_file(target, data)

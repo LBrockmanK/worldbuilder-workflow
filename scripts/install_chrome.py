@@ -11,11 +11,13 @@ written (exit 1); --keep-existing keeps such files and writes the rest.
 --check writes nothing. No option replaces a file. .gitignore is merged:
 every byte stays and only the lacking ignore lines are added. It is read
 again just before it is replaced; a program that saves it in the instant
-between that comparison and the replace would lose that save.
+between that comparison and the replace would lose that save. A .gitignore
+that is a symbolic link and lacks a line stops the run.
 
 Exit codes: 0 done; 1 differing files with nothing written, or a failure
-while writing; 2 wrong arguments, a broken installation, or a volume
-without hard links.
+while writing; 2 wrong arguments, a broken installation, a name taken by
+something that is not a file, a linked .gitignore that would have to change,
+or a volume without hard links.
 """
 
 import argparse
@@ -50,8 +52,11 @@ def tree_files(folder):
     """{relative path: bytes} of every file under folder."""
     if not os.path.isdir(folder):
         raise Stop(2, f'no folder {folder}')
+    def refuse(error):
+        raise error  # a folder that cannot be listed is not an empty one
+
     found = {}
-    for current, _, names in os.walk(folder):
+    for current, _, names in os.walk(folder, onerror=refuse):
         for name in names:
             path = os.path.join(current, name)
             found[os.path.relpath(path, folder)] = read_bytes(path)
@@ -162,17 +167,26 @@ def install(args):
         path = os.path.join(root, relative)
         if not os.path.lexists(path):
             missing.append(path)
-        elif os.path.isfile(path) and read_bytes(path) == files[relative]:
+        elif not os.path.isfile(path):
+            raise Stop(2, f'{path} is not a file')
+        elif read_bytes(path) == files[relative]:
             same.append(path)
         else:
             differing.append(path)
 
     ignore = os.path.join(root, '.gitignore')
     old_ignore = None
-    if os.path.lexists(ignore):
-        ignore = os.path.realpath(ignore)
+    linked = os.path.islink(ignore)
+    # A link to nothing has no bytes to read; it would have to change.
+    if os.path.isfile(ignore):
         old_ignore = read_bytes(ignore)
+    elif os.path.lexists(ignore) and not linked:
+        raise Stop(2, f'{ignore} is not a file')
     new_ignore = merge_ignore(old_ignore or b'')
+    if linked and new_ignore != old_ignore:
+        raise Stop(2, f'{ignore} is a symbolic link to '
+                      f'{os.path.realpath(ignore)} and the run would have to '
+                      'change it; nothing was written')
     folders = [os.path.join(root, folder) for folder in FOLDERS
                if not os.path.isdir(os.path.join(root, folder))]
 

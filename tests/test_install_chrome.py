@@ -5,11 +5,15 @@ the empty folders and the git ignore lines of a new project. These tests
 run it against a temporary project, with an invented folder standing in for
 the scraibe plugin, and compare bytes where nothing may be lost.
 """
+import contextlib
+import importlib.util
+import io
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, 'scripts', 'install_chrome.py')
@@ -232,6 +236,67 @@ os.link = link
         self.assertIn('Incorrect function', r.stderr)
         self.assertEqual([p for p, d in tree(self.root).items()
                           if d is not None], [])
+
+
+class ReviewFindingTests(Base):
+    def load(self):
+        spec = importlib.util.spec_from_file_location('chrome', SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def run_in_process(self, module, *extra):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(sys, 'argv', [SCRIPT, *self.args(*extra)]), \
+                contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            code = module.main()
+        return code, err.getvalue()
+
+    def test_a_linked_ignore_file_that_must_change_is_refused(self):
+        write(self.path('.gitignore'), b'mine\n')
+        before = tree(self.root)
+        with mock.patch.object(os.path, 'islink',
+                               lambda p: str(p).endswith('.gitignore')):
+            for mode in ((), ('--check',), ('--keep-existing',)):
+                with self.subTest(mode=mode):
+                    code, err = self.run_in_process(self.load(), *mode)
+                    self.assertEqual(code, 2, err)
+                    self.assertIn('is a symbolic link to', err)
+                    self.assertEqual(tree(self.root), before)
+
+    def test_control_a_linked_ignore_file_needing_no_change_passes(self):
+        write(self.path('.gitignore'), FOUR)
+        with mock.patch.object(os.path, 'islink',
+                               lambda p: str(p).endswith('.gitignore')):
+            code, err = self.run_in_process(self.load())
+        self.assertEqual(code, 0, err)
+
+    def test_a_target_that_is_not_a_usable_file_is_refused(self):
+        os.makedirs(self.path('Home.md'))
+        before = tree(self.root)
+        for mode in ((), ('--check',), ('--keep-existing',)):
+            with self.subTest(mode=mode):
+                r = self.run_script(*mode)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn('is not a file', r.stderr)
+                self.assertEqual(tree(self.root), before)
+
+    def test_an_unlistable_source_folder_is_an_error(self):
+        module = self.load()
+        real, reached = os.scandir, []
+
+        def deny(path='.'):
+            if str(path).startswith(self.scraibe):
+                reached.append(path)
+                raise PermissionError('denied')
+            return real(path)
+
+        with mock.patch.object(os, 'scandir', deny):
+            code, err = self.run_in_process(module)
+        self.assertTrue(reached)
+        self.assertEqual(code, 2, err)
+        self.assertEqual(tree(self.root), {})
 
 
 class IgnoreFileTests(Base):

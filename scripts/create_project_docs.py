@@ -7,8 +7,9 @@ with a single mechanical invocation.
 Everything is checked before the first write, and an existing document is
 never written. By default any existing document stops the run (exit 1);
 --keep-existing creates only the missing ones. --check writes nothing.
-Exit 2: a wrong argument, an unreadable body template, a missing PyYAML or
-a volume without hard links.
+Exit 2: a wrong argument, an unreadable body template, a document's name
+taken by something that is not a file, a missing PyYAML or a volume without
+hard links.
 """
 
 import argparse
@@ -132,6 +133,9 @@ def main():
                 doc_type, f'{args.name} {title_suffix}',
                 f'{desc_prefix} {args.name}',
                 read_template(doc_type, types_data))
+            if os.path.lexists(path) and not os.path.isfile(path):
+                print(f'ERROR {path} is not a file', file=sys.stderr)
+                return 2
             (existing if os.path.lexists(path) else missing).append(path)
     except (OSError, ValueError, KeyError) as e:
         print(f'ERROR cannot read a body template or the type roster: {e}',

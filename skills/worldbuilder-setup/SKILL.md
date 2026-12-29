@@ -129,6 +129,10 @@ them. From here on, a note created in `notes/`, `project/` or `reference/` insid
 Obsidian receives compliant frontmatter and its type body at creation —
 the type-picker asks one question in mixed directories.
 
+This holds unless the generator listed a kept setting or template (a line
+that starts with `kept:`). In that case, do not say that these folders are
+ready: tell the human which settings and templates were kept.
+
 This applies to notes created from here on, and only inside Obsidian. It
 does not reach back to the three documents Step 5 already created, which
 is why Step 5 applies their bodies itself.
