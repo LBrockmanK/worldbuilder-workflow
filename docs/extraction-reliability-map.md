@@ -121,7 +121,7 @@ in the Anima vault's worldbuilder-workflow domain.
 | `characters[].spriteSets[].framing` | Constructed | Sprite type of the set, standard 13 in `skills/worldbuilder-ainime-export/standards.md` |
 | `characters[].spriteSets[].versionOf` | Constructed | Export-time link from a version set to its look |
 | `characters[].spriteSets[].expressionPrompts` | Constructed | written by the card builder from the prompt records of the drawn pictures: `scripts/fullbody_build.py` for a full-body world, `scripts/sprite_layout.py` for a world with the shared sprite layout |
-| `availableExpressions` | Structural | `project/foundation.md` expression tier; a world may define its own list instead, and Standard is the default (`skills/worldbuilder-ainime-export/expression-standard.md`) |
+| `availableExpressions` | Structural | `project/foundation.md` expression tier; a world may define its own list instead, and Standard is the default (`skills/worldbuilder-ainime-export/expression-standard.md`); a world built from cards always has the Standard list (`scripts/build_world.py`) |
 
 ## Location fields
 
@@ -163,9 +163,9 @@ exported as `loreEntries[]` (see Lore fields above).
 | `stage.mode` | Constructed | Standard 13 in `skills/worldbuilder-ainime-export/standards.md` |
 | `stage.spriteFraming` | Constructed | Standard 13 in `skills/worldbuilder-ainime-export/standards.md` |
 | `stage.spriteShape` | Constructed | Standard 13 in `skills/worldbuilder-ainime-export/standards.md` |
-| `stage.vnReferenceFraming` | Constructed | written only by the builder of full-body worlds (`scripts/fullbody_build.py`) |
-| `stage.phone.spriteFraming` | Constructed | written only by the builder of full-body worlds (`scripts/fullbody_build.py`) |
-| `stage.characters.<name>.scale` | Constructed | written only by the builder of full-body worlds (`scripts/fullbody_build.py`), from the character's `scale` record in the art settings |
+| `stage.vnReferenceFraming` | Constructed | the builder of full-body worlds (`scripts/fullbody_build.py`) generates it; another world may set it in its `authored.json` |
+| `stage.phone.spriteFraming` | Constructed | the builder of full-body worlds (`scripts/fullbody_build.py`) generates it; another world may set it in its `authored.json` |
+| `stage.characters.<name>.scale` | Constructed | the builder of full-body worlds (`scripts/fullbody_build.py`) generates it, from the character's `scale` record in the art settings; another world may set it in its `authored.json` |
 
 ## Music fields
 

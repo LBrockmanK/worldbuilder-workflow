@@ -136,7 +136,7 @@ Set `recurrence: "yearly"` for annual events (festivals, observances), `"weekly"
 | `calendarConfig.daysOfWeek` | Days of Week | string[ ] | `worldbuilder-world-foundation` → `project/foundation.md` |
 | `calendarConfig.daySegments` | Day Segments | string[ ] | `worldbuilder-world-foundation` → `project/foundation.md` |
 | `calendarConfig.eraReminder` | Era | string | `worldbuilder-world-foundation` → `foundation.md` |
-| `calendarConfig.weatherPools` | Weather Pools | object | `worldbuilder-calendar` → `notes/` (event notes) |
+| `calendarConfig.weatherPools` | Weather Pools | object | `worldbuilder-world-foundation` → `project/foundation.md` and the world's setting |
 | `storyTriggers` | Events / Recurring Events | StoryTrigger[ ] | `worldbuilder-calendar` → `notes/` (event notes) |
 | `eventCalendarSummary` | Event Calendar Summary | string | `worldbuilder-calendar` → `notes/` (event notes) |
 | `calendarConfig.startingYear`, `calendarConfig.baseYear` | Starting Year | integer | Builder choice; a fresh world carries `baseYear` only, and whether `startingYear` is still read is unverified |
@@ -557,13 +557,13 @@ All entity notes (character, location, faction, event, concept, story) sit in th
 project/foundation.md  → settingSummary, genre, inspirations, tonalInspirations,
                          keyTropesAndThemes, communityDescription, introText,
                          initialStoryArc, calendarConfig.eraReminder,
-                         calendarConfig.seasons/daysPerSeason/daysOfWeek/daySegments
+                         calendarConfig.seasons/daysPerSeason/daysOfWeek/daySegments,
+                         calendarConfig.weatherPools (with the world's setting)
                          [art style reference → artStyle.* prompts]
 
 notes/ (concept)       → loreEntries[]
 
-notes/ (event)         → calendarConfig.weatherPools, storyTriggers[] (events),
-                         eventCalendarSummary
+notes/ (event)         → storyTriggers[] (events), eventCalendarSummary
 
 project/direction.md   → arcManagerGuidance
 notes/ (story, intention scope)

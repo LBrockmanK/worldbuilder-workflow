@@ -430,8 +430,10 @@ def check_recurring_rule(skill, reference):
     found = [l for l in reference.splitlines() if l.startswith('| `recurring` |')]
     assert len(found) == 1, found
     for text in (flat(skill), found[0]):
-        assert 'always writes' in text, 'the key is not always written'
-        assert 'as true for `yearly` and false for every other recurrence' in text
+        rule = [s for s in re.split(r'(?<=\.)\s+', text) if 'as true for `yearly`' in s]
+        assert len(rule) == 1, 'expected one recurrence sentence, found %d' % len(rule)
+        assert 'always writes' in rule[0], 'the key is not always written'
+        assert 'as true for `yearly` and false for every other recurrence' in rule[0]
         assert 'false or out' not in text
 
 
@@ -463,7 +465,10 @@ class TriggerExamples(unittest.TestCase):
         for copy in ((changed(skill, 'as true for `yearly` and false for every other recurrence',
                               'as true for `yearly` and leaves it false or out for every other recurrence'), reference),
                      (skill, changed(reference, line, changed(line, 'and false for every other recurrence',
-                                                              'and leaves it false or out')))):
+                                                              'and leaves it false or out'))),
+                     (changed(skill, 'The export always writes `recurring`',
+                              'The export optionally writes `recurring`'), reference),
+                     (skill, changed(reference, line, changed(line, 'always writes', 'optionally writes')))):
             with self.assertRaises(AssertionError):
                 check_recurring_rule(*copy)
 
@@ -510,6 +515,8 @@ def check_trigger_limit(procedure):
     assert len(lines) == 2, lines
     for line in lines:
         assert "three years of calendar length, unless the world's settings file" in line, line
+    lore = demanding_line(procedure, LORE, ['`availableFromDay` is set'])
+    assert "at most the world's own limit: three years" in lore, lore
 
 
 def check_character_ref(skill, reference):
@@ -517,7 +524,9 @@ def check_character_ref(skill, reference):
     note = paragraph(moods, '**`characterRef`**')
     assert "character's `name`" in note
     assert 'UUID of the character entry' not in note
-    for value in re.findall(r'"characterRef": "([^"]*)"', reference):
+    values = re.findall(r'"characterRef"\s*:\s*"([^"]*)"', reference)
+    assert values, 'no characterRef example'
+    for value in values:
         assert 'uuid' not in value and not UUID_SHAPE.search(value), value
     assert "`characterRef` to the character's name" in flat(section(skill, '## Moods'))
 
@@ -555,6 +564,10 @@ class TextAgreement(unittest.TestCase):
         shaped = changed(reference, '"characterRef": "Reina"',
                          '"characterRef": "3f2b9c1e-8a4d-4e7b-9c21-5d0e6f7a8b90"')
         self.assert_fails(check_character_ref, skill, shaped)
+        compact = changed(reference, '"characterRef": "Reina"',
+                          '"characterRef":"3f2b9c1e-8a4d-4e7b-9c21-5d0e6f7a8b90"')
+        self.assert_fails(check_character_ref, skill,
+                          compact + '\n```json\n{"characterRef": "Reina"}\n```\n')
 
     def test_a_trigger_may_not_introduce_a_character_early(self):
         skill, procedure = skill_text(), procedure_text()
@@ -576,7 +589,8 @@ class TextAgreement(unittest.TestCase):
     def test_the_trigger_day_limit_is_three_years(self):
         procedure = procedure_text()
         check_trigger_limit(procedure)
-        for opening in ('- [ ] Every non-recurring trigger has', '- A non-recurring `triggerOnDay` greater'):
+        for opening in ('- [ ] Every non-recurring trigger has', '- A non-recurring `triggerOnDay` greater',
+                        '- [ ] `availableFromDay` is set'):
             line = [l for l in procedure.splitlines() if l.startswith(opening)][0]
             old = changed(line, 'three years of calendar length', 'two years of calendar length')
             self.assert_fails(check_trigger_limit, changed(procedure, line, old))
@@ -678,15 +692,17 @@ def check_trigger_day_sentence(skill):
 def check_keyword_scope(procedure):
     text = paragraph(section(procedure, '## 3. Can-this-ever-fire detection'), '**Lore entry keyword analysis.**')
     assert 'whole world file' in text and 'outside the lore entries' in text
-    assert 'in the other lore entries' in text, 'a keyword of another entry cannot be told from a dead one'
-    assert "Neither part counts the entry's own keyword list" in text
+    assert 'in the content of the other lore entries' in text, \
+        'a keyword of another entry cannot be told from a dead one'
+    assert "Neither part counts a keyword list, the entry's own or another entry's" in text
     assert '`' not in text, 'the scope sentence lists fields'
 
 
 def check_background_without_pictures(procedure):
     line = demanding_line(procedure, ART, ['passes the background check in standard 9'])
     assert 'ships no location pictures' in line, line
-    assert 'no packaged picture' in line and 'approves the test sheet by itself' in line, line
+    assert 'no packaged picture' in line, line
+    assert "so the world's owner approves the test sheet by itself" in line, line
 
 
 def check_required_claim(skill):
@@ -694,11 +710,25 @@ def check_required_claim(skill):
     assert 'except for the list `characters[]`, which no gate demands' in text
 
 
-def check_weather_source(skill):
+def from_the_foundation(passage):
+    assert 'project/foundation.md' in passage and "the world's setting" in passage, passage
+    assert 'event notes' not in passage, passage
+
+
+def check_weather_source(skill, reference):
     weather = row(skill, 'calendarConfig.weatherPools')
     assert weather['names'] == ['calendarConfig.weatherPools'], weather['line']
-    assert 'project/foundation.md' in weather['source'] and 'event notes' not in weather['source'], weather['line']
+    from_the_foundation(weather['source'])
     assert 'event notes' in row(skill, 'eventCalendarSummary')['source']
+    from_the_foundation(paragraph(section(skill, '## Calendar Configuration'), '**`calendarConfig.weatherPools`**'))
+    tab = [l for l in section(reference, '## Calendar Tab').splitlines()
+           if l.startswith('| `calendarConfig.weatherPools` |')]
+    assert len(tab) == 1, tab
+    from_the_foundation(tab[0])
+    groups = re.split(r'\n\s*\n', section(reference, '## Phase → Field Mapping'))
+    mapped = [g.strip().lstrip('`').strip() for g in groups if 'calendarConfig.weatherPools' in g]
+    assert len(mapped) == 1 and mapped[0].startswith('project/foundation.md'), mapped
+    assert "the world's setting" in mapped[0], mapped[0]
 
 
 def check_set_appearance(skill):
@@ -721,6 +751,8 @@ class OtherPassages(unittest.TestCase):
                           changed(procedure, line,
                                   '- [ ] `artStyle.background` passes the background check in standard 9 in '
                                   '`standards.md`.'))
+        self.assert_fails(check_background_without_pictures,
+                          changed(procedure, line, changed(line, "the world's owner", 'the exporter')))
 
     def test_the_required_claim_names_its_exception(self):
         skill = skill_text()
@@ -729,11 +761,21 @@ class OtherPassages(unittest.TestCase):
                           changed(skill, ', except for the list `characters[]`, which no gate demands', ''))
 
     def test_the_weather_pools_come_from_the_foundation_document(self):
-        skill = skill_text()
-        check_weather_source(skill)
+        skill, reference = skill_text(), reference_text()
+        check_weather_source(skill, reference)
         lines = [row(skill, n)['line'] for n in ('calendarConfig.weatherPools', 'eventCalendarSummary')]
         old = '| event notes in `notes/` | `calendarConfig.weatherPools`, `eventCalendarSummary` | **req** |'
-        self.assert_fails(check_weather_source, changed(skill, '\n'.join(lines), old))
+        self.assert_fails(check_weather_source, changed(skill, '\n'.join(lines), old), reference)
+        self.assert_fails(check_weather_source,
+                          changed(skill, "Derive from `project/foundation.md` and the world's setting",
+                                  'Derive from the event notes'), reference)
+        tab = [l for l in reference.splitlines() if l.startswith('| `calendarConfig.weatherPools` |')][0]
+        self.assert_fails(check_weather_source, skill, changed(
+            reference, tab, '| `calendarConfig.weatherPools` | Weather Pools | object | `worldbuilder-calendar` → '
+                            '`notes/` (event notes) |'))
+        event_line = [l for l in reference.splitlines() if l.startswith('notes/ (event) ')][0]
+        in_events = changed(reference, event_line, 'notes/ (event)         → calendarConfig.weatherPools,')
+        self.assert_fails(check_weather_source, skill, in_events)
 
     def test_a_sets_appearance_need_not_equal_the_characters(self):
         skill = skill_text()
@@ -917,7 +959,8 @@ def check_map_values(text):
     appearance = map_row(text, 'characters[].appearance')
     assert 'verbatim' in appearance['source'] and 'condensed' not in appearance['source'], appearance['line']
     expressions = map_row(text, 'availableExpressions')['source']
-    for words in ('expression tier', 'own list', 'Standard is the default', 'expression-standard.md'):
+    for words in ('expression tier', 'own list', 'Standard is the default', 'expression-standard.md',
+                  'a world built from cards always has the Standard list'):
         assert words in expressions, (words, expressions)
     assert 'is not produced by the export' not in flat(text)
     assert 'exported as `loreEntries[]`' in flat(section(text, '## Location fields'))
@@ -955,6 +998,13 @@ class ReliabilityMap(unittest.TestCase):
         self.assertEqual(written - tabled, {leaf for leaf in BUILDER_LEAVES if leaf.startswith('stage.')})
         self.assertIn('"expressionPrompts": dict(prompts)', read('scripts', 'fullbody_build.py'))
         text = map_text()
+        # A full-body world's stage is generated and an authored one refused; another world may author these keys.
+        for leaf in BUILDER_LEAVES:
+            if leaf.startswith('stage.'):
+                source = map_row(text, leaf)['source']
+                self.assertIn('the builder of full-body worlds (`scripts/fullbody_build.py`) generates it', source)
+                self.assertIn('another world may set it in its `authored.json`', source)
+                self.assertNotIn('only', source)
         for leaf in BUILDER_LEAVES:
             r = map_row(text, leaf)
             self.assertEqual(r['category'], 'Constructed', r['line'])
@@ -1015,6 +1065,9 @@ class ReliabilityMap(unittest.TestCase):
         expressions = map_row(text, 'availableExpressions')['line']
         self.assert_fails(check_map_values, changed(
             text, expressions, '| `availableExpressions` | Structural | `project/foundation.md` expression tier |'))
+        self.assert_fails(check_map_values, changed(
+            text, expressions, changed(expressions, 'a world built from cards always has the Standard list',
+                                       'a world built from cards may replace it')))
         appearance = map_row(text, 'characters[].appearance')['line']
         self.assert_fails(check_map_values,
                           changed(text, appearance, appearance.replace('verbatim', 'verbatim or lightly condensed')))

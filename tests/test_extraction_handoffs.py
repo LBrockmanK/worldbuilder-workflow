@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from test_check_sheets import BARE_SHEET, EXTRACTION, RULES, SHEET, sized
 from test_export_field_agreement import changed, flat, paragraph, read, section
@@ -87,12 +88,14 @@ def check_card_writer(standard):
     assert not missing, missing
     places = [step[0].index(words) for words in GAP_ORDER]
     assert places == sorted(places), places
-    # a row takes the batch of the heading above it
-    assert 'under a `### Sweep batch <n>` heading' in step[0]
+    # a row takes the batch of the heading above it, a launch batch as well as a sweep batch
+    assert ('under a heading that carries the kind and the number of the batch that covers its source, '
+            '`### Launch batch <n>` or `### Sweep batch <n>`') in step[0]
     assert 'add that heading again at the end of the section when another batch stands last' in step[0]
     # only a completed run lets the writer go on
     assert 'go on only when the run completes with exit code 0 and prints no FAIL line' in step[0]
-    assert 'Exit code 2 means that the run checked nothing' in step[0]
+    assert 'Exit code 2 means that the run did not finish, so it gives no result to go on with' in step[0]
+    assert 'checked nothing' not in step[0]
     assert 'A `HOLD` line is an open contradiction, which stays `OPEN` for the human' in step[0]
 
 
@@ -103,7 +106,12 @@ class CardWriter(InstructionCheck):
         for copy in (changed(standard, 'does not distil it', 'does not build it'),
                      without_sentence(standard, "First add the row to the character's extraction file"),
                      without_sentence(standard, 'Then correct the two figures'),
-                     without_sentence(standard, 'A Facts row takes the batch'),
+                     without_sentence(standard, 'So write it under a heading'),
+                     changed(standard, 'under a heading that carries the kind and the number of the batch that covers '
+                                       'its source, `### Launch batch <n>` or `### Sweep batch <n>`',
+                             'under a `### Sweep batch <n>` heading for the sweep batch that covers its source'),
+                     changed(standard, 'the run did not finish, so it gives no result to go on with',
+                             'the run checked nothing'),
                      changed(standard, 'go on only when the run completes with exit code 0 and prints no FAIL line',
                              'go on only when it prints no FAIL line'),
                      without_sentence(standard, 'Exit code 2 means'),
@@ -132,12 +140,12 @@ def command(script, *args):
 
 
 def end(process):
-    """Kill a process that still runs, and collect one that was never collected."""
-    if process.stdout.closed:
-        return
+    """Kill a process that still runs, then collect it and close its pipes."""
     if process.poll() is None:
         process.kill()
-    process.communicate()
+    process.wait()
+    for pipe in (process.stdout, process.stderr):
+        pipe.close()
 
 
 def launch(test, argv):
@@ -245,6 +253,24 @@ class RecoveredFactKeepsItsBatch(unittest.TestCase):
         self.assertIn('carries a lower-confidence mark but none of its batches is lower confidence', out)
         # and the wrong attribution passes without a mark
         code, out, err = self.run_sheet(extraction, self.unmarked)
+        self.assertEqual(code, 0, out + err)
+
+    def test_a_row_from_a_launch_batch_goes_under_a_launch_heading(self):
+        sheet = changed(SHEET, 'Ruled gaps: none\n', '')
+        row = '- 「Good night」 — Ann — says good night (source: raw/alpha/log/1.txt)'
+        sheet = changed(sheet, FACT_END, FACT_END + row + ' [F0005]\n')
+        unmarked = sized(changed(sheet, 'Facts: 4 facts; 1 lower-confidence', 'Facts: 5 facts; 1 lower-confidence'))
+        sheet = changed(sheet, ' [F0005]', ' [batch 03, lower confidence] [F0005]')
+        marked = sized(changed(sheet, 'Facts: 4 facts; 1 lower-confidence', 'Facts: 5 facts; 2 lower-confidence'))
+
+        def under(heading):
+            return changed(EXTRACTION, '## Occupations', '### %s\n\n%s\n\n## Occupations' % (heading, row))
+
+        code, out, err = self.run_sheet(under('Launch batch 03'), unmarked)
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(out.startswith('OK ann: '), out)
+        # under a sweep heading of the same number the launch fact is recorded as a sweep fact, and that passes
+        code, out, err = self.run_sheet(under('Sweep batch 03'), marked)
         self.assertEqual(code, 0, out + err)
 
 
@@ -404,19 +430,56 @@ class ParallelResults(unittest.TestCase):
                     self.assertEqual(sum('the line does not cite raw/alpha/log/4.txt' in l for l in fails), 1, out)
 
 
+SLEEPER = [sys.executable, '-c', 'import time; time.sleep(60)']
+# The same, with standard output closed first, so the pipe ends while the process still runs.
+CLOSED_STDOUT_SLEEPER = [sys.executable, '-c', 'import os, time; os.close(1); time.sleep(60)']
+
+
 class StartedProcesses(unittest.TestCase):
-    def test_a_failed_collection_leaves_no_process_running(self):
+    def owner(self):
+        """A test that never runs, whose cleanups the running test is sure to run."""
         class Runs(unittest.TestCase):
             def runTest(self):
                 pass
 
         owner = Runs()
-        sleeper = [sys.executable, '-c', 'import time; time.sleep(60)']
-        running = [launch(owner, sleeper) for _ in range(2)]
+        self.addCleanup(owner.doCleanups)
+        return owner
+
+    def test_a_failed_collection_leaves_no_process_running(self):
+        owner = self.owner()
+        running = [launch(owner, SLEEPER) for _ in range(2)]
         with self.assertRaises(subprocess.TimeoutExpired):
             finish(running[0], timeout=0.2)
         owner.doCleanups()
         self.assertEqual([p.poll() is None for p in running], [False, False])
+
+    def test_a_process_that_closed_its_output_and_still_runs_is_ended(self):
+        owner = self.owner()
+        process = launch(owner, CLOSED_STDOUT_SLEEPER)
+        self.addCleanup(process.kill)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            finish(process, timeout=5)
+        self.assertTrue(process.stdout.closed, 'the case needs a closed pipe')
+        owner.doCleanups()
+        self.assertIsNotNone(process.poll())
+
+    def test_a_second_launch_that_fails_leaves_no_process_running(self):
+        started, real = [], launch
+        self.addCleanup(lambda: [end(p) for p in started])
+
+        def only_one(test, argv):
+            if started:
+                raise OSError('no second process')
+            started.append(real(test, argv))
+            return started[0]
+
+        result = unittest.TestResult()
+        with mock.patch.object(sys.modules[__name__], 'launch', only_one):
+            StartedProcesses('test_a_failed_collection_leaves_no_process_running').run(result)
+        self.assertEqual(len(result.errors), 1, result.failures)
+        self.assertIn('no second process', result.errors[0][1])
+        self.assertIsNotNone(started[0].poll())
 
 
 # --- an absent source -----------------------------------------------------------------------------------------

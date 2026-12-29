@@ -124,7 +124,7 @@ An existing `.sbworld` holds generated pictures (location images, character spri
 
 Run after the pre-flight check passes. It finds content that will never reach the player.
 
-**Lore entry keyword analysis.** Search for each lore entry's keywords in the whole world file, in two parts: outside the lore entries, and in the other lore entries. Neither part counts the entry's own keyword list.
+**Lore entry keyword analysis.** Search for each lore entry's keywords in the whole world file, in two parts: outside the lore entries, and in the content of the other lore entries. Neither part counts a keyword list, the entry's own or another entry's.
 
 *Will never fire (CRITICAL):*
 - Keywords that appear nowhere else in the export. If no in-world content would naturally mention the term, the player never meets it and the entry is dead content.
