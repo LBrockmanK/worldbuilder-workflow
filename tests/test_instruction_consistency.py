@@ -889,3 +889,403 @@ def test_the_creative_step_returns_invented_seeds():
 def test_a_step_that_drops_the_seed_list_is_caught():
     assert_rejected(check_step_returns_seeds, mutate(
         creative(), 'every invented Story Seed as one list', 'nothing else'))
+
+
+# -- foundation, direction, export text and repository documents ------------
+
+def foundation():
+    return skill_text('world-foundation')
+
+
+def export():
+    return skill_text('ainime-export')
+
+
+def procedure():
+    return read('skills', 'worldbuilder-ainime-export', 'export-procedure.md')
+
+
+# 01-L96: no scope question and no flag (foundation half)
+
+def check_no_intimate_question(skill):
+    assert 'intimate' not in flat(skill)
+
+
+def test_the_foundation_asks_no_intimate_question():
+    check_no_intimate_question(foundation())
+
+
+def test_a_returned_scope_question_is_caught():
+    assert_rejected(check_no_intimate_question,
+                    foundation() + '\n### Intimate-dynamics scope\n')
+
+
+# 01-L111: the export review names every blocking check
+
+def check_export_review(skill):
+    block = flat(section(skill, 'Review'))
+    for part in ('pre-flight check', 'can-this-ever-fire detection',
+                 'derived-output check', 'two-part audit'):
+        assert part in block, part
+
+
+def test_the_export_review_names_every_blocking_check():
+    check_export_review(export())
+
+
+def test_an_export_review_without_the_audit_is_caught():
+    skill = export()
+    start = skill.index('## Review\n')
+    assert_rejected(check_export_review, skill[:start] + mutate(
+        skill[start:], 'two-part audit', 'rest'))
+
+
+# 01-L118: a concept with no layer gets no day (export half)
+
+def check_lore_day_without_layer(skill, steps):
+    assert '`layer` set' not in flat(skill)
+    lore = flat(section(skill, 'Lorebook Entries'))
+    assert 'a concept with no `layer` gets no `availablefromday`' in lore
+    assert 'name each such concept in the export report' in lore
+    line = next(line for line in steps.splitlines()
+                if line.startswith('- [ ] `availableFromDay` is set'))
+    assert 'whose concept note has a `layer`' in line
+    assert 'names each such concept' in line
+
+
+def test_the_export_gives_a_concept_with_no_layer_no_day():
+    check_lore_day_without_layer(export(), procedure())
+
+
+def test_a_required_layer_at_export_is_caught():
+    assert_rejected(check_lore_day_without_layer,
+                    export() + '\nConcept notes written with `layer` set\n',
+                    procedure())
+    assert_rejected(check_lore_day_without_layer, export(), mutate(
+        procedure(), 'whose concept note has a `layer`', 'in the file'))
+
+
+# 01-L121: every section a skill calls required is in the direction structure
+
+def check_direction_structure(story, skill):
+    structure = section(story, 'Ongoing Story Direction')
+    for title in ('Quiet scenes', 'Opening arc sketch'):
+        section(structure, title)
+    complete = flat(next(line for line in skill.splitlines()
+                         if line.startswith('**Direction complete**')))
+    assert 'quiet scenes' in complete
+    assert 'opening arc sketch' in complete
+
+
+def test_the_direction_structure_holds_every_required_section():
+    check_direction_structure(skill_text('story'), foundation())
+
+
+def test_a_direction_structure_without_quiet_scenes_is_caught():
+    assert_rejected(check_direction_structure, mutate(
+        skill_text('story'), '### Quiet scenes', '### Loud scenes'),
+        foundation())
+
+
+# 01-L122: the direction document is tagged when the human confirms it
+
+def check_direction_tagged(skill):
+    assert re.search(r'`project/direction\.md`[^.]*human confirms[^.]*\. '
+                     r'|human confirms[^.]*`project/direction\.md`',
+                     flat(section(skill, 'Foundation Document')))
+    assert 'set its status tag to `complete`' in flat(skill)
+    assert 'do the same for `project/direction.md`' in flat(skill)
+
+
+def test_the_direction_document_is_tagged_complete():
+    check_direction_tagged(foundation())
+
+
+def test_an_untagged_direction_document_is_caught():
+    assert_rejected(check_direction_tagged, mutate(
+        foundation(), 'Do the same for `project/direction.md`',
+        'Leave `project/direction.md`'))
+
+
+# 01-L123: the opening arc sketch goes when the arc note is complete
+
+def check_arc_sketch(story, skill):
+    rule = flat(section(story, 'Opening arc sketch'))
+    for part in ('until the opening arc note is written',
+                 'removes the sketch', 'lists the removal',
+                 'revision step', 'written in bulk',
+                 '`../creative-step.md`, closure'):
+        assert part in rule, part
+    ready = flat(section(skill, 'Prerequisites'))
+    assert 'no sketch of the opening arc' in ready
+
+
+def test_the_opening_arc_has_one_home():
+    check_arc_sketch(skill_text('story'), export())
+
+
+def test_a_sketch_that_stays_on_one_route_is_caught():
+    assert_rejected(check_arc_sketch, mutate(
+        skill_text('story'), 'written in bulk', 'written later'), export())
+
+
+# 01-L124: every output "Foundation complete" asks for has a question
+
+# each item of the entry, and what in the Interview supplies it
+FOUNDATION_OUTPUTS = {
+    'six foundational questions': 'the six foundational questions',
+    'setting summary': 'setting summary',
+    'genre': 'genre and tone',
+    'inspirations and tonal': 'tonal inspirations',
+    'tropes': 'tropes and themes',
+    'community': 'community',
+    'world introduction': 'world introduction',
+    'opening situation': 'opening situation',
+    'locations list': 'which locations',
+    'art style': 'what art style',
+    'musical theme': 'what music',
+    'household clusters': 'household clusters',
+    'named connection': 'household clusters',
+}
+
+
+def check_every_output_is_asked(skill):
+    entry = next(line for line in skill.splitlines()
+                 if line.startswith('**Foundation complete**'))
+    asked = flat(section(skill, 'Interview'))
+    for item in entry.split(':', 1)[1].split(';'):
+        keys = [k for k in FOUNDATION_OUTPUTS if k in item.lower()]
+        assert keys, 'no question for: ' + item
+        for key in keys:
+            assert FOUNDATION_OUTPUTS[key] in asked, key
+
+
+def test_every_foundation_output_is_asked():
+    check_every_output_is_asked(foundation())
+
+
+def test_an_output_with_no_question_is_caught():
+    assert_rejected(check_every_output_is_asked, mutate(
+        foundation(), 'What music', 'What else'))
+    assert_rejected(check_every_output_is_asked, mutate(
+        foundation(), '; musical theme;', '; musical theme; a world map;'))
+
+
+# 01-L125: the Wide phase waits for a complete direction document
+
+def check_direction_comes_first(skill, story):
+    parallel = flat(section(skill, 'Parallel execution'))
+    assert ('once the foundation document and the direction document are both '
+            '`complete`') in parallel
+    assert 'once the foundation document is `complete`, concept' not in parallel
+    overview = flat(section(story, 'Overview'))
+    assert 'once the direction document is tagged `complete`' in overview
+    assert 'once the direction document exists' not in overview
+
+
+def test_the_wide_phase_waits_for_the_direction_document():
+    check_direction_comes_first(foundation(), skill_text('story'))
+
+
+def test_a_start_on_an_empty_direction_document_is_caught():
+    assert_rejected(check_direction_comes_first, foundation(), mutate(
+        skill_text('story'), 'is tagged `complete`, this', 'exists, this'))
+
+
+# 01-L126: the archetype lists apply to worlds like cozy farm games
+
+def check_archetype_scope(skill):
+    rule = flat(section(skill, 'Cast Architecture'))
+    assert 'takes after cozy farm games' in rule
+    assert 'never as a gate' in rule
+    assert 'cozy farm games' in flat(section(skill, 'Interview'))
+    cover = skill.split('Coverage check before', 1)[1].split('\n###', 1)[0]
+    always, conditional = cover.split('takes after cozy farm games', 1)
+    for part in ('romance archetype slots', 'Non-romance archetypes',
+                 'negative-track'):
+        assert part in conditional and part not in always, part
+
+
+def test_the_archetype_lists_are_not_universal():
+    check_archetype_scope(foundation())
+
+
+def test_a_universal_archetype_gate_is_caught():
+    assert_rejected(check_archetype_scope, mutate(
+        foundation(), 'Every household has at least one character assigned',
+        'All 6 romance archetype slots filled'))
+
+
+# 01-L750: the trial method file is tracked, the results are not
+
+def check_method_file_tracked(ignore, method):
+    lines = ignore.split()
+    assert 'trials/' not in lines
+    assert lines.index('trials/*') < lines.index('!trials/METHODOLOGY.md')
+    assert '.claude/research' not in method
+
+
+def test_the_method_file_is_tracked():
+    check_method_file_tracked(read('.gitignore'),
+                              read('trials', 'METHODOLOGY.md'))
+
+
+def test_an_ignored_method_file_is_caught():
+    assert_rejected(check_method_file_tracked, mutate(
+        read('.gitignore'), 'trials/*', 'trials/'),
+        read('trials', 'METHODOLOGY.md'))
+
+
+# 01-L753: sources go to the plugin's own ingestion skill
+
+def check_ingestion_pointer(*texts):
+    for text in texts:
+        low = flat(text)
+        assert 'run `scraibe:ingest`' not in low
+        assert 'run `worldbuilder-source-ingestion` first' in low
+
+
+def test_sources_go_to_the_plugins_ingestion_skill():
+    check_ingestion_pointer(read('README.md'), foundation())
+
+
+def test_a_pointer_to_the_general_ingest_is_caught():
+    assert_rejected(check_ingestion_pointer, mutate(
+        read('README.md'), 'Run `worldbuilder-source-ingestion` first',
+        'Run `scraibe:ingest` first'), foundation())
+
+
+# 01-L754: scraibe owns the listed services, the skills write the notes
+
+def check_ownership(*texts):
+    for text in texts:
+        low = flat(text)
+        assert 'document creation, frontmatter' not in low
+        assert 'scraibe owns file management.' not in low
+        assert ('frontmatter enforcement, status lifecycle, inbox, triage, '
+                'audit') in low
+        assert 'write notes directly' in low
+
+
+def test_file_ownership_is_stated_one_way():
+    check_ownership(read('README.md'), read('CLAUDE.md'), context())
+
+
+def test_scraibe_creating_the_documents_is_caught():
+    assert_rejected(check_ownership, read('README.md') + (
+        '\nScraibe owns file management — document creation, frontmatter '
+        'enforcement.\n'), read('CLAUDE.md'), context())
+
+
+# 01-L757: only the export writes field names into a world's files
+
+def check_overview_sentence(skill):
+    rule = flat(section(skill, 'Overview'))
+    assert "writes ainime-games field names into a world's files" in rule
+    assert 'knows ainime-games field names' not in rule
+
+
+def test_only_the_export_writes_field_names():
+    check_overview_sentence(export())
+
+
+def test_an_export_that_alone_knows_field_names_is_caught():
+    assert_rejected(check_overview_sentence, mutate(
+        export(), "writes ainime-games field names into a world's files",
+        'knows ainime-games field names'))
+
+
+# 01-L761: the export asks for the tag on every note type it reads
+
+def source_cells(skill):
+    table = section(skill, 'Field Map')
+    cells = [line.split('|')[1].strip() for line in table.splitlines()
+             if line.startswith('|')]
+    return cells[2:]
+
+
+def check_tag_prerequisite(skill):
+    ready = flat(section(skill, 'Prerequisites'))
+    line = re.search(r'every note in `notes/` of a type the field map names as '
+                     r'a source \(([^)]*)\)', ready)
+    assert line, 'no tag prerequisite'
+    for cell in source_cells(skill):
+        for name in ('character', 'concept', 'event', 'location', 'story',
+                     'faction'):
+            if re.search(name + r'( arc)? notes', cell):
+                assert name in line.group(1), name
+    assert 'the critic reads the note first' in ready
+
+
+def test_the_export_asks_for_the_tag_on_every_source():
+    check_tag_prerequisite(export())
+
+
+def test_a_note_type_exported_without_the_tag_is_caught():
+    skill = export()
+    start = skill.index('## Prerequisites')
+    assert_rejected(check_tag_prerequisite, skill[:start] + mutate(
+        skill[start:], 'concept, ', ''))
+
+
+# 01-L763: which copy a correction goes to first
+
+SOURCE_GROUPS = ('project/foundation.md', 'project/direction.md',
+                 'story arc notes', 'intention story notes', 'event notes',
+                 'concept notes', 'character notes', 'location notes',
+                 'builder-specified', 'standard 13')
+
+
+def check_which_copy(skill):
+    # not `section`: a comment in the code block reads as a heading there
+    updating = skill.split('## Updating an Existing Export', 1)[1]
+    updating = updating.split('\n## ', 1)[0]
+    assert 'every edit is made to it' not in flat(updating)
+    assert 'is the source of truth' not in flat(updating)
+    rule = section(updating, 'Which copy counts')
+    covered = flat(' '.join(line.split('|')[1] for line in rule.splitlines()
+                            if line.startswith('|')))
+    for cell in source_cells(skill):
+        groups = [g for g in SOURCE_GROUPS if g in cell.replace('`', '')]
+        assert groups, cell
+        for group in groups:
+            assert group in covered.replace('`', ''), group
+    body = flat(rule)
+    for part in ('initialstoryarc', 'dailyplannerdirective',
+                 'written only for the platform', '`--apply-all`',
+                 'has a daily directive section', 'when it has none',
+                 'made only for the platform'):
+        assert part in body, part
+
+
+def test_the_export_says_which_copy_counts():
+    check_which_copy(export())
+
+
+def test_one_source_of_truth_for_every_edit_is_caught():
+    skill = export()
+    assert_rejected(check_which_copy, mutate(
+        skill, '### Which copy counts',
+        'Every edit is made to it.\n\n### Which copy counts'))
+    start = skill.index('### Which copy counts')
+    assert_rejected(check_which_copy, skill[:start] + mutate(
+        skill[start:], '| concept notes', '| lore'))
+    assert_rejected(check_which_copy, skill[:start] + mutate(
+        skill[start:], '`--apply-all`', 'it'))
+
+
+# 01-L764: an inspiration title is plain text unless a page or note exists
+
+def check_title_links(skill):
+    rule = flat(section(skill, 'Sections'))
+    assert 'a title stays plain text' in rule
+    assert 'only where a note or a web page for it exists' in rule
+
+
+def test_an_inspiration_title_is_linked_only_where_a_page_exists():
+    check_title_links(foundation())
+
+
+def test_a_lost_link_rule_is_caught():
+    assert_rejected(check_title_links, mutate(
+        foundation(), 'A title stays plain text', 'A title is a link'))

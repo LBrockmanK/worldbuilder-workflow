@@ -83,7 +83,7 @@ The built archive and its record stay out of git: the release command writes the
 - [ ] Every major location has a concept note and a lore entry. The Background NPC guidelines entry is present.
 - [ ] Every lore entry has non-empty `content`, and every entry that fires by keyword (neither `alwaysOn` nor `dice`) has at least one keyword.
 - [ ] `enabled` is explicitly set on every entry.
-- [ ] `availableFromDay` is set on every entry per layer and is at most the world's own limit: three years of calendar length, unless the world's settings file sets another.
+- [ ] `availableFromDay` is set per layer on every entry whose concept note has a `layer`, and is at most the world's own limit: three years of calendar length, unless the world's settings file sets another. An entry from a concept with no `layer` carries none, and the export report names each such concept.
 - [ ] Keywords are specific whole words. The platform matches whole words only, so every form an entry needs (singular and plural) is listed. No multi-word compound keywords that need an unlikely exact match.
 
 ### Locations

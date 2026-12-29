@@ -4,7 +4,7 @@
 
 Claude Code skills for building a game world on the [ainime-games.com](https://ainime-games.com) world builder platform. Install these skills once; run them in Claude Code to get an AI-assisted worldbuilding pipeline from blank page to finished export.
 
-**Requires the scraibe plugin.** Scraibe owns file management — document creation, frontmatter enforcement, status lifecycle, inbox, and audit. This plugin ships the worldbuilding craft skills and a type roster; without scraibe installed it does nothing.
+**Requires the scraibe plugin.** Scraibe owns file management: frontmatter enforcement, status lifecycle, inbox, triage, audit. This plugin ships the worldbuilding craft skills and a type roster. Its skills write notes directly, with the frontmatter the roster defines. Without scraibe installed it does nothing.
 
 ---
 
@@ -56,7 +56,7 @@ Run `worldbuilder-setup` once. It installs the vault chrome, creates the project
 
 ### Returning session
 
-Session flow belongs to scraibe: `scraibe:orient` briefs you on where the project stands, `scraibe:triage` processes pending work, and the craft skills fire on demand. Starting from existing material (SillyTavern cards, prior exports, notes)? Run `scraibe:ingest` first, then the craft skills work from the reference documents it produces.
+Session flow belongs to scraibe: `scraibe:orient` briefs you on where the project stands, `scraibe:triage` processes pending work, and the craft skills fire on demand. Starting from existing material (SillyTavern cards, prior exports, notes)? Run `worldbuilder-source-ingestion` first, then the craft skills work from the reference documents it produces.
 
 ---
 
