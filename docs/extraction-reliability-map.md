@@ -163,8 +163,8 @@ exported as `loreEntries[]` (see Lore fields above).
 | `stage.mode` | Constructed | Standard 13 in `skills/worldbuilder-ainime-export/standards.md` |
 | `stage.spriteFraming` | Constructed | Standard 13 in `skills/worldbuilder-ainime-export/standards.md` |
 | `stage.spriteShape` | Constructed | Standard 13 in `skills/worldbuilder-ainime-export/standards.md` |
-| `stage.vnReferenceFraming` | Constructed | the builder of full-body worlds (`scripts/fullbody_build.py`) generates it; another world may set it in its `authored.json` |
-| `stage.phone.spriteFraming` | Constructed | the builder of full-body worlds (`scripts/fullbody_build.py`) generates it; another world may set it in its `authored.json` |
+| `stage.vnReferenceFraming` | Constructed | the builder of full-body worlds (`scripts/fullbody_build.py`) writes `full` by default, or the value that `fullbody.stage.vnReferenceFraming` in the art settings gives; another world may set it in its `authored.json` |
+| `stage.phone.spriteFraming` | Constructed | the builder of full-body worlds (`scripts/fullbody_build.py`) writes `full` by default; a `fullbody.stage.phone` in the art settings replaces the whole `phone` default, and the key then comes from that value and is absent when it holds none; another world may set it in its `authored.json` |
 | `stage.characters.<name>.scale` | Constructed | the builder of full-body worlds (`scripts/fullbody_build.py`) generates it, from the character's `scale` record in the art settings; another world may set it in its `authored.json` |
 
 ## Music fields

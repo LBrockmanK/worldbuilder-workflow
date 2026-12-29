@@ -531,6 +531,13 @@ def check_character_ref(skill, reference):
     assert "`characterRef` to the character's name" in flat(section(skill, '## Moods'))
 
 
+def with_character_ref(reference, spelled):
+    """A copy of the reference with its example `characterRef`, however it is spaced, replaced by `spelled`."""
+    copy, count = re.subn(r'"characterRef"\s*:\s*"Reina"', lambda _: spelled, reference, count=1)
+    assert count == 1, 'no characterRef example to change'
+    return copy
+
+
 class TextAgreement(unittest.TestCase):
     def assert_fails(self, check, *args):
         with self.assertRaises(AssertionError):
@@ -561,13 +568,21 @@ class TextAgreement(unittest.TestCase):
         old = changed(reference, "**`characterRef`** — The character's `name`",
                       '**`characterRef`** — UUID of the character entry')
         self.assert_fails(check_character_ref, skill, old)
-        shaped = changed(reference, '"characterRef": "Reina"',
-                         '"characterRef": "3f2b9c1e-8a4d-4e7b-9c21-5d0e6f7a8b90"')
+        shaped = with_character_ref(reference, '"characterRef": "3f2b9c1e-8a4d-4e7b-9c21-5d0e6f7a8b90"')
         self.assert_fails(check_character_ref, skill, shaped)
-        compact = changed(reference, '"characterRef": "Reina"',
-                          '"characterRef":"3f2b9c1e-8a4d-4e7b-9c21-5d0e6f7a8b90"')
+        compact = with_character_ref(reference, '"characterRef":"3f2b9c1e-8a4d-4e7b-9c21-5d0e6f7a8b90"')
         self.assert_fails(check_character_ref, skill,
                           compact + '\n```json\n{"characterRef": "Reina"}\n```\n')
+
+    def test_the_character_ref_example_may_be_spaced_any_way(self):
+        skill, reference = skill_text(), reference_text()
+        uuid = '3f2b9c1e-8a4d-4e7b-9c21-5d0e6f7a8b90'
+        for spelled in ('"characterRef":"Reina"', '"characterRef" :\n    "Reina"'):
+            with self.subTest(spelled):
+                respelled = with_character_ref(reference, spelled)
+                check_character_ref(skill, respelled)
+                self.assert_fails(check_character_ref, skill,
+                                  with_character_ref(respelled, spelled.replace('Reina', uuid)))
 
     def test_a_trigger_may_not_introduce_a_character_early(self):
         skill, procedure = skill_text(), procedure_text()
@@ -816,6 +831,10 @@ class OtherPassages(unittest.TestCase):
         outside_only = ('**Lore entry keyword analysis.** Search for each lore entry\'s keywords in the whole world '
                         'file, outside the lore entries themselves.')
         self.assert_fails(check_keyword_scope, changed(procedure, now, outside_only))
+        own_list_only = changed(procedure, "Neither part counts a keyword list, the entry's own or another entry's",
+                                "Neither part counts the entry's own keyword list")
+        self.assertIn('in the content of the other lore entries', flat(own_list_only))
+        self.assert_fails(check_keyword_scope, own_list_only)
 
 
 # --- the reliability map --------------------------------------------------------------------------------------
@@ -976,6 +995,30 @@ def check_stage_keys(skill, reference, text):
         map_row(text, key)
 
 
+# A full-body world's stage is generated and an authored one refused; another world may author these keys.
+STAGE_BUILDER = 'the builder of full-body worlds (`scripts/fullbody_build.py`)'
+STAGE_AUTHORED = 'another world may set it in its `authored.json`'
+STAGE_SOURCES = {
+    'stage.vnReferenceFraming': (
+        'writes `full` by default',
+        'or the value that `fullbody.stage.vnReferenceFraming` in the art settings gives'),
+    'stage.phone.spriteFraming': (
+        'writes `full` by default',
+        'a `fullbody.stage.phone` in the art settings replaces the whole `phone` default',
+        'the key then comes from that value and is absent when it holds none'),
+    'stage.characters.<name>.scale': (
+        'generates it', "from the character's `scale` record in the art settings"),
+}
+
+
+def check_stage_sources(text):
+    for leaf, phrases in STAGE_SOURCES.items():
+        source = map_row(text, leaf)['source']
+        for words in (STAGE_BUILDER, STAGE_AUTHORED) + phrases:
+            assert words in source, (leaf, words, source)
+        assert 'only' not in source, source
+
+
 class ReliabilityMap(unittest.TestCase):
     def assert_fails(self, check, *args):
         with self.assertRaises(AssertionError):
@@ -998,19 +1041,41 @@ class ReliabilityMap(unittest.TestCase):
         self.assertEqual(written - tabled, {leaf for leaf in BUILDER_LEAVES if leaf.startswith('stage.')})
         self.assertIn('"expressionPrompts": dict(prompts)', read('scripts', 'fullbody_build.py'))
         text = map_text()
-        # A full-body world's stage is generated and an authored one refused; another world may author these keys.
-        for leaf in BUILDER_LEAVES:
-            if leaf.startswith('stage.'):
-                source = map_row(text, leaf)['source']
-                self.assertIn('the builder of full-body worlds (`scripts/fullbody_build.py`) generates it', source)
-                self.assertIn('another world may set it in its `authored.json`', source)
-                self.assertNotIn('only', source)
+        check_stage_sources(text)
         for leaf in BUILDER_LEAVES:
             r = map_row(text, leaf)
             self.assertEqual(r['category'], 'Constructed', r['line'])
             self.assertIn('scripts/fullbody_build.py', r['source'])
             with self.assertRaises(AssertionError, msg=leaf):
                 check_map_coverage(skill_text(), changed(text, r['line'] + '\n', ''))
+
+    def test_the_art_settings_override_the_stage_defaults_as_the_rows_say(self):
+        default = fullbody_build.stage_for({}, [])
+        self.assertEqual((default['vnReferenceFraming'], default['phone']), ('full', {'spriteFraming': 'full'}))
+        given = fullbody_build.stage_for(
+            {'fullbody': {'stage': {'vnReferenceFraming': 'thigh', 'phone': {}}}}, [])
+        self.assertEqual((given['vnReferenceFraming'], given['phone']), ('thigh', {}))
+
+    def test_a_copy_with_a_former_stage_source_fails(self):
+        text = map_text()
+        former = 'written only by the builder of full-body worlds (`scripts/fullbody_build.py`)'
+        for leaf, source in (
+                ('stage.vnReferenceFraming', former),
+                ('stage.phone.spriteFraming', former),
+                ('stage.characters.<name>.scale',
+                 former + ", from the character's `scale` record in the art settings")):
+            line = map_row(text, leaf)['line']
+            now = map_row(text, leaf)['source']
+            copies = {
+                'the former wording': source,
+                'no authored world': changed(now, '; ' + STAGE_AUTHORED, ''),
+                'exclusive as well': now + '; it is written only by the builder',
+            }
+            for name, wrong in copies.items():
+                copy = changed(text, line, '| `%s` | Constructed | %s |' % (leaf, wrong))
+                check_map_coverage(skill_text(), copy)  # the row is still there: only its source is wrong
+                with self.subTest(leaf + ': ' + name):
+                    self.assert_fails(check_stage_sources, copy)
 
     def test_each_mood_leaf_has_its_category_and_source(self):
         check_mood_leaves(skill_text(), reference_text(), map_text())
