@@ -229,5 +229,333 @@ class DailyDirectiveTests(unittest.TestCase):
         self.assertIn('world.json: None', out)
 
 
+class _Project(unittest.TestCase):
+    """A synthetic project in a temporary folder, with helpers that compare bytes."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        self.project = os.path.join(self.root, 'project')
+        self.exports = os.path.join(self.root, 'exports', 'ainime')
+        os.makedirs(self.project)
+        os.makedirs(self.exports)
+        self.world_path = os.path.join(self.exports, 'world.json')
+        self.foundation = os.path.join(self.project, 'foundation.md')
+        self.direction = os.path.join(self.project, 'direction.md')
+        self.write(self.foundation, FOUNDATION)
+        self.world({'settingSummary': 'A new summary of the world.',
+                    'communityDescription': 'A new community blurb.'})
+
+    def write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(text)
+
+    def read(self, path=None):
+        with open(path or self.world_path, 'rb') as f:
+            return f.read()
+
+    def world(self, value, path=None):
+        self.write(path or self.world_path, json.dumps(value, indent=2))
+
+    def value(self):
+        return json.loads(self.read())
+
+    def run_diff(self, *args):
+        return subprocess.run([sys.executable, SCRIPT, self.root, *args],
+                              capture_output=True, text=True)
+
+    def ok(self, *args):
+        r = self.run_diff(*args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def refused(self, names, *args):
+        before = self.read()
+        r = self.run_diff(*args)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertNotIn('Traceback', r.stderr)
+        for name in names:
+            self.assertIn(name, r.stderr)
+        self.assertEqual(self.read(), before)
+        return r
+
+    def load_module(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('export_diff', SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+
+class ListChangeTests(_Project):
+
+    def lists(self, old, new):
+        self.write(self.foundation, '# F\n\n## Inspirations\n\n'
+                   + ''.join(f'- {x}\n' for x in new))
+        self.world({'inspirations': old})
+
+    def assert_shown_and_applied(self, old, new):
+        self.lists(old, new)
+        self.assertIn('-- inspirations --', self.ok())
+        self.ok('--apply', 'inspirations')
+        self.assertEqual(self.value()['inspirations'], new)
+        self.assertIn('No differences', self.ok())
+
+    def test_a_reordered_list_is_a_difference(self):
+        self.assert_shown_and_applied(['Alder', 'Birch'], ['Birch', 'Alder'])
+
+    def test_a_lost_repeat_is_a_difference(self):
+        self.assert_shown_and_applied(['Alder', 'Alder', 'Birch'], ['Alder', 'Birch'])
+
+    def test_a_new_repeat_is_a_difference(self):
+        self.assert_shown_and_applied(['Alder', 'Birch'], ['Alder', 'Alder', 'Birch'])
+
+    def test_control_equal_lists_give_no_difference(self):
+        self.lists(['Alder', 'Birch'], ['Alder', 'Birch'])
+        self.assertIn('No differences', self.ok())
+
+    def test_control_an_added_item_is_shown(self):
+        self.lists(['Alder'], ['Alder', 'Birch'])
+        self.assertIn('+ Birch', self.ok())
+
+
+class ProjectFolderTests(_Project):
+
+    def nest(self, name):
+        self.write(os.path.join(self.root, name, 'project', 'foundation.md'), FOUNDATION)
+
+    def setUp(self):
+        super().setUp()
+        os.remove(self.foundation)
+        os.rmdir(self.project)
+        self.world({'settingSummary': 'old'})
+
+    def test_two_nested_projects_are_refused(self):
+        self.nest('alpha')
+        self.nest('beta')
+        self.refused(['alpha', 'beta'], '--apply', 'settingSummary')
+
+    def test_a_nested_project_with_its_own_world_file_is_refused(self):
+        self.nest('alpha')
+        own = os.path.join(self.root, 'alpha', 'exports', 'ainime', 'world.json')
+        self.world({'settingSummary': 'own'}, own)
+        before = self.read(own)
+        self.refused(['alpha'], '--apply', 'settingSummary')
+        self.assertEqual(self.read(own), before)
+
+    def test_the_pair_is_printed(self):
+        self.nest('alpha')
+        out = self.ok()
+        line = [x for x in out.splitlines() if 'alpha' in x and self.world_path in x]
+        self.assertEqual(len(line), 1, out)
+
+
+class DirectionDocumentTests(_Project):
+
+    def setUp(self):
+        super().setUp()
+        self.world({'settingSummary': 'A new summary of the world.',
+                    'communityDescription': 'A new community blurb.',
+                    'arcManagerGuidance': 'Hand written.'})
+
+    def guidance(self):
+        self.ok('--apply', 'arcManagerGuidance')
+        return self.value()['arcManagerGuidance']
+
+    def assert_no_text(self):
+        before = self.read()
+        out = self.ok('--apply-all')
+        self.assertIn('clear', out)
+        self.assertIn('Skipping arcManagerGuidance', out)
+        self.assertEqual(self.read(), before)
+
+    def test_control_a_missing_document_is_not_compared(self):
+        before = self.read()
+        self.ok('--apply-all')
+        self.assertEqual(self.read(), before)
+
+    def test_control_plain_text_is_the_candidate_as_it_is(self):
+        self.write(self.direction, 'Slow burn.\n\nNo sudden turns.\n')
+        self.assertEqual(self.guidance(), 'Slow burn.\n\nNo sudden turns.')
+
+    def test_a_missing_document_is_said_in_one_line(self):
+        out = self.ok()
+        self.assertEqual(len([x for x in out.splitlines() if 'direction.md' in x]), 1, out)
+
+    def test_an_emptied_document_clears_only_by_name(self):
+        for text in ('', '\n \n\n'):
+            self.write(self.direction, text)
+            self.assert_no_text()
+        self.assertEqual(self.guidance(), '')
+
+    def test_a_filled_document_gives_its_body(self):
+        self.write(self.direction, '---\ntitle: World Direction\n---\n\n# World Direction\n\nSlow burn.\n')
+        self.assertEqual(self.guidance(), 'Slow burn.')
+        self.assertIn('No differences', self.ok())
+
+    def test_a_block_that_never_closes_is_refused(self):
+        self.write(self.direction, '---\ntitle: X\n\nSlow burn.\n')
+        self.refused(['direction.md'], '--apply-all')
+
+    def test_a_changed_heading_is_kept(self):
+        front = '---\ntitle: World Direction\n---\n\n'
+        self.write(self.direction, front + '# Tone rules\n\nSlow burn.\n')
+        self.assertEqual(self.guidance(), '# Tone rules\n\nSlow burn.')
+        self.world({'arcManagerGuidance': 'Hand written.'})
+        self.write(self.foundation, '# F\n')
+        self.write(self.direction, front + '# Tone rules\n')
+        self.assert_no_text()
+
+    def test_a_heading_without_frontmatter_is_kept(self):
+        self.write(self.direction, '# World Direction\n\nSlow burn.\n')
+        self.assertEqual(self.guidance(), '# World Direction\n\nSlow burn.')
+        self.world({'arcManagerGuidance': 'Hand written.'})
+        self.write(self.foundation, '# F\n')
+        self.write(self.direction, '# World Direction\n')
+        self.assert_no_text()
+
+
+class SetupMadeDirectionTests(_Project):
+    """A direction document made by the document script, for five names."""
+
+    LONG = 'The Very Long Chronicle of the Seven Lantern Harbours and the Quiet Orchard Kingdom Beyond the Western Sea'
+    NAMES = [('Emberfall', False), ('Emberfall: Rising', False), ("North: South's", True),
+             (LONG, True), ('Ember\tfall', True)]
+
+    def make(self, name):
+        for doc in os.listdir(self.project):
+            os.remove(os.path.join(self.project, doc))
+        r = subprocess.run([sys.executable, os.path.join(ROOT, 'scripts', 'create_project_docs.py'),
+                            '--project-root', self.root, '--name', name],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.write(self.foundation, FOUNDATION)
+        with open(self.direction, encoding='utf-8') as f:
+            return f.read()
+
+    def test_a_new_document_never_replaces_guidance(self):
+        for name, _ in self.NAMES:
+            with self.subTest(name=name):
+                self.world({'settingSummary': 'A new summary of the world.',
+                            'communityDescription': 'A new community blurb.',
+                            'arcManagerGuidance': 'Hand written.'})
+                self.write(self.foundation, FOUNDATION)
+                self.make(name)
+                before = self.read()
+                out = self.ok('--apply-all')
+                self.assertIn('Skipping arcManagerGuidance', out)
+                self.assertEqual(self.read(), before)
+
+    def test_one_line_of_guidance_is_the_candidate(self):
+        for name, heading_stays in self.NAMES:
+            with self.subTest(name=name):
+                self.world({'arcManagerGuidance': 'Hand written.'})
+                self.write(self.foundation, FOUNDATION)
+                text = self.make(name)
+                if name == "North: South's":
+                    self.assertIn("title: 'North: South''s ", text)
+                self.write(self.direction, text.rstrip('\n') + '\n\nKeep it gentle.\n')
+                heading = [x for x in text.split('\n') if x.startswith('# ')][0]
+                self.ok('--apply', 'arcManagerGuidance')
+                expected = heading + '\n\nKeep it gentle.' if heading_stays else 'Keep it gentle.'
+                self.assertEqual(self.value()['arcManagerGuidance'], expected)
+
+
+class FoundationSectionTests(_Project):
+
+    def test_an_empty_section_is_a_clearing_and_not_the_next_section(self):
+        self.write(self.foundation, '# F\n\n## Setting Summary\n\n## Community\n\nA new community blurb.\n')
+        before = self.read()
+        out = self.ok('--apply-all')
+        self.assertIn('Skipping settingSummary', out)
+        self.assertEqual(self.read(), before)
+        self.ok('--apply', 'settingSummary')
+        self.assertEqual(self.value()['settingSummary'], '')
+        self.assertEqual(self.value()['communityDescription'], 'A new community blurb.')
+
+    def test_text_on_the_line_after_the_heading_is_read(self):
+        self.write(self.foundation, '# F\n\n## Setting Summary\nTight text.\n')
+        self.ok('--apply', 'settingSummary')
+        self.assertEqual(self.value()['settingSummary'], 'Tight text.')
+
+
+class WorldFileShapeTests(_Project):
+
+    def setUp(self):
+        super().setUp()
+        self.write(self.foundation, '# F\n\n## Era\n\nThe age of sail.\n\n## Community\n\nNew.\n')
+
+    def test_a_missing_parent_is_created(self):
+        self.world({})
+        self.ok('--apply', 'calendarConfig.eraReminder')
+        self.assertEqual(self.value(), {'calendarConfig': {'eraReminder': 'The age of sail.'}})
+
+    def test_control_a_present_parent_takes_the_field(self):
+        self.world({'calendarConfig': {'other': 1}})
+        self.ok('--apply', 'calendarConfig.eraReminder')
+        self.assertEqual(self.value()['calendarConfig'], {'other': 1, 'eraReminder': 'The age of sail.'})
+
+    def test_a_parent_that_is_a_text_is_refused(self):
+        self.world({'calendarConfig': 'text'})
+        self.refused(['calendarConfig'], '--apply-all')
+
+    def test_a_list_at_the_top_is_refused(self):
+        self.world([1])
+        self.refused(['world.json'], '--apply-all')
+
+    def test_a_file_that_is_not_json_is_refused(self):
+        self.write(self.world_path, '{not json')
+        self.refused(['world.json'])
+
+    def test_a_repeated_key_is_refused_in_every_run(self):
+        self.write(self.world_path, '{"characters": [{"mood": "calm", "mood": "wild"}], "communityDescription": "Old."}')
+        for args in ((), ('--apply', 'communityDescription')):
+            r = self.refused(['mood'], *args)
+            self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)
+
+
+class TwoRunTests(_Project):
+
+    def setUp(self):
+        super().setUp()
+        self.world({'settingSummary': 'old'})
+        self.lock = self.world_path + '.apply-lock'
+
+    def test_a_second_writer_is_not_overwritten(self):
+        from unittest import mock
+        mod = self.load_module()
+        real = mod.set_nested
+        other = b'{"settingSummary": "written by the second writer"}'
+        reached = []
+
+        def second_writer(*args):
+            with open(self.world_path, 'wb') as f:
+                f.write(other)
+            reached.append(True)
+            return real(*args)
+
+        with mock.patch.object(mod, 'set_nested', second_writer), \
+                mock.patch.object(mod.sys, 'argv', ['export_diff.py', self.root, '--apply', 'settingSummary']):
+            with self.assertRaises(SystemExit) as stop:
+                mod.main()
+        self.assertTrue(reached)
+        self.assertNotIn(stop.exception.code, (0, None))
+        self.assertEqual(self.read(), other)
+        self.assertEqual(os.listdir(self.exports), ['world.json'])
+
+    def test_an_existing_lock_stops_an_applying_run(self):
+        self.write(self.lock, '')
+        self.refused(['world.json.apply-lock'], '--apply', 'settingSummary')
+        self.assertTrue(os.path.exists(self.lock))
+        self.ok()
+
+    def test_control_one_run_applies_and_leaves_no_lock(self):
+        self.ok('--apply', 'settingSummary')
+        self.assertEqual(self.value()['settingSummary'], 'A new summary of the world.')
+        self.assertEqual(os.listdir(self.exports), ['world.json'])
+
+
 if __name__ == '__main__':
     unittest.main()

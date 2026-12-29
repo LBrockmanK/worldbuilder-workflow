@@ -16,9 +16,21 @@ Usage:
     python export_diff.py <project-root> --apply-all         # apply everything
 
 <project-root> is the project root that setup created: project/ sits directly
-under it.  If it does not, the script falls back to the first subdirectory
-that has a project/ folder.  It reads project/foundation.md and
-project/direction.md there, and world.json inside <project-root>/exports/ainime/.
+under it.  If it does not, the script uses the one subdirectory that has a
+project/ folder and no exports/ainime/world.json of its own; with two or more,
+or with a world file of its own, it stops.  It reads project/foundation.md and
+project/direction.md there, and world.json inside <project-root>/exports/ainime/,
+and prints the folder and world file it pairs.
+
+An empty source (a section with nothing under its heading, a direction
+document with no text) would clear the field.  Only --apply <field> does that.
+
+A run that applies takes world.json.apply-lock, which keeps two runs of this
+script apart.  A lock left by a killed run is removed by hand.  Just before
+the replace the run compares world.json with the bytes it loaded, so an edit
+saved before that comparison is kept.  A program that saves the file in the
+instant between the comparison and the replace is not seen, and its edit is
+lost.
 """
 
 import argparse
@@ -51,18 +63,42 @@ FOUNDATION_LIST_FIELDS = [
 
 # -- helpers -----------------------------------------------------------
 
-def load_world(world_path):
+class WorldError(ValueError):
+    """world.json cannot be used or written as it is."""
+
+
+def read_bytes(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def unique_keys(pairs):
+    """JSON object hook: the reader keeps only the last value of a repeated key,
+    and writing the file back would drop the others."""
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise WorldError(f"the key '{key}' stands twice in one object")
+        obj[key] = value
+    return obj
+
+
+def load_world(world_path, raw=None):
     """Read the versioned world.json.  Returns (world, eol, trailing_newline)
     so a write can keep the file's line endings and final newline."""
-    with open(world_path, "rb") as f:
-        raw = f.read()
+    if raw is None:
+        raw = read_bytes(world_path)
     eol = "\r\n" if b"\r\n" in raw else "\n"
     trailing = raw.endswith(b"\n")
-    return json.loads(raw.decode("utf-8")), eol, trailing
+    world = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
+    if not isinstance(world, dict):
+        raise WorldError("the top level is not an object")
+    return world, eol, trailing
 
 
-def save_world(world_path, world, eol, trailing):
-    """Write world.json with the layout the file had (2-space indent)."""
+def save_world(world_path, world, eol, trailing, loaded=None):
+    """Write world.json with the layout the file had (2-space indent).  With
+    loaded (the bytes first read), replace nothing if the file has changed."""
     text = json.dumps(world, indent=2, ensure_ascii=False)
     if trailing:
         text += "\n"
@@ -75,6 +111,13 @@ def save_world(world_path, world, eol, trailing):
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
+        if loaded is not None:
+            try:
+                current = read_bytes(world_path)
+            except FileNotFoundError:
+                current = None
+            if current != loaded:
+                raise WorldError("the file changed during the run")
         os.replace(tmp, world_path)
     except BaseException:
         if os.path.exists(tmp):
@@ -83,10 +126,14 @@ def save_world(world_path, world, eol, trailing):
 
 
 def extract_section(content, heading):
-    """Text between a ## heading and the next ## heading or EOF."""
-    pattern = rf"^## {re.escape(heading)}\n\n(.*?)(?=\n^## |\Z)"
-    m = re.search(pattern, content, re.DOTALL | re.MULTILINE)
-    return m.group(1).strip() if m else None
+    """Text between a ## heading and the next ## heading or EOF.  None when the
+    heading is absent, empty text when nothing stands under it."""
+    m = re.search(rf"^## {re.escape(heading)}(?:\n|\Z)", content, re.MULTILINE)
+    if not m:
+        return None
+    rest = content[m.end():]
+    following = re.search(r"^## ", rest, re.MULTILINE)
+    return (rest[:following.start()] if following else rest).strip()
 
 
 def extract_list_items(content, heading):
@@ -111,7 +158,9 @@ def set_nested(obj, dotted_key, value):
     """Write a dotted key into a nested dict."""
     parts = dotted_key.split(".")
     for part in parts[:-1]:
-        obj = obj[part]
+        obj = obj.setdefault(part, {})
+        if not isinstance(obj, dict):
+            raise WorldError(f"'{part}' is not an object")
     obj[parts[-1]] = value
 
 
@@ -123,8 +172,18 @@ def field_diff(name, old, new):
     if isinstance(old, list) and isinstance(new, list):
         removed = [x for x in old if x not in new]
         added = [x for x in new if x not in old]
-        if not removed and not added:
-            return None
+        kept_old = [x for x in old if x in new]
+        kept_new = [x for x in new if x in old]
+        if kept_old != kept_new or not (removed or added):
+            # order or number of repeats changed: show both lists whole
+            return "\n".join(difflib.unified_diff(
+                [json.dumps(x, ensure_ascii=False) for x in old],
+                [json.dumps(x, ensure_ascii=False) for x in new],
+                fromfile=f"{name} (world.json order)",
+                tofile=f"{name} (source doc order)",
+                n=len(old) + len(new),
+                lineterm="",
+            ))
         lines = []
         for r in removed:
             lines.append(f"  - {r}")
@@ -143,6 +202,57 @@ def field_diff(name, old, new):
         return "\n".join(diff) if diff else None
 
     return f"  world.json: {repr(old)[:200]}\n  source:     {repr(new)[:200]}"
+
+
+def direction_candidate(content):
+    """The body of the direction document: no frontmatter, and no title line
+    that equals the title property.  Empty text when the body is empty or holds
+    one first-level heading only.  None when the frontmatter never closes."""
+    lines = content.split("\n")
+    title = None
+    if lines[0].rstrip() == "---":
+        for end in range(1, len(lines)):
+            if lines[end].rstrip() == "---":
+                break
+        else:
+            return None
+        for line in lines[1:end]:
+            if line.startswith("title:"):
+                # a one-line scan: other YAML forms do not match, so the line is kept
+                title = line[len("title:"):].strip()
+                if len(title) > 1 and title[0] == title[-1] and title[0] in "\"'":
+                    title = title[1:-1]
+        lines = lines[end + 1:]
+    while lines and not lines[0].strip():
+        del lines[0]
+    if not lines:
+        return ""
+    heading = re.match(r" {0,3}#(?:[ \t]+|$)", lines[0])
+    if heading:
+        if not any(line.strip() for line in lines[1:]):
+            return ""
+        if title is not None and lines[0][heading.end():].strip() == title:
+            del lines[0]
+            while lines and not lines[0].strip():
+                del lines[0]
+    return "\n".join(lines).rstrip()
+
+
+def find_project(root):
+    """The folder whose project/ documents belong to the root's world file."""
+    if os.path.isdir(os.path.join(root, "project")):
+        return root
+    found = [d for d in sorted(os.listdir(root))
+             if os.path.isdir(os.path.join(root, d, "project"))]
+    if not found:
+        sys.exit("No project/ folder found under the project root.")
+    if len(found) > 1:
+        sys.exit(f"ERROR several folders hold a project/ folder: {', '.join(found)}; "
+                 "give the project root itself.")
+    nested = os.path.join(root, found[0])
+    if os.path.exists(os.path.join(nested, "exports", "ainime", "world.json")):
+        sys.exit(f"ERROR {nested} has its own world file; run the script on that folder.")
+    return nested
 
 
 # -- main --------------------------------------------------------------
@@ -172,18 +282,7 @@ def main():
 
     root = args.project_root
 
-    # locate the project: project/ directly under the root (the setup
-    # skill's layout), else inside the first subdirectory that has one
-    project_dir = None
-    if os.path.isdir(os.path.join(root, "project")):
-        project_dir = root
-    else:
-        for d in sorted(os.listdir(root)):
-            if os.path.isdir(os.path.join(root, d, "project")):
-                project_dir = os.path.join(root, d)
-                break
-    if not project_dir:
-        sys.exit("No project/ folder found under the project root.")
+    project_dir = find_project(root)
 
     foundation_path = os.path.join(project_dir, "project", "foundation.md")
     direction_path = os.path.join(project_dir, "project", "direction.md")
@@ -196,14 +295,38 @@ def main():
     if not os.path.exists(world_path):
         sys.exit(f"world.json not found at {world_path}")
 
+    print(f"Project folder: {project_dir}  World file: {world_path}")
+    if not (args.apply or args.apply_all):
+        run(args, foundation_path, direction_path, world_path)
+        return
+
+    # one applying run at a time; only the lock this run created is removed
+    lock = world_path + ".apply-lock"
+    try:
+        os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+    except FileExistsError:
+        sys.exit(f"ERROR {lock} exists: another run is applying. If no run is active, "
+                 "remove the file by hand.")
+    try:
+        run(args, foundation_path, direction_path, world_path)
+    finally:
+        os.remove(lock)
+
+
+def run(args, foundation_path, direction_path, world_path):
+    """Compare the sources with the world file and apply the chosen fields."""
     # read sources
     with open(foundation_path, encoding="utf-8") as f:
         foundation = f.read()
 
     direction = None
     if os.path.exists(direction_path):
-        with open(direction_path, encoding="utf-8") as f:
-            direction = f.read().rstrip("\n")
+        with open(direction_path, encoding="utf-8-sig") as f:
+            direction = direction_candidate(f.read())
+        if direction is None:
+            sys.exit(f"ERROR the frontmatter block of {direction_path} is never closed.")
+    else:
+        print(f"{direction_path} not found; arcManagerGuidance is not compared.")
 
     # build candidates from source documents
     candidates = {}
@@ -217,11 +340,15 @@ def main():
         if val is not None:
             candidates[field] = val
 
-    if direction:
+    if direction is not None:
         candidates["arcManagerGuidance"] = direction
 
     # load the versioned world.json
-    world, eol, trailing = load_world(world_path)
+    try:
+        loaded = read_bytes(world_path)
+        world, eol, trailing = load_world(world_path, loaded)
+    except (OSError, ValueError) as error:
+        sys.exit(f"ERROR cannot use {world_path}: {error}")
 
     # diff
     diffs = {}
@@ -229,6 +356,9 @@ def main():
         old_val = resolve_nested(world, field)
         diff_text = field_diff(field, old_val, new_val)
         if diff_text:
+            if new_val in ("", []):
+                diff_text = (f"  (clears the field: the source is empty; "
+                             f"only --apply {field} does it)\n{diff_text}")
             diffs[field] = (old_val, new_val, diff_text)
 
     if not diffs:
@@ -251,7 +381,11 @@ def main():
     # apply?
     fields_to_apply = set()
     if args.apply_all:
-        fields_to_apply = set(diffs.keys())
+        for field, (_, new_val, _) in diffs.items():
+            if new_val in ("", []):
+                print(f"  Skipping {field} -- it would clear the field; name it with --apply.")
+            else:
+                fields_to_apply.add(field)
     elif args.apply:
         for f in args.apply:
             if f not in diffs:
@@ -265,12 +399,15 @@ def main():
         return
 
     # apply to the in-memory world, then write world.json only
+    try:
+        for field in fields_to_apply:
+            _, new_val, _ = diffs[field]
+            set_nested(world, field, new_val)
+        save_world(world_path, world, eol, trailing, loaded)
+    except (OSError, WorldError) as error:
+        sys.exit(f"ERROR nothing was written to {world_path}: {error}")
     for field in fields_to_apply:
-        _, new_val, _ = diffs[field]
-        set_nested(world, field, new_val)
         print(f"  Updated: {field}")
-
-    save_world(world_path, world, eol, trailing)
     print(f"  Wrote {world_path}")
     print("  Build the archive with the release command (world_release.py build) when the edits are done.")
     print("Done.")
