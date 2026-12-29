@@ -66,7 +66,8 @@ Event notes in `notes/` become `storyTriggers` entries. Each entry declares its 
   "triggerOnDay": 8,
   "promptInjection": "...",
   "playerBlurb": "The square fills with stalls and music on the first warm week of spring.",
-  "recurrence": "yearly"
+  "recurrence": "yearly",
+  "recurring": true
 }
 ```
 

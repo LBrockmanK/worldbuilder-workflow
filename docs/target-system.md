@@ -22,8 +22,11 @@ All field names below are the exact JSON keys. These fields are produced by `wor
 | `keyTropesAndThemes` | Key Tropes & Themes | string[ ] | `worldbuilder-world-foundation` → `foundation.md` |
 | `communityDescription` | Community Description | string | `worldbuilder-world-foundation` → `foundation.md` |
 | `introText` | World Introduction | string | `worldbuilder-world-foundation` → `foundation.md` |
+| `authorCredit` | Author / Credit | string | Builder-specified |
 
 ### Field notes
+
+**`authorCredit`** — The author's name or Discord handle. The export skill and `scripts/build_world.py` write the key, and the release command reads it for the release card. Which key the platform's own "Author / Credit" box saves is unverified.
 
 **`settingSummary`** — The primary always-active context the engine reads for every scene. The World Builder warns that a game cannot start with fewer than 20 words here, and marks it and Genre & Tone as required. Should establish where, when, what the community is like, what the player's situation is, and what the overall tone is. Write it as concrete and specific as possible — this is the context the AI reads constantly.
 
@@ -82,7 +85,7 @@ StoryTrigger schema:
 | `playerBlurb` | string | Text for the player, read on the in-game calendar days ahead. The platform's own event writer requires it on every event, and the Calendar tab offers "Write missing player text" for events without it |
 | `recurrence` | string | `once`, `yearly`, `seasonal`, `weekly` or `interval`, counted from `triggerOnDay` |
 | `recurrenceIntervalDays` | integer | The cadence in days when `recurrence` is `interval`; without it the platform falls back to a fortnight |
-| `recurring` | boolean | The older form of `recurrence`. The platform reads it only when `recurrence` is absent: `true` means `yearly`, `false` or absent means `once` |
+| `recurring` | boolean | The older form of `recurrence`. The platform reads it only when `recurrence` is absent: `true` means `yearly`, `false` or absent means `once`. The export writes it as true for `yearly` and leaves it false or out for every other recurrence, as the audit script checks |
 | `hiddenFromPlayer` | boolean, optional | Hides the event from the player's calendar entirely |
 
 Prefer a named `recurrence` mode to `interval` when one fits: a named mode stays correct if the calendar is resized later.
@@ -433,12 +436,12 @@ Per-character leitmotifs. One entry per major character, with two additional fie
   "url": "...",
   "updatedAt": 1787103438769,
   "category": "character_theme",
-  "characterRef": "character-uuid",
+  "characterRef": "Reina",
   "referenceImage": "asset://sandboxWorldAssets/uuid"
 }
 ```
 
-**`characterRef`** — UUID of the character entry in the `characters` array.
+**`characterRef`** — The character's `name`, as its entry in the `characters` array holds it. A character entry has no id.
 
 **`referenceImage`** — The mood's reference image, used by the AI music generator for visual-to-audio synthesis. Any mood can carry one, not only a character theme. The World Builder offers Import image (a PNG is refused), Use main menu image, Use character image and Use location image (one time of day of a place); the last three link to a picture already in the world. The stored form of each link is unverified, the character link included. The `referenceImage` shown in the example above is an asset URL and is not confirmed for a link. Each mood can also override the world's music prefix and suffix and hold extra instructions for its prompt; the stored keys are unverified.
 

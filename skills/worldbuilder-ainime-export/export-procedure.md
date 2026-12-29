@@ -38,7 +38,7 @@ The built archive and its record stay out of git: the release command writes the
 
 ### Structural completeness
 
-- [ ] `worldName`, `settingSummary`, `genre`, `inspirations`, `tonalInspirations`, `keyTropesAndThemes`, `communityDescription`, `introText`, `initialStoryArc`, `arcManagerGuidance` and `availableExpressions` are non-empty. A world that deliberately omits an optional field records that in the Export item, and the check passes for that field.
+- [ ] `worldName`, `settingSummary`, `genre`, `inspirations`, `tonalInspirations`, `keyTropesAndThemes`, `communityDescription`, `introText`, `initialStoryArc`, `arcManagerGuidance` and `availableExpressions` are non-empty.
 - [ ] `settingSummary` is detailed and holds at least 20 words (the platform warns below that). `communityDescription` is a player-facing blurb, not an in-game description. `introText` sets the scene for a new player.
 - [ ] `inspirations` and `tonalInspirations` are arrays, one item per source. `keyTropesAndThemes` has 8–12 entries.
 - [ ] `calendarConfig` has `seasons`, `daysPerSeason`, `daysOfWeek` and `daySegments`. `eraReminder` is populated, or blank on purpose for a world with no technology restriction.
@@ -63,7 +63,7 @@ The built archive and its record stay out of git: the release command writes the
 - [ ] `baseImage` matches the set's `expressions.neutral` where both exist.
 - [ ] `color` follows standard 7 in `standards.md`. `startingInfluence` is an integer or absent.
 - [ ] Every pronoun in `appearance`, per-set `appearance` and `futureStorySeeds` agrees with the note's `sex` field.
-- [ ] `baseProfile` prose is complete and in the target range (about 900 tokens supporting, about 1500 major), and all six influence bands are present in it.
+- [ ] `baseProfile` prose is complete and in the target range (about 900 tokens supporting, about 1500 major).
 - [ ] Each `baseProfile` passes the reconciliation comparison in section 5.
 
 ### Story triggers and events
@@ -88,9 +88,10 @@ The built archive and its record stay out of git: the release command writes the
 
 ### Locations
 
-- [ ] `locations` is an object keyed by day segment. Each segment named in `daySegments` has at least one location image.
-- [ ] Location prompts describe a ground-level perspective, not an aerial or establishing shot.
-- [ ] Location names use the slug format, in the order place, time of day, then any version (`cafe_night_rain`).
+- [ ] `locations` is an object keyed by day segment, and a segment's list may be empty.
+- [ ] In a world that ships location pictures, each segment named in `daySegments` has at least one location image.
+- [ ] Location prompts, in a world that ships location pictures, describe a ground-level perspective, not an aerial or establishing shot.
+- [ ] Every location entry has a `name`, and location names use the slug format, in the order place, time of day, then any version (`cafe_night_rain`).
 
 ### Art style
 
@@ -123,7 +124,7 @@ An existing `.sbworld` holds generated pictures (location images, character spri
 
 Run after the pre-flight check passes. It finds content that will never reach the player.
 
-**Lore entry keyword analysis.** Search the keywords in every character's `baseProfile` and `futureStorySeeds`, `settingSummary`, `introText`, `arcManagerGuidance`, `initialStoryArc` and every trigger's `promptInjection`.
+**Lore entry keyword analysis.** Search for each lore entry's keywords in the whole world file, outside the lore entries themselves.
 
 *Will never fire (CRITICAL):*
 - Keywords that appear nowhere else in the export. If no in-world content would naturally mention the term, the player never meets it and the entry is dead content.
