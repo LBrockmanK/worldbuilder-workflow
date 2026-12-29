@@ -32,7 +32,8 @@ Each string is a one-line weather description injected when that season and segm
   "Spring": {
     "<segment 1>": ["Light fog lifting off the fields as the sun climbs...", "..."],
     "<segment 2>": ["..."],
-    "<segment 3>": ["..."]
+    "<segment 3>": ["..."],
+    "<segment 4>": ["..."]
   }
 }
 ```
