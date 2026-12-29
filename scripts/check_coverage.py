@@ -22,9 +22,9 @@ reference sheets and the cards.
 
 Report lines start with FAIL, FLAGGED or PENDING. FAIL lines make the exit
 code 1. FLAGGED lists ledger rows for claims left unwritten for want of a
-source; PENDING is kept for pending items and no check adds to it now.
-Neither fails. Standard library only, plus pyyaml for the note
-frontmatter.
+source; PENDING lists each owner's name in a sprite set description that can
+be read in two ways, for the human to confirm. Neither fails. Standard
+library only, plus pyyaml for the note frontmatter.
 """
 
 import argparse
@@ -33,7 +33,12 @@ import os
 import re
 import sys
 
-import yaml
+try:
+    import yaml
+except ImportError:
+    print('ERROR PyYAML is not installed; install it with: '
+          'python -m pip install --user pyyaml')
+    sys.exit(2)
 
 SHEETS_DIR = 'reference/sheets'
 WORLD_FILE = re.compile(r'world(?: \d+ |\.md$)')   # `world <n> <topic>.md` or the sheet tool's `world.md`
@@ -43,6 +48,9 @@ CARD_SECTIONS = ['Background', 'Body', 'Soul', 'Relationships',
 # Sections whose entries are labelled blocks (card-format.md): an entry
 # starts at a bullet, a bold title line or a #### heading.
 BLOCK_SECTIONS = {'Voice / Dialogue', 'Story Seeds'}
+# The table sections of a reference sheet that the checker reads.
+SHEET_SECTIONS = ['Occupations', 'Connections', 'Contradictions',
+                  'Asset inventory']
 PET_WORDS = (['pet', 'dog', 'cat', 'horse', 'chicken', 'bird', 'animal', 'companion', 'familiar', 'mount', 'puppy', 'kitten', 'goat', 'sheep', 'cow', 'pig', 'rabbit', 'duck', 'hen', 'rooster', 'donkey', 'llama', 'alpaca', 'fish', 'turtle', 'lizard', 'snake', 'ferret', 'hamster', 'mouse', 'rat'])
 PET_NOUNS = '|'.join(PET_WORDS)
 
@@ -55,20 +63,33 @@ def read(path):
 
 
 def split_front_matter(text):
-    if text.startswith('---\n'):
-        end = text.find('\n---', 4)
-        if end != -1:
-            try:
-                front = yaml.safe_load(text[4:end]) or {}
-            except yaml.YAMLError:
-                front = {}
-            return front, text[end + 4:].lstrip('\n')
-    return {}, text
+    """Return (properties, body, problem). `problem` says why a block that
+    is opened cannot be read, and is None otherwise."""
+    if text.startswith('\ufeff'):
+        text = text[1:]
+    lines = text.split('\n')
+    if lines[0].rstrip() != '---':
+        return {}, text, None
+    end = next((i for i in range(1, len(lines))
+                if lines[i].rstrip() == '---'), None)
+    if end is None:
+        return {}, text, 'the frontmatter block is opened and never closed'
+    body = '\n'.join(lines[end + 1:]).lstrip('\n')
+    try:
+        front = yaml.safe_load('\n'.join(lines[1:end]))
+    except (yaml.YAMLError, ValueError):  # ValueError: an impossible date
+        return {}, body, 'the frontmatter is not valid YAML'
+    if front is None:
+        front = {}
+    if not isinstance(front, dict):
+        return {}, body, 'the frontmatter is not a list of properties'
+    return front, body, None
 
 
-def sections(lines, level):
+def sections(lines, level, repeated=None):
     """Map the titles of headings of exactly `level` to their lines, up to
-    the next heading of the same or a shallower level."""
+    the next heading of the same or a shallower level. A title that stands
+    twice is added to `repeated`, when that list is given."""
     if isinstance(lines, str):
         lines = lines.split('\n')
     out, title, buf = {}, None, []
@@ -78,6 +99,8 @@ def sections(lines, level):
             if title is not None:
                 out[title] = buf
             title = m.group(2).strip() if len(m.group(1)) == level else None
+            if repeated is not None and title in out:
+                repeated.append(title)
             buf = []
         elif title is not None:
             buf.append(line)
@@ -122,9 +145,15 @@ def split_entries(title, lines):
 class Note:
     def __init__(self, path):
         self.name = os.path.splitext(os.path.basename(path))[0]
-        front, body = split_front_matter(read(path))
+        front, body, self.problem = split_front_matter(read(path))
         self.front = front
-        self.sections = sections(body, 2)
+        twice = []
+        self.sections = sections(body, 2, twice)
+        self.repeated = [f'## {t}' for t in twice
+                         if t in CARD_SECTIONS or t == 'Design Notes']
+        twice = []
+        sections(self.sections.get('Design Notes', []), 3, twice)
+        self.repeated += [f'### {t}' for t in twice if t == LEDGER_HEADING]
         self.ledger = self._ledger()
         self.entries = {}
         self.preamble = ''
@@ -161,7 +190,7 @@ class Note:
         return str(self.front.get('type', '')).strip('[] ') == 'character'
 
     def preamble_clauses(self):
-        return [s for s in re.split(r'(?<=[.;!?])\s+', self.preamble) if s]
+        return [s for s in re.split(r'(?<=[.!?])\s+', self.preamble) if s]
 
     def expected_entries(self):
         keys = []
@@ -190,8 +219,10 @@ class SheetFile:
         self.file = os.path.basename(path)
         stem = os.path.splitext(self.file)[0]
         self.is_world = bool(WORLD_FILE.match(self.file))
-        front, body = split_front_matter(read(path))
-        top = sections(body, 2)
+        front, body, self.problem = split_front_matter(read(path))
+        twice = []
+        top = sections(body, 2, twice)
+        self.repeated = [f'## {t}' for t in twice if t in SHEET_SECTIONS]
         self.name = None if self.is_world else re.sub(r'^\d+ ', '', stem)
         self.aliases = [] if self.is_world else name_list(front.get('aliases'))
         self.occupations = [r['Occupation'] for r in table_rows(
@@ -273,19 +304,37 @@ class Report:
 
 
 def load_world(root):
+    """Return (notes, sheets, problems, unread). `problems` are the files
+    and headings that cannot be read; `unread` are the keys of the notes
+    whose frontmatter cannot be read."""
+    problems, unread = [], set()
     folder = os.path.join(root, *SHEETS_DIR.split('/'))
     sheets = Sheets(folder) if os.path.isdir(folder) else None
+    for sf in sheets.files if sheets else []:
+        where = f'{SHEETS_DIR}/{sf.file}'
+        if sf.problem:
+            problems.append(f'{where}: {sf.problem}; the sheet is not checked')
+        problems += [f'{where}: the heading "{h}" stands twice; merge the two '
+                     'sections' for h in sf.repeated]
     notes = {}
     notes_dir = os.path.join(root, 'notes')
     if os.path.isdir(notes_dir):
         for fn in sorted(os.listdir(notes_dir)):
             if fn.endswith('.md'):
                 note = Note(os.path.join(notes_dir, fn))
-                if note.is_character():
-                    key = (sheets.key(note.name) if sheets
-                           else note.name.casefold())
+                key = (sheets.key(note.name) if sheets
+                       else note.name.casefold())
+                if note.problem:
+                    problems.append(f'notes/{fn}: {note.problem}; the note is '
+                                    'not checked')
+                    unread.add(key)
+                elif note.is_character():
+                    problems += [f'notes/{fn}: the heading "{h}" stands twice; '
+                                 'the ledger of this note is not checked until '
+                                 'the two sections are merged'
+                                 for h in note.repeated]
                     notes[key] = note
-    return notes, sheets
+    return notes, sheets, problems, unread
 
 
 def source_exists(root, item):
@@ -313,6 +362,8 @@ def entry_key(entry):
 
 
 def check_ledger(root, note, report):
+    if note.repeated:  # entry numbers have no single meaning
+        return
     if note.ledger is None:
         report.fail(f'{note.name}: no "### {LEDGER_HEADING}" under Design Notes')
         return
@@ -328,6 +379,9 @@ def check_ledger(root, note, report):
         if (section, raw) in seen:
             report.fail(f'{note.name}: ledger key {label} appears twice')
         seen.add((section, raw))
+        if not claim:
+            report.fail(f'{note.name}: ledger row {label} has an empty Claim '
+                        'cell')
         flagged = source.casefold() == 'flagged'
         if entry == 'unwritten':
             if not flagged:
@@ -371,6 +425,8 @@ def check_sheets(sheets, report):
     for problem in sheets.problems:
         report.fail(f'{problem}; a name belongs to one cast member')
     for sf in sheets.files:
+        if sf.problem:
+            continue
         sources = [h for h in sf.contradiction_header
                    if h.casefold().startswith('source')]
         for row in sf.contradictions:
@@ -397,7 +453,9 @@ def missing_sheets(report):
 
 def check_world(root):
     report = Report()
-    notes, sheets = load_world(root)
+    notes, sheets, problems, _ = load_world(root)
+    for problem in problems:
+        report.fail(problem)
     for note in notes.values():
         check_ledger(root, note, report)
     if sheets is None:
@@ -415,15 +473,29 @@ def full_name(char):
 NOT_OWNERS = {'anyone', 'anybody', 'someone', 'somebody', 'nobody',
               'noone', 'no', 'none', 'everyone'}
 WORD = r"[^\W\d_][\w'’-]*"
+# what stands in front of a word's first letter or digit
+OPENING_MARKS = r'^[\W_]+'
+
+
+def is_known(reading, known):
+    """True when `reading` is a known name or the first words of one."""
+    low = reading.casefold()
+    return any(k == low or k.startswith(low + ' ') for k in known)
 
 
 def named_owners(text, name, known):
-    """Names the description writes as an owner of the character `name`.
+    """Names the description writes as an owner of the character `name`,
+    each as (owner, left_out, other): the word left out of the name, or the
+    second known reading of it, else None.
 
     A capitalised word (first character upper case, in any script) is a
     name, together with the capitalised words after it. After "owned by"
     and the like, a word in lower case counts only when it is one of the
     casefolded cast or connection names in `known`.
+
+    In front of `'s`, marks that open a word are not part of it. The first
+    word of a sentence is left out when the rest of the run is known and the
+    whole run is not.
     """
     found = []
     phrase = (r"(?i:\bowned by|\bbelongs to|\bpet of|\bcompanion of)"
@@ -439,27 +511,45 @@ def named_owners(text, name, known):
                 if not w[:1].isupper():
                     break
                 run.append(w)
-            found.append(' '.join(run))
+            found.append((' '.join(run), None, None))
         elif any(k == first.casefold() or k.startswith(first.casefold() + ' ')
                  for k in known):
-            found.append(first)
+            found.append((first, None, None))
     possessive = (rf"({WORD})['’]s (?:\w+ ){{0,2}}"
                   rf"(?i:{PET_NOUNS}|{re.escape(name)})\b")
     for m in re.finditer(possessive, text):
         if not m.group(1)[:1].isupper():
             continue
         run = [m.group(1)]
-        for w in reversed(text[:m.start(1)].split()):
+        head = text[:m.start(1)]
+        before = head.split()
+        if head and not head[-1].isspace() and not any(
+                c.isalnum() for c in before[-1]):
+            before.pop()  # marks in front of the word that carries the 's
+        while before:
+            w = re.sub(OPENING_MARKS, '', before[-1])
             if not (re.fullmatch(WORD, w) and w[:1].isupper()):
                 break
             run.insert(0, w)
-        found.append(' '.join(run))
+            before.pop()
+        owner, left_out, other = ' '.join(run), None, None
+        starts_sentence = (not any(c.isalnum() for t in before for c in t)
+                           or before[-1].endswith(('.', '!', '?')))
+        rest = ' '.join(run[1:])
+        if rest and starts_sentence and is_known(rest, known):
+            if is_known(owner, known):
+                other = rest
+            else:
+                owner, left_out = rest, run[0]
+        found.append((owner, left_out, other))
     return found
 
 
 def check_export(root, world_json):
     report = Report()
-    notes, sheets = load_world(root)
+    notes, sheets, problems, unread = load_world(root)
+    for problem in problems:
+        report.fail(problem)
     if sheets is None:
         missing_sheets(report)
         return report
@@ -472,6 +562,8 @@ def check_export(root, world_json):
         member = sheets.key(name)
         note = notes.get(member)
         if note is None:
+            if member in unread:  # already reported
+                continue
             report.fail(f'{name}: exported character has no character note')
             continue
         if normalize(char.get('appearance') or '') != note.preamble:
@@ -498,8 +590,19 @@ def check_export(root, world_json):
                  | {r.get(k, '').casefold() for r in sheets.connections()
                     for k in ('From', 'To')})
         for sset in char.get('spriteSets', []):
-            for owner in named_owners(sset.get('description', ''), name,
-                                      known):
+            for owner, left_out, other in named_owners(
+                    sset.get('description', ''), name, known):
+                where = (f'{name}: sprite set "{sset.get("name", "")}": '
+                         f'owner read as {owner}')
+                if left_out:
+                    report.pending.append(
+                        f'{where}; the word "{left_out}" is left out as the '
+                        'first word of a sentence; confirm that it is not part '
+                        'of the name')
+                if other:
+                    report.pending.append(
+                        f'{where}, and {other} is a known name too; confirm '
+                        f'that "{owner.split()[0]}" is part of the name')
                 if not any(owner.casefold() == a
                            or a.startswith(owner.casefold() + ' ')
                            for a in allowed):

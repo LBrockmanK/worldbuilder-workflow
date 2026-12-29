@@ -791,5 +791,283 @@ class ExportIdentityTests(CheckerCase):
         self.assertEqual(result.returncode, 0, result.stdout)
 
 
+LEDGER_TABLE = ('| Section | Entry | Claim | Source | Derived copies |\n'
+                '|---|---|---|---|---|\n' + ALICE_LEDGER + '\n')
+
+
+class RepeatedHeadingTests(CheckerCase):
+    def assert_repeat(self, result, file, heading):
+        self.assertEqual(result.returncode, 1, result.stdout)
+        lines = self.fails(result)
+        self.assertEqual(len(lines), 1, result.stdout)
+        self.assertIn(file, lines[0])
+        self.assertIn(heading, lines[0])
+
+    def test_a_repeated_card_section_fails_and_the_ledger_is_not_checked(self):
+        self.put('notes/Alice.md', alice_note() + '\n## Soul\n\n- Other.\n')
+        result = self.world()
+        self.assert_repeat(result, 'notes/Alice.md', '## Soul')
+        self.assertIn('ledger', self.fails(result)[0])
+
+    def test_a_repeated_design_notes_fails(self):
+        self.put('notes/Alice.md', alice_note() + '\n## Design Notes\n\n'
+                 '### Coverage ledger\n\n' + LEDGER_TABLE)
+        self.assert_repeat(self.world(), 'notes/Alice.md', '## Design Notes')
+
+    def test_a_repeated_coverage_ledger_fails(self):
+        self.put('notes/Alice.md', alice_note().replace(
+            '## Background',
+            '### Coverage ledger\n\n' + LEDGER_TABLE + '\n## Background'))
+        self.assert_repeat(self.world(), 'notes/Alice.md',
+                           '### Coverage ledger')
+
+    def test_a_repeated_table_section_of_a_sheet_fails(self):
+        for title in ('Occupations', 'Connections', 'Contradictions',
+                      'Asset inventory'):
+            with self.subTest(title=title):
+                self.put('reference/sheets/1001 Alice.md',
+                         ALICE_SHEET + '\n## ' + title + '\n')
+                self.assert_repeat(self.world(), '1001 Alice.md',
+                                   '## ' + title)
+
+
+class UnreadableFrontmatterTests(CheckerCase):
+    BROKEN = {
+        'invalid': ('---\ntype: [character\ntags: []\n---\n', 'not valid YAML'),
+        'unclosed': ('---\ntype: character\ntags: []\n', 'never closed'),
+        'list': ('---\n- character\n---\n', 'not a list of properties'),
+        'longer run': ('---\ntype: character\n----\n', 'never closed'),
+    }
+
+    def broken_note(self, front, mark=''):
+        text = alice_note()
+        rest = text[text.index('## Design Notes'):]
+        self.put('notes/Alice.md', mark + front + rest)
+
+    def assert_unreadable(self, result, file, reason):
+        self.assertEqual(result.returncode, 1, result.stdout)
+        lines = self.fails(result)
+        self.assertEqual(len(lines), 1, result.stdout)
+        self.assertIn(file, lines[0])
+        self.assertIn(reason, lines[0])
+
+    def test_unreadable_frontmatter_of_a_note_fails(self):
+        for mark in ('', '\ufeff'):
+            for case, (front, reason) in self.BROKEN.items():
+                with self.subTest(case=case, mark=bool(mark)):
+                    self.broken_note(front, mark)
+                    self.assert_unreadable(self.world(), 'notes/Alice.md',
+                                           reason)
+
+    def test_unreadable_frontmatter_fails_in_export_mode_too(self):
+        self.broken_note(self.BROKEN['invalid'][0])
+        result = self.export([{'name': 'Alice', 'role': 'x'}])
+        self.assert_unreadable(result, 'notes/Alice.md', 'not valid YAML')
+
+    def test_unreadable_frontmatter_of_a_sheet_fails(self):
+        self.put('reference/sheets/Rex.md', REX_SHEET.replace(
+            'type: reference', 'type: [reference'))
+        self.assert_unreadable(self.world(), 'reference/sheets/Rex.md',
+                               'not valid YAML')
+
+    def test_a_note_with_a_byte_order_mark_is_checked(self):
+        self.put('notes/Alice.md', '\ufeff' + alice_note(ledger=''))
+        result = self.world()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertTrue(any('Alice: Soul 1 has no ledger row' in l
+                            for l in self.fails(result)), result.stdout)
+
+    def test_control_white_space_after_the_dashes_is_allowed(self):
+        self.put('notes/Alice.md', alice_note().replace('---\n', '---  \n'))
+        result = self.world()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+
+class SemicolonPreambleTests(CheckerCase):
+    PREAMBLE = 'Red hair; long. Green eyes.'
+
+    def test_a_semicolon_does_not_end_a_sentence(self):
+        self.put('notes/Alice.md', alice_note(preamble=self.PREAMBLE))
+        result = self.world()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_a_row_for_the_part_after_a_semicolon_has_no_entry(self):
+        ledger = (ALICE_LEDGER
+                  + '\n| Body | preamble 3 | claim | alice-source.md | |')
+        self.put('notes/Alice.md',
+                 alice_note(ledger=ledger, preamble=self.PREAMBLE))
+        lines = self.fails(self.world())
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn('preamble 3: no such entry', lines[0])
+
+    def test_control_two_sentences_with_one_row_each_pass(self):
+        self.put('notes/Alice.md',
+                 alice_note(preamble='Red hair, long. Green eyes.'))
+        result = self.world()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+
+class EmptyClaimTests(CheckerCase):
+    def test_an_empty_claim_cell_fails_naming_the_row(self):
+        self.put('notes/Alice.md', alice_note(ledger=ALICE_LEDGER.replace(
+            '| Soul | 1 | claim |', '| Soul | 1 |  |')))
+        result = self.world()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        lines = self.fails(result)
+        self.assertEqual(len(lines), 1, result.stdout)
+        self.assertIn('Soul 1', lines[0])
+        self.assertIn('empty Claim', lines[0])
+
+
+class OwnerReadingTests(CheckerCase):
+    good = ExportModeTests.good
+
+    def setUp(self):
+        super().setUp()
+        self.put('notes/Rex.md', NOTE.format(
+            name='Rex', ledger='', background='', preamble='', body='',
+            soul='', relationships='', voice='', seeds=''))
+
+    def owners(self, *names):
+        """Make `names` the owners the Connections tables list for Rex."""
+        rows = '\n'.join(f'| ownership | {n} | Rex | owns Rex | bob-source.md '
+                         '| 1 |' for n in names)
+        self.put('reference/sheets/1002 Bob.md', BOB_SHEET.replace(
+            '| ownership | Bob | Rex | Bob owns Rex | bob-source.md | 1 |',
+            rows))
+
+    def cast(self, *names):
+        for i, name in enumerate(names):
+            self.put(f'reference/sheets/{2000 + i} {name}.md',
+                     char_sheet(name))
+
+    def run_owner(self, description):
+        chars = self.good()
+        chars[2]['spriteSets'][0]['description'] = description
+        result = self.export(chars)
+        pending = [l for l in result.stdout.splitlines()
+                   if l.startswith('PENDING')]
+        self.assertIn(f'{len(pending)} pending', result.stdout)
+        return result, pending
+
+    def left_out(self, owner, word):
+        return (f'PENDING Rex: sprite set "default": owner read as {owner}; '
+                f'the word "{word}" is left out as the first word of a '
+                'sentence; confirm that it is not part of the name')
+
+    def both(self, owner, other, word):
+        return (f'PENDING Rex: sprite set "default": owner read as {owner}, '
+                f'and {other} is a known name too; confirm that "{word}" is '
+                'part of the name')
+
+    def assert_pass(self, result):
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def assert_owner_fail(self, result, owner):
+        self.assertEqual(result.returncode, 1, result.stdout)
+        lines = self.fails(result)
+        self.assertEqual(len(lines), 1, result.stdout)
+        self.assertIn(f'names {owner} as owner', lines[0])
+
+    def test_first_word_left_out_when_only_the_rest_is_known(self):
+        self.cast('Celine')
+        for text in ("Meet Celine's dog", "Sits. Meet Celine's dog",
+                     "Why? Meet Celine's dog", '"Meet Celine\'s dog'):
+            with self.subTest(text=text):
+                self.owners('Celine')
+                result, pending = self.run_owner(text)
+                self.assert_pass(result)
+                self.assertEqual(pending, [self.left_out('Celine', 'Meet')])
+                self.owners('Bob')
+                result, pending = self.run_owner(text)
+                self.assert_owner_fail(result, 'Celine')
+                self.assertEqual(pending, [self.left_out('Celine', 'Meet')])
+
+    def test_one_word_at_most_is_left_out_with_a_mark_in_front(self):
+        self.cast('Watson')
+        self.owners('Watson')
+        for mark in ('"', '(', '*'):
+            with self.subTest(mark=mark):
+                result, pending = self.run_owner(
+                    mark + "Mary Jane Watson's dog")
+                self.assert_owner_fail(result, 'Mary Jane Watson')
+                self.assertEqual(pending, [])
+
+    def test_control_one_word_at_most_is_left_out_with_no_mark(self):
+        self.cast('Watson')
+        self.owners('Watson')
+        result, pending = self.run_owner("Mary Jane Watson's dog")
+        self.assert_owner_fail(result, 'Mary Jane Watson')
+        self.assertEqual(pending, [])
+
+    def test_shorter_reading_known_with_and_without_a_mark_in_front(self):
+        self.cast('Jane Watson')
+        self.owners('Jane Watson')
+        for mark in ('', '"', '(', '*'):
+            with self.subTest(mark=mark):
+                result, pending = self.run_owner(
+                    mark + "Mary Jane Watson's dog")
+                self.assert_pass(result)
+                self.assertEqual(pending,
+                                 [self.left_out('Jane Watson', 'Mary')])
+
+    def test_mark_in_front_of_the_possessive_word_keeps_the_whole_name(self):
+        self.owners('Mary Jane')
+        result, pending = self.run_owner('Mary "Jane\'s dog')
+        self.assert_pass(result)
+        self.assertEqual(pending, [])
+
+    def test_mark_in_front_of_the_possessive_word_with_the_rest_known(self):
+        self.cast('Jane')
+        self.owners('Jane')
+        result, pending = self.run_owner('Mary "Jane\'s dog')
+        self.assert_pass(result)
+        self.assertEqual(pending, [self.left_out('Jane', 'Mary')])
+
+    def test_two_known_readings_keep_the_whole_name_and_say_so(self):
+        self.cast('Little Rose', 'Rose')
+        line = self.both('Little Rose', 'Rose', 'Little')
+        self.owners('Little Rose')
+        result, pending = self.run_owner("Little Rose's dog")
+        self.assert_pass(result)
+        self.assertEqual(pending, [line])
+        self.owners('Rose')
+        result, pending = self.run_owner("Little Rose's dog")
+        self.assert_owner_fail(result, 'Little Rose')
+        self.assertEqual(pending, [line])
+
+    def test_control_one_known_whole_name_adds_no_line(self):
+        self.cast('Little Rose')
+        self.owners('Little Rose')
+        result, pending = self.run_owner("Little Rose's dog")
+        self.assert_pass(result)
+        self.assertEqual(pending, [])
+
+    def test_control_a_word_in_mid_sentence_is_never_left_out(self):
+        self.cast('Celine')
+        self.owners('Celine')
+        result, pending = self.run_owner("Today, Old Celine's dog")
+        self.assert_owner_fail(result, 'Old Celine')
+        self.assertEqual(pending, [])
+
+
+class MissingPyYAMLTests(unittest.TestCase):
+    """A stand-in yaml module that fails to import is found before the real one."""
+
+    def test_a_missing_pyyaml_is_one_error_line_and_exit_2(self):
+        with tempfile.TemporaryDirectory() as stand_in:
+            write(os.path.join(stand_in, 'yaml.py'),
+                  "raise ImportError('stand-in: no yaml')\n")
+            env = dict(os.environ, PYTHONPATH=stand_in,
+                       PYTHONDONTWRITEBYTECODE='1')
+            result = subprocess.run(
+                [sys.executable, SCRIPT, 'world', '--world-root', stand_in],
+                env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            'ERROR PyYAML is not installed; install it with: '
+            'python -m pip install --user pyyaml'])
+
+
 if __name__ == '__main__':
     unittest.main()
