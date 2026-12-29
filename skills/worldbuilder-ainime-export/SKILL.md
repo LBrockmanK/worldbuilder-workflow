@@ -56,6 +56,7 @@ Each field is marked **req** (required) or **opt** (optional), and a conditional
 | `project/direction.md` + story arc notes in `notes/` | `yearContexts` | opt |
 | builder-specified (set in the platform's Adventure tab; preserved on re-export) | `generateSideCharacterOnNewGame`, `randomizedStart`, `romancePair`, `choices`, `quickSlots`, the world's personas (key unverified) | opt |
 | standard 13 in `standards.md` (new worlds) | `stage.mode`, `stage.spriteFraming`, `stage.spriteShape` | **req** (new world; full-body world) |
+| the world's `config.json`, `"stage": {"floor": N}`, which the card builder writes (`build-from-cards.md`); a world with no such block gets no generated floor keys, and a permitted `authored.json` stage is kept as written | `stage.floorOffset`, `stage.phone.floorOffset` | opt |
 | `project/direction.md` | `arcManagerGuidance` | **req** |
 | intention story notes + event notes in `notes/` | `storyTriggers[]` (including `hiddenFromPlayer`) | **req** (a world with festival or observance events) |
 | `project/foundation.md` and the world's setting | `calendarConfig.weatherPools` | **req** |
@@ -72,7 +73,7 @@ Each field is marked **req** (required) or **opt** (optional), and a conditional
 | location notes in `notes/` (image prompts), builder-specified (picture paths) | `locations.<segment>[].url`, `locations.<segment>[].prompt` | opt |
 | `project/foundation.md` — music reference | `musicStyle.prefix`, `musicStyle.suffix` | opt |
 | builder-specified | `moods` | opt |
-| builder-specified (the platform's UI tab; preserved on re-export) | `uiTheme`, other `stage` keys | opt |
+| builder-specified (the platform's UI tab; preserved on re-export) | `uiTheme`, other `stage` keys (all but the three of standard 13 and the two floor keys) | opt |
 | builder-specified (preserved on re-export) | `customPrompts` | opt |
 
 ---
@@ -443,7 +444,7 @@ Visual customization of the game UI. Not world content — purely presentation.
 
 - **Custom Colors** — Primary Accent (borders, glows), Secondary Accent (UI text, labels), textbox gradient colors.
 - **Typography** — custom font for dialogue text. When "Override player font" is on, this font applies to everyone who plays this world.
-- **Stage and text box** — the sprite layout, sprite types, the text box mode (Automatic, Classic or Log) and, for the Portraits layout, a picture size and a frame. Standard 13 sets three of the `stage` keys; the rest are tuned in the platform and preserved on re-export. The stored keys for the text box mode and the Portraits settings are unverified (`../../docs/target-system.md`, UI tab).
+- **Stage and text box** — the sprite layout, sprite types, the text box mode (Automatic, Classic or Log) and, for the Portraits layout, a picture size and a frame. Standard 13 sets three of the `stage` keys, and the card builder writes the two floor keys, `stage.floorOffset` and `stage.phone.floorOffset`, from the world's `config.json`; the rest are tuned in the platform and preserved on re-export. The stored keys for the text box mode and the Portraits settings are unverified (`../../docs/target-system.md`, UI tab).
 
 ---
 

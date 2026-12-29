@@ -36,6 +36,7 @@ PROCEDURE = 'worldbuilder-ainime-export/export-procedure.md'
 RELEASE = 'worldbuilder-ainime-export/release-procedure.md'
 SETUP = 'worldbuilder-setup/SKILL.md'
 REVIEW = 'worldbuilder-review/SKILL.md'
+STANDARDS = 'worldbuilder-ainime-export/standards.md'
 
 PY = 'python "<worldbuilder>/scripts/'
 ISOLATED = 'python -I "<worldbuilder>/scripts/'
@@ -71,7 +72,7 @@ COMMANDS = [
     (PROCEDURE, PY + 'check_coverage.py" export --world-root "<project-root>" '
                 '--world-json "<project-root>/exports/ainime/world.json"'),
     (PROCEDURE, ISOLATED + 'audit_world.py" script --file "<project-root>/exports/ainime/world.json" '
-                '[--segments <the three names from calendarConfig.daySegments>] '
+                '--segments <the names from calendarConfig.daySegments> '
                 '[--patterns "<file of exact strings to flag, one per line>"]'),
     (PROCEDURE, ISOLATED + 'audit_world.py" model-read --file "<project-root>/exports/ainime/world.json" '
                 '--fleet "<fleet>"'),
@@ -147,9 +148,17 @@ PROSE = [
     (STANDARD, '`export` mode', 'check_coverage', 'export --world-root <world root> --world-json <world.json>'),
     (PROCEDURE, '`--config` names another file', 'audit_world',
      'script --file "<world file>" --config "<settings file>"'),
+    (CARDS, '`--without-model-read "<reason>"` records', 'world_release',
+     'build --world <world> --content <name> --pictures packed --tag v1 --without-model-read "<reason>"'),
+    (PROCEDURE, '`build --without-model-read "<reason>"`', 'world_release',
+     'build --world <world> --content <name> --pictures packed --tag v1 --without-model-read "<reason>"'),
+    (RELEASE, '`--without-model-read "<reason>"` builds', 'world_release',
+     'build --world <world> --content <name> --pictures packed --tag v1 --without-model-read "<reason>"'),
+    (STANDARDS, '`--without-model-read "<reason>"`', 'world_release',
+     'build --world <world> --content <name> --pictures packed --tag v1 --without-model-read "<reason>"'),
 ]
 
-THREE_NAMES = '<the three names from calendarConfig.daySegments>'
+SEGMENT_NAMES = '<the names from calendarConfig.daySegments>'
 PYTHON_LINE = re.compile(r'\bpython3?[ \t]+(?=[-"<])[^`\n]*')
 INTERPRETER_ONLY = re.compile(r'python3?( -\w)*')
 SCRIPT_CALL =re.compile(r'/scripts/(<name>|\w+)\.py"?[ \t]*(.*)$')
@@ -199,7 +208,7 @@ def forms(arguments):
         choices.append([tail])
     found = []
     for parts in itertools.product(*choices):
-        text = ''.join(parts).replace(THREE_NAMES, ' '.join(SEGMENTS))
+        text = ''.join(parts).replace(SEGMENT_NAMES,' '.join(SEGMENTS))
         found.append(shlex.split(re.sub(r'<[^<>]+>', 'value', text)))
     return found
 

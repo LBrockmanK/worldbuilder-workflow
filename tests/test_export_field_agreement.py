@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 import fixture
-from fixture import SEGMENTS, clean_world_json
+from fixture import SEGMENTS, clean_world_json, with_coupled_fields
 
 import audit_world
 import build_world
@@ -351,15 +351,16 @@ class OldConflictsInACopyFail(unittest.TestCase):
 FULL_BODY = {'sprite_type': 'full_body'}
 
 
-def control_world():
+def control_world(segments=SEGMENTS):
     world = clean_world_json()
     world['stage'] = {'mode': 'stage', 'spriteFraming': 'full', 'spriteShape': 'tall'}
-    world['locations'] = {seg: [] for seg in SEGMENTS}
-    return world
+    world['calendarConfig']['daySegments'] = list(segments)
+    world['locations'] = {seg: [] for seg in segments}
+    return with_coupled_fields(world, segments)
 
 
-def gate_refuses(world):
-    checks = audit_world.script_checks(world, {'segments': SEGMENTS})
+def gate_refuses(world, segments=SEGMENTS):
+    checks = audit_world.script_checks(world, {'segments': list(segments)})
     if audit_world.failures(checks):
         return True
     try:
@@ -398,6 +399,15 @@ class ScriptGates(unittest.TestCase):
                 del holder[path[-1]]
                 self.assertTrue(gate_refuses(world))
                 self.assertTrue(row(skill, name)['req'].startswith('**req**'))
+
+    def test_the_gate_takes_any_declared_number_of_segments_but_none(self):
+        for segments in (['Day'], ['Morning', 'Afternoon', 'Evening', 'Night']):
+            with self.subTest(segments=segments):
+                self.assertFalse(gate_refuses(control_world(segments), segments))
+                world = control_world(segments)
+                del world['locations'][segments[-1]]
+                self.assertTrue(gate_refuses(world, segments))
+        self.assertTrue(gate_refuses(control_world([]), []))
 
     def test_a_location_entry_needs_its_name_and_not_its_url(self):
         world = control_world()
@@ -881,7 +891,8 @@ SKILL_LEAVES = dict(
          'calendarConfig.seasons', 'calendarConfig.daysPerSeason', 'calendarConfig.daysOfWeek',
          'calendarConfig.daySegments', 'calendarConfig.minPromptsBeforeTransition',
          'calendarConfig.usualMaxPrompts', 'artStyle.background.time_contexts', 'musicStyle.prefix',
-         'musicStyle.suffix', 'stage.mode', 'stage.spriteFraming', 'stage.spriteShape'),
+         'musicStyle.suffix', 'stage.mode', 'stage.spriteFraming', 'stage.spriteShape', 'stage.floorOffset',
+         'stage.phone.floorOffset'),
     **{name + '[]': [name] for name in ('inspirations', 'tonalInspirations', 'keyTropesAndThemes',
                                         'availableExpressions', 'artStyle.sprite.clothingRules')},
     **{'calendarConfig.weatherPools': ['calendarConfig.weatherPools[season][segment][]'],
@@ -1021,9 +1032,32 @@ def check_stage_keys(skill, reference, text):
         map_row(text, key)
 
 
-# A full-body world's stage is generated and an authored one refused; another world may author these keys.
+# A full-body world's stage is generated and an authored one refused; another world may author these keys, unless it
+# declares the stage floor, whose generated block an authored one may not replace.
 STAGE_BUILDER = 'the builder of full-body worlds (`scripts/fullbody_build.py`)'
-STAGE_AUTHORED = 'another world may set it in its `authored.json`'
+STAGE_AUTHORED = 'another world may set it in its `authored.json`, unless its `config.json` declares the stage floor'
+
+# The two floor keys: optional, written by the card builder from the world's `config.json`.
+FLOOR_KEYS = ('stage.floorOffset', 'stage.phone.floorOffset')
+FLOOR_SOURCE = ('`scripts/build_world.py`', '`"stage": {"floor": N}`', "the world's `config.json`",
+                'a world with no such block gets no generated floor keys',
+                'a permitted `authored.json` stage is kept as written')
+FLOOR_EXCEPTED = 'all but the three of standard 13 and the two floor keys'
+
+
+def check_floor_keys(skill, text):
+    for key in FLOOR_KEYS:
+        field = row(skill, key)
+        assert field['req'] == 'opt', field['line']
+        assert '`"stage": {"floor": N}`' in field['source'], field['line']
+        assert 'a world with no such block gets no generated floor keys' in field['source'], field['line']
+        r = map_row(text, key)
+        assert r['category'] == 'Constructed', r['line']
+        for words in FLOOR_SOURCE:
+            assert words in r['source'], (key, words, r['source'])
+    assert FLOOR_EXCEPTED in row_holding(skill, 'other `stage` keys')['key']
+    ui = [l for l in section(skill, '## UI tab (optional; formerly Theme)').splitlines()if l.startswith('- **Stage and text box**')]
+    assert len(ui) == 1 and all('`%s`' % key in ui[0] for key in FLOOR_KEYS), ui
 STAGE_SOURCES = {
     'stage.vnReferenceFraming': (
         'writes `full` by default',
@@ -1129,6 +1163,40 @@ class ReliabilityMap(unittest.TestCase):
 
     def test_each_stage_key_of_the_phase_map_has_both_rows(self):
         check_stage_keys(skill_text(), reference_text(), map_text())
+
+    def test_the_floor_rows_say_what_the_card_builder_writes(self):
+        self.assertIsNone(fullbody_build.stage_floor({}))
+        self.assertIsNone(fullbody_build.with_floor(None, None))
+        self.assertEqual(fullbody_build.with_floor(None, fullbody_build.stage_floor({'stage': {'floor': 2}})),
+                         {'floorOffset': 2, 'phone': {'floorOffset': 2}})
+        check_floor_keys(skill_text(), map_text())
+
+    def test_a_copy_with_a_wrong_floor_row_fails(self):
+        skill, text = skill_text(), map_text()
+        floor = row(skill, 'stage.floorOffset')
+        other = row_holding(skill, 'other `stage` keys')
+        ui = [l for l in skill.splitlines() if l.startswith('- **Stage and text box**')][0]
+        line = map_row(text, 'stage.phone.floorOffset')['line']
+        copies = {
+            'the keys marked required': (with_row(skill, 'stage.floorOffset', req='**req**'), text),
+            'no source block': (changed(skill, floor['source'], 'builder-specified'), text),
+            'other keys without the exception': (changed(skill, ' (%s)' % FLOOR_EXCEPTED, ''), text),
+            'the three keys only': (changed(skill, ui, changed(ui, '`stage.phone.floorOffset`', 'the floor')), text),
+            'no absent-block statement': (skill, changed(text, line, changed(
+                line, 'a world with no such block gets no generated floor keys', 'every world gets them'))),
+            'authored stage not kept': (skill, changed(text, line, changed(
+                line, 'is kept as written', 'is replaced'))),
+        }
+        self.assertIn(FLOOR_EXCEPTED, other['key'])
+        for name, copy in copies.items():
+            with self.subTest(name):
+                self.assert_fails(check_floor_keys, *copy)
+        for leaf in STAGE_SOURCES:
+            source = map_row(text, leaf)
+            unexcepted = changed(text, source['line'], changed(
+                source['line'], ', unless its `config.json` declares the stage floor', ''))
+            with self.subTest('no floor exception: ' + leaf):
+                self.assert_fails(check_stage_sources, unexcepted)
 
     def test_a_copy_with_a_wrong_row_set_fails(self):
         skill, text = skill_text(), map_text()
