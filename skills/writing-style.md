@@ -19,6 +19,8 @@ Write behavioral descriptions the way a screenplay writes action lines: present 
 - Fails: "She carries grief she has never articulated."
 - Passes: "She changes the subject and starts wiping down the counter."
 
+**Relationship entries are the one exception.** An entry may state the character's own feelings about the other person and readings of them. It still says what the feeling makes the character do, and it never states what the other person thinks or feels.
+
 For vocabulary, apply Orwell's rule from "Politics and the English Language": shortest Anglo-Saxon word that does the job, active voice, cut every word that can go.
 
 ---
@@ -185,7 +187,7 @@ Don't describe a character in a location note because they're connected to that 
 A character note describes that character's experience. A location note describes the location. A relationship entry describes what *this* character feels, thinks, and does. It is not a description of the other party.
 
 - Wrong (in Mira's notes): "Jonas is a quiet, solitary man who keeps to himself."
-- Right (in Mira's notes): "She trusts Jonas more than she admits, and resents that she does."
+- Right (in Mira's notes): "She trusts Jonas more than she admits, resents that she does, and checks his work herself before she relies on it."
 
 The description of Jonas belongs in Jonas's own notes.
 

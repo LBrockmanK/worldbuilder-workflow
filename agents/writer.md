@@ -60,3 +60,9 @@ These hold whatever the brief says:
 
 When a note needs something your sources do not hold after the steps the
 brief requires, do not invent it. Return it as a specific question.
+
+The one exception is a Story Seed, which may be invented as
+`skills/worldbuilder-character/card-format.md`, Addon blocks, Story Seeds,
+sets out: mark it, and list every invented seed in your return, so the
+session that dispatched you can put the list to the human before the note
+takes `complete`. Every other claim stays under the rule above.

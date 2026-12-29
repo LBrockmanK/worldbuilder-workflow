@@ -66,7 +66,7 @@ Before the character questions, determine which addon blocks to include. Record 
 
 **Relationships:** Ask whether the character is part of a cast. If yes, include the Relationships block.
 
-**Intimate Dynamics:** Check the project-plan flag. If the flag is set, include the block. If absent, do not raise it or ask about it.
+**Intimate Dynamics:** Include the block only when the human asks for it for this character, and record the request in the item's Specification. Never raise it or ask about it.
 
 **Voice / Dialogue:** Recommend when the character will be exported to platforms that support example dialogue or when voice distinctiveness matters for the project. The human decides.
 
@@ -161,7 +161,7 @@ Frontmatter and filename follow `../creative-step.md` (the example name here is 
 
 Story possibilities for this character live in separate story notes, not in the character note. When you have enough clarity on a character's arc, propose a story note with intention scope as a spin-off (see `../creative-step.md`). See `worldbuilder-story` for story note structure. What a Story Seed is, and where it stops and a story note starts: `card-format.md`, Story Seeds.
 
-The introduction note is also a story note (introduction scope). Propose it as a spin-off when you have enough character clarity to know where and how the player first meets this character.
+The introduction note is also a story note (introduction scope). It is optional, and the Introduction entry decides the first meeting (`card-format.md`, Story Seeds). Propose it as a spin-off when you have enough character clarity to know where and how the player first meets this character.
 
 ---
 
@@ -179,7 +179,8 @@ Mark the note `complete` when every item below passes (`../creative-step.md`, Cl
 - [ ] Each Core section (Background, Body, Soul) has at least one entry. Target ranges in `card-format.md` are guidance, not gates
 - [ ] Reference documents from a prior ingestion run read when working from source material
 - [ ] When working from source material: the coverage ledger, the evidence readback and the checker run are done as `../source-extraction-standard.md` sets out in The coverage ledger, The evidence readback and The checker
-- [ ] Story Seeds section present with entries (every character; target range in `card-format.md`)
+- [ ] Story Seeds section present with its Introduction entry, both unless `introduction` is waived; the waiver does not reach the export (`card-format.md`, Story Seeds; target range there)
+- [ ] Every invented seed marked, listed for the human and answered (`card-format.md`, Story Seeds)
 - [ ] Other selected addon blocks completed (Relationships, Intimate Dynamics, Voice / Dialogue as determined in the Specification)
 - [ ] Entries follow section-appropriate writing rules per `card-format.md`, including the rules it takes from `../writing-style.md`
 - [ ] Design Notes present with both subsections (`../creative-step.md`, Design Notes)
