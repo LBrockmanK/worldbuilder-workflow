@@ -282,6 +282,25 @@ class ReviewFindingTests(Base):
                 self.assertIn('is not a file', r.stderr)
                 self.assertEqual(tree(self.root), before)
 
+    def test_a_name_outside_the_output_code_page_prints(self):
+        self.root = os.path.join(self.root, chr(0x6708))
+        env = dict(os.environ, PYTHONIOENCODING='cp1252')
+        for mode in (('--check',), (), ()):
+            with self.subTest(mode=mode):
+                r = subprocess.run(
+                    [sys.executable, SCRIPT, *self.args(*mode)],
+                    capture_output=True, env=env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_file_above_the_project_root_is_refused(self):
+        write(self.path('blocker'), b'mine')
+        self.root = self.path('blocker', 'world')
+        for mode in ((), ('--check',), ('--keep-existing',)):
+            with self.subTest(mode=mode):
+                r = self.run_script(*mode)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn('is not a folder', r.stderr)
+
     def test_an_unlistable_source_folder_is_an_error(self):
         module = self.load()
         real, reached = os.scandir, []

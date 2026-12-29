@@ -96,6 +96,10 @@ def check_folders(root, relatives):
         while parent:
             needed.add(os.path.join(root, parent))
             parent = os.path.dirname(parent)
+    above = os.path.dirname(root)
+    while above != os.path.dirname(above):
+        needed.add(above)
+        above = os.path.dirname(above)
     for folder in sorted(needed):
         if os.path.lexists(folder) and not os.path.isdir(folder):
             raise Stop(2, f'{folder} is not a folder')
@@ -254,6 +258,10 @@ def main():
                       help='Report what a run would do and write nothing')
     mode.add_argument('--keep-existing', action='store_true',
                       help='Keep differing files and write the missing ones')
+    # A name outside the output's code page is escaped, not an error.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(errors='backslashreplace')
     args = parser.parse_args()
     try:
         return install(args)

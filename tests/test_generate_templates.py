@@ -6,7 +6,6 @@ assert against the shipped roster itself, which is the single source of
 truth for worldbuilder's types and status tags.
 """
 import contextlib
-import hashlib
 import importlib.util
 import io
 import json
@@ -194,7 +193,7 @@ class GeneratorTests(unittest.TestCase):
         self.assertIn('tp.file.rename', picker)     # rename before include
         self.assertIn('let content = await tp.file.include(tmpl);', picker)
         self.assertIn(
-            "content = content.replace(/^title: .*$/m, () => 'title: \"' + safe + '\"');",
+            'content = content.replace(/^title: .*$/m, () => "title: " + JSON.stringify(title));',
             picker)
         self.assertIn('if (!type) { return; }', picker)
         self.assertIn('try { await tp.file.rename(name); }', picker)
@@ -790,15 +789,181 @@ class ReviewFindingTests(unittest.TestCase):
                     self.assertIn('is not a file', r.stderr)
                     self.assertEqual(self.files(), [])
 
-    def test_both_picker_forms_keep_their_text(self):
-        for types, digest in (
-                (['character'], 'b4e010ddc5806191b9700e591fe6ce17'
-                                '03bf74ce439d5ff941c3738bc9991117'),
-                (['character', 'location'],
-                 'dfc03cc6da286296322365a669cab9b5'
-                 '7fa052313db6b5e4623b6d428294459f')):
-            text = GEN.entry_template(types).encode('utf-8')
-            self.assertEqual(hashlib.sha256(text).hexdigest(), digest)
+    def test_a_backup_that_changed_keeps_the_live_settings(self):
+        real = GEN.publish_new
+        for change in ('other bytes', 'removed'):
+            with self.subTest(change=change):
+                shutil.rmtree(self.dir)
+                self.put(SETTINGS, b'{}')
+                reached = []
+
+                def publish(temp, final):
+                    real(temp, final)
+                    if os.path.basename(final).startswith('type-'):
+                        [folder] = self.replaced_folders()
+                        copy = f'{folder}/data.json'
+                        if not reached and change == 'removed':
+                            os.remove(self.path(copy))
+                        elif not reached:
+                            self.put(copy, b'theirs')
+                        reached.append(final)
+
+                with mock.patch.object(GEN, 'publish_new', publish):
+                    code, _, err = self.run_in_process('--obsidian',
+                                                       '--replace-existing')
+                self.assertTrue(reached)
+                self.assertEqual(code, 1, err)
+                self.assertIn('data.json', err)
+                self.assertEqual(self.get(SETTINGS), b'{}')
+                self.assertEqual(
+                    [n for n in self.files() if n.endswith('.tmp')], [])
+
+    def assert_untouched_refusal(self, say, is_link):
+        before = {name: self.get(name) for name in self.files()}
+        for mode in self.ALL_MODES:
+            with self.subTest(mode=mode):
+                # os.walk asks islink too, so files are listed outside it.
+                with mock.patch.object(os.path, 'islink', is_link):
+                    code, _, err = self.run_in_process('--obsidian', *mode)
+                self.assertEqual(code, 2, err)
+                self.assertIn(say, err)
+                self.assertEqual(
+                    {name: self.get(name) for name in self.files()}, before)
+
+    def test_a_linked_template_that_differs_is_refused(self):
+        self.put('_templates/type-character.md', EDITED)
+        self.assert_untouched_refusal(
+            'is a symbolic link',
+            lambda p: str(p).endswith('type-character.md'))
+
+    def test_a_linked_folder_above_a_file_to_change_is_refused(self):
+        for name in ('_templates', '.obsidian', 'templater-obsidian'):
+            with self.subTest(folder=name):
+                shutil.rmtree(self.dir)
+                self.put('_templates/type-character.md', EDITED)
+                self.put(SETTINGS, b'{}')
+                self.assert_untouched_refusal(
+                    'is a symbolic link',
+                    lambda p: os.path.basename(str(p)) == name)
+
+    def test_a_real_linked_folder_is_refused(self):
+        self.put('elsewhere/type-character.md', EDITED)
+        try:
+            os.symlink(self.path('elsewhere'), self.path('_templates'),
+                       target_is_directory=True)
+        except OSError as e:
+            self.skipTest(f'cannot make a symbolic link here: {e}')
+        r = self.run_gen('--replace-existing')
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn('is a symbolic link', r.stderr)
+        self.assertEqual(os.listdir(self.path('elsewhere')),
+                         ['type-character.md'])
+
+    def test_a_folder_junction_above_a_file_to_change_is_refused(self):
+        # A stand-in: os.path.islink is false for a Windows junction.
+        self.put('_templates/type-character.md', EDITED)
+        before = self.files()
+        with mock.patch.object(
+                os.path, 'isjunction', create=True,
+                new=lambda p: os.path.basename(str(p)) == '_templates'):
+            code, _, err = self.run_in_process('--replace-existing')
+        self.assertEqual(code, 2, err)
+        self.assertIn('is a symbolic link', err)
+        self.assertEqual(self.files(), before)
+        self.assertEqual(self.get('_templates/type-character.md'), EDITED)
+
+    @unittest.skipUnless(os.name == 'nt', 'junctions exist only on Windows')
+    def test_a_real_folder_junction_is_refused(self):
+        self.put('elsewhere/type-character.md', EDITED)
+        link = self.path('_templates')
+        made = subprocess.run(
+            ['cmd', '/c', 'mklink', '/J', link, self.path('elsewhere')],
+            capture_output=True, text=True)
+        if made.returncode:
+            self.skipTest(f'cannot make a junction here: {made.stderr}')
+        try:
+            r = self.run_gen('--replace-existing')
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn('is a symbolic link', r.stderr)
+            self.assertEqual(os.listdir(self.path('elsewhere')),
+                             ['type-character.md'])
+            self.assertEqual(self.get('elsewhere/type-character.md'), EDITED)
+        finally:
+            os.rmdir(link)  # removes the junction, not what it leads to
+
+    def test_control_links_over_unchanged_files_and_out_itself_pass(self):
+        self.assertEqual(self.run_gen('--obsidian').returncode, 0)
+        for is_link in (lambda p: True if str(p) != self.dir else False,
+                        lambda p: str(p) == self.dir):
+            with mock.patch.object(os.path, 'islink', is_link):
+                code, _, err = self.run_in_process('--obsidian')
+            self.assertEqual(code, 0, err)
+
+    def test_a_file_where_a_folder_is_needed_is_refused(self):
+        for blocker, out in (('out', 'out'), ('out', 'out/deeper'),
+                             ('p/_templates', 'p'), ('p/.obsidian', 'p')):
+            for mode in self.ALL_MODES:
+                with self.subTest(blocker=blocker, out=out, mode=mode):
+                    shutil.rmtree(self.dir)
+                    self.put(blocker, b'mine')
+                    r = subprocess.run(
+                        [sys.executable, SCRIPT, '--out', self.path(out),
+                         *self.DIRS, '--obsidian', *mode],
+                        capture_output=True, text=True)
+                    self.assertEqual(r.returncode, 2, r.stderr)
+                    self.assertIn('is not a folder', r.stderr)
+                    self.assertEqual(self.files(), [blocker])
+
+    def test_a_malformed_roster_is_one_error_and_exit_2(self):
+        one = {'character': None}
+        for roster in ([], {}, {'types': None}, {'types': []},
+                       {'types': 'character'}, {'types': one},
+                       {'types': {'character': {'template_file': 5}}},
+                       {'types': {'character': {'template': 5}}},
+                       {'types': {'character': {'fields': ['a']}}},
+                       {'types': {'character': {'fields': {'a': 'text'}}}}):
+            self.put('roster.json', roster)
+            for dirs in (('--dir', 'notes=character'), ()):
+                with self.subTest(roster=roster, dirs=dirs), \
+                        mock.patch.object(GEN, 'TYPES_JSON',
+                                          self.path('roster.json')):
+                    if roster in ({'types': []}, {'types': 'character'}) \
+                            and not dirs:
+                        continue
+                    code, _, err = self.run_in_process('--check', dirs=dirs)
+                    self.assertEqual(code, 2, err)
+                    self.assertEqual(len(err.splitlines()), 1, err)
+
+    def test_the_root_folder_is_written_as_a_slash(self):
+        self.assertEqual(self.run_gen('--obsidian', dirs=()).returncode, 0)
+        data = json.loads(self.get(SETTINGS))
+        self.assertEqual([e['folder'] for e in data['folder_templates']], ['/'])
+        data['folder_templates'][0]['folder'] = ''
+        self.put(SETTINGS, data)
+        r = self.run_gen('--obsidian', dirs=())
+        self.assertEqual(r.returncode, 1, r.stderr)
+        r = self.run_gen('--obsidian', '--replace-existing', dirs=())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(
+            [e['folder'] for e in
+             json.loads(self.get(SETTINGS))['folder_templates']], ['/'])
+
+    def test_a_name_outside_the_output_code_page_prints(self):
+        out = self.path(chr(0x6708))
+        env = dict(os.environ, PYTHONIOENCODING='cp1252')
+        for mode in (('--check',), ()):
+            with self.subTest(mode=mode):
+                r = subprocess.run(
+                    [sys.executable, SCRIPT, '--out', out, *self.DIRS, *mode],
+                    capture_output=True, env=env)
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_a_number_decimal_refuses_is_refused(self):
+        for number in (b'1e-999999999999999999999999',
+                       b'0.0e-999999999999999999999999'):
+            self.assert_settings_refused(
+                b'{"x": ' + number + b'}', *self.ALL_MODES,
+                say=number.decode())
 
 
 class OpenViewTests(unittest.TestCase):

@@ -129,9 +129,12 @@ them. From here on, a note created in `notes/`, `project/` or `reference/` insid
 Obsidian receives compliant frontmatter and its type body at creation —
 the type-picker asks one question in mixed directories.
 
-This holds unless the generator listed a kept setting or template (a line
-that starts with `kept:`). In that case, do not say that these folders are
-ready: tell the human which settings and templates were kept.
+This holds unless the chrome installer (Step 4) listed a kept file (a line
+that starts with `Kept `) or the generator listed a kept setting or template
+(a line that starts with `kept:`). A kept
+`.obsidian/community-plugins.json` without Templater leaves every new note
+empty. In either case, do not say that these folders are ready: tell the
+human what was kept.
 
 This applies to notes created from here on, and only inside Obsidian. It
 does not reach back to the three documents Step 5 already created, which

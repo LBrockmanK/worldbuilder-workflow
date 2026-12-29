@@ -32,8 +32,8 @@ TEMPLATE_DIR = os.path.join(ROOT, 'defaults', 'templates')
 MOMENT_DATE = '<% moment.utc().format("YYYY-MM-DD") %>'
 UNIVERSAL_ORDER = ('type', 'title', 'description', 'tags', 'created',
                    'resources')
-# A failed rename leaves the title the type template wrote (the file's real
-# name) and says so. Templater may or may not offer Obsidian's module.
+# A failed rename is said so; the title is then the file's real name.
+# Templater may or may not offer Obsidian's module.
 RENAME_LINES = (
     'let renameFailed = false;',
     'if (name) { try { await tp.file.rename(name); } catch (e) {',
@@ -45,10 +45,9 @@ RENAME_LINES = (
 # The end of both picker forms.
 TITLE_LINES = (
     '// tp.file.title is captured before the rename; stamp the real name',
-    'if (name && !renameFailed) {',
-    '  const safe = name.replace(/\\\\/g, "\\\\\\\\").replace(/"/g, \'\\\\"\');',
-    '  content = content.replace(/^title: .*$/m, () => \'title: "\' + safe + \'"\');',
-    '}',
+    'const title = name && !renameFailed ? name : tp.file.title;',
+    # A JSON string is a quoted YAML string: "Yes" and "#1" stay text.
+    'content = content.replace(/^title: .*$/m, () => "title: " + JSON.stringify(title));',
     'tR += content;',
 )
 
@@ -252,7 +251,11 @@ def unique_keys(pairs):
 def kept_number(text):
     """A decimal number of the settings file, if a rewrite keeps its value."""
     value = float(text)
-    if math.isinf(value) or Decimal(text) != Decimal(repr(value)):
+    try:
+        same = not math.isinf(value) and Decimal(text) == Decimal(repr(value))
+    except ArithmeticError:  # an exponent that Decimal itself refuses
+        same = False
+    if not same:
         raise ValueError(f'a rewrite would change the number {text}')
     return value
 
@@ -265,6 +268,31 @@ def not_usable(path):
     """True when something that is not a file, or a link to nothing, has
     the name."""
     return os.path.lexists(path) and not os.path.isfile(path)
+
+
+def blocking_file(path):
+    """The nearest thing above `path` that stands where a folder is needed,
+    or None."""
+    folder = os.path.dirname(os.path.abspath(path))
+    while folder != os.path.dirname(folder):
+        if os.path.lexists(folder) and not os.path.isdir(folder):
+            return folder
+        folder = os.path.dirname(folder)
+    return None
+
+
+def link_below(out, path):
+    """The first symbolic link or Windows junction on the way from `out` down
+    to `path`, `path` itself included, or None. `out` and what lies above it
+    may be links."""
+    current = out
+    for part in os.path.relpath(path, out).split(os.sep):
+        current = os.path.join(current, part)
+        # os.path.islink is false for a junction; isjunction is Python 3.12+
+        isjunction = getattr(os.path, 'isjunction', lambda p: False)
+        if os.path.islink(current) or isjunction(current):
+            return current
+    return None
 
 
 def plan_settings(path, attachments, replace):
@@ -313,19 +341,20 @@ def plan_settings(path, attachments, replace):
         found = [e for e in entries if e['folder'].strip('/') == name]
         if len(found) > 1:
             fail(2, f'{path} connects the folder {name!r} twice')
-        if not found:
-            added.append({'folder': name, 'template': template})
-            continue
         # Templater compares the entry with the folder's path as it stands
         # ("/" for the root), so another spelling never matches.
-        spelled = found[0]['folder'] in ((name,) if name else ('', '/'))
+        plugin_name = name or '/'
+        if not found:
+            added.append({'folder': plugin_name, 'template': template})
+            continue
+        spelled = found[0]['folder'] == plugin_name
         if found[0]['template'] != template or not spelled:
             conflicts.append(f'folder {found[0]["folder"]!r} -> '
                              f'{found[0]["template"]} in {path}')
             if replace:
                 found[0]['template'] = template
                 if not spelled:
-                    found[0]['folder'] = name
+                    found[0]['folder'] = plugin_name
                 changed = True
     if added:
         data['folder_templates'] = entries + added
@@ -336,8 +365,17 @@ def plan_settings(path, attachments, replace):
     return old, new, conflicts
 
 
-def write_settings(path, old, new):
-    """Create the settings file, or replace it if it still holds `old`."""
+def holds(path, data):
+    try:
+        with open(path, 'rb') as f:
+            return f.read() == data
+    except OSError:
+        return False
+
+
+def write_settings(path, old, new, copy=None):
+    """Create the settings file, or replace it if it still holds `old` and
+    the backup `copy`, where one was made, does too."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if old is None:
         try:
@@ -353,6 +391,10 @@ def write_settings(path, old, new):
         if read_bytes(path) != old:
             fail(1, f'{path} changed during the run; it was left as it is. '
                     'The templates are written; run again to merge it.')
+        if copy and not holds(copy, old):
+            fail(1, f'the backup {copy} no longer holds the old settings; '
+                    f'{path} was left as it is. The templates are written; '
+                    'run again to merge it.')
         os.replace(temp, path)
     finally:
         if os.path.exists(temp):
@@ -382,8 +424,11 @@ def main():
                     'the settings file in the instant before it is replaced '
                     'loses that save. Outside Windows, a file that appears in '
                     'the replaced folder in the instant before a template is '
-                    'moved there is overwritten. A settings file that is a '
-                    'symbolic link and would have to change stops the run.')
+                    'moved there is overwritten. A template that differs and '
+                    'is a symbolic link stops the run. So does a settings file '
+                    'that is a symbolic link and would have to change, and a '
+                    'symbolic link or Windows junction among the folders below '
+                    '--out that leads to a file the run would change.')
     ap.add_argument('--out', required=True)
     ap.add_argument('--dir', action='append', default=[],
                     help='path=type[,type...] — types allowed in that dir')
@@ -398,10 +443,24 @@ def main():
     mode.add_argument('--replace-existing', action='store_true',
                       help='move differing templates into a new folder and '
                            'write new ones')
+    # A name outside the output's code page is escaped, not an error.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(errors='backslashreplace')
     args = ap.parse_args()
 
     config = load_roster()
+    try:
+        emitted, attachments, outputs = plan_outputs(config, args)
+    except (KeyError, TypeError, AttributeError) as e:
+        fail(2, f'the type roster {TYPES_JSON} does not have the expected '
+                f'shape: {e!r}')
+    run(args, emitted, attachments, outputs)
 
+
+def plan_outputs(config, args):
+    """(type names, folder attachments, {folded name: (name, bytes)}), all
+    built from the roster in memory."""
     if args.dir:
         dirs = parse_dirs(args.dir, config)
     else:
@@ -434,11 +493,20 @@ def main():
             fail(2, f'two folders give the picker name {name!r} '
                     'with different types')
         attachments.append((path, f'_templates/{first}'))
+    return emitted, attachments, outputs
 
+
+def run(args, emitted, attachments, outputs):
     templates = os.path.join(args.out, '_templates')
+    settings = os.path.join(args.out, '.obsidian', 'plugins',
+                            'templater-obsidian', 'data.json')
+    targets = [os.path.join(templates, name) for name, _ in outputs.values()]
+    for target in targets + ([settings] if args.obsidian else []):
+        blocker = blocking_file(target)
+        if blocker:
+            fail(2, f'{blocker} is not a folder')
     missing, differing, equal = [], [], []
-    for name, data in outputs.values():
-        target = os.path.join(templates, name)
+    for target, (_, data) in zip(targets, outputs.values()):
         if not_usable(target):
             fail(2, f'{target} is not a file')
         old = read_bytes(target)
@@ -449,20 +517,22 @@ def main():
         else:
             equal.append(target)
 
-    settings = os.path.join(args.out, '.obsidian', 'plugins',
-                            'templater-obsidian', 'data.json')
     old_settings = new_settings = None
     conflicts = []
     if args.obsidian:
-        linked = os.path.islink(settings)
-        if not_usable(settings) and not linked:
+        if not_usable(settings) and not os.path.islink(settings):
             fail(2, f'{settings} is not a file')
         old_settings, new_settings, conflicts = plan_settings(
             settings, attachments, args.replace_existing)
-        if linked and new_settings is not None:
-            fail(2, f'{settings} is a symbolic link to '
-                    f'{os.path.realpath(settings)} and the run would have to '
-                    'change it; nothing was written')
+    changing = [target for target, _ in missing + differing]
+    if new_settings is not None:
+        changing.append(settings)
+    for target in changing:
+        link = link_below(args.out, target)
+        if link:
+            fail(2, f'{link} is a symbolic link to {os.path.realpath(link)} '
+                    'and the run would have to change what it leads to; '
+                    'nothing was written')
     summary = (f'{len(emitted)} type template(s), '
                f'{len(attachments)} folder attachment(s).')
     differences = [target for target, _ in differing] + conflicts
@@ -532,7 +602,9 @@ def main():
             create_file(target, data)
             written.append(target)
         if new_settings is not None:
-            write_settings(settings, old_settings, new_settings)
+            write_settings(settings, old_settings, new_settings,
+                           os.path.join(replaced, 'data.json')
+                           if backup else None)
     except LinkRefused as e:
         fail(2, f'{e}; {account()}')
     except FileExistsError as e:

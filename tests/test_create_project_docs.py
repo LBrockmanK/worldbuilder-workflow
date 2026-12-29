@@ -157,17 +157,23 @@ class SafeWriteTests(unittest.TestCase):
         self.assertEqual(os.listdir(self.root), [])
 
     def test_a_write_cut_short_leaves_no_document(self):
-        for fault in ('os._exit(7)', "raise OSError(28, 'disk full')"):
+        # A killed run may leave its temporary file; a run that ends by
+        # itself adds nothing.
+        for fault, code, added in (
+                ('os._exit(7)', 7, 1),
+                ("raise OSError(28, 'disk full')", 2, 0)):
             with self.subTest(fault=fault):
+                before = self.listing()
                 r = self.run_faulted(f'''
 def publish_new(temp, final):
     reached()
     {fault}
 m.publish_new = publish_new
 ''')
-                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual(r.returncode, code, r.stderr)
                 self.assertEqual(
                     [n for n in self.listing() if n in DOCS], [])
+                self.assertEqual(len(self.listing()), len(before) + added)
         r = self.run_script()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertTrue(set(DOCS) <= set(self.listing()))
@@ -279,6 +285,49 @@ class UnusableTargetTests(unittest.TestCase):
                     self.assertIn('is not a file', r.stderr)
                     self.assertEqual(os.listdir(os.path.join(root, 'project')),
                                      ['plan.md'])
+
+
+class DocumentFailureTests(unittest.TestCase):
+    setUp = SafeWriteTests.setUp
+    write = SafeWriteTests.write
+    run_faulted = SafeWriteTests.run_faulted
+
+    def test_a_malformed_roster_is_one_error_and_exit_2(self):
+        path = os.path.join(self.tmp, 'roster.json')
+        for roster in (b'[]', b'{}', b'{"types": null}', b'{"types": []}',
+                       b'{"types": {"plan": null}}',
+                       b'{"types": {"plan": {"template_file": 5}}}'):
+            with self.subTest(roster=roster):
+                self.write(path, roster)
+                r = self.run_faulted(f'm.TYPES_FILE = {path!r}\nreached()')
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertNotIn('Traceback', r.stderr)
+                self.assertEqual(os.listdir(self.root), [])
+
+    def test_a_name_outside_the_output_code_page_prints(self):
+        root = os.path.join(self.tmp, chr(0x6708))
+        env = dict(os.environ, PYTHONIOENCODING='cp1252')
+        for mode in (('--check',), (), ()):
+            with self.subTest(mode=mode):
+                r = subprocess.run(
+                    [sys.executable, SCRIPT, '--project-root', root,
+                     '--name', 'Test World', *mode],
+                    capture_output=True, env=env)
+                self.assertNotIn(b'Traceback', r.stderr)
+
+        self.assertEqual(r.returncode, 1, r.stderr)
+
+    def test_a_file_above_the_project_root_is_refused(self):
+        blocker = os.path.join(self.tmp, 'blocker')
+        self.write(blocker, b'mine')
+        for mode in ((), ('--check',)):
+            with self.subTest(mode=mode):
+                r = subprocess.run(
+                    [sys.executable, SCRIPT, '--project-root',
+                     os.path.join(blocker, 'world'), '--name', 'Test World',
+                     *mode], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn('is not a folder', r.stderr)
 
 
 class ExportDiffLookupTests(unittest.TestCase):

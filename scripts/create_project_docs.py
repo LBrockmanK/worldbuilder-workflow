@@ -7,9 +7,9 @@ with a single mechanical invocation.
 Everything is checked before the first write, and an existing document is
 never written. By default any existing document stops the run (exit 1);
 --keep-existing creates only the missing ones. --check writes nothing.
-Exit 2: a wrong argument, an unreadable body template, a document's name
-taken by something that is not a file, a missing PyYAML or a volume without
-hard links.
+Exit 2: a wrong argument, an unreadable or misshapen body template or type
+roster, a document's name or a needed folder taken by something else, a
+missing PyYAML or a volume without hard links.
 """
 
 import argparse
@@ -110,6 +110,10 @@ def main():
                       help='Report what a run would do and write nothing')
     mode.add_argument('--keep-existing', action='store_true',
                       help='Keep existing documents and create the missing ones')
+    # A name outside the output's code page is escaped, not an error.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, 'reconfigure'):
+            stream.reconfigure(errors='backslashreplace')
     args = parser.parse_args()
 
     # The name goes into each heading; a break would leave text under it.
@@ -118,10 +122,12 @@ def main():
         return 2
 
     project_dir = os.path.join(args.project_root, 'project')
-    for folder in (args.project_root, project_dir):
+    folder = os.path.abspath(project_dir)
+    while folder != os.path.dirname(folder):  # and everything above it
         if os.path.lexists(folder) and not os.path.isdir(folder):
             print(f'ERROR {folder} is not a folder', file=sys.stderr)
             return 2
+        folder = os.path.dirname(folder)
 
     documents, missing, existing = {}, [], []
     try:
@@ -137,7 +143,8 @@ def main():
                 print(f'ERROR {path} is not a file', file=sys.stderr)
                 return 2
             (existing if os.path.lexists(path) else missing).append(path)
-    except (OSError, ValueError, KeyError) as e:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        # The last three: the roster does not have the expected shape.
         print(f'ERROR cannot read a body template or the type roster: {e}',
               file=sys.stderr)
         return 2
