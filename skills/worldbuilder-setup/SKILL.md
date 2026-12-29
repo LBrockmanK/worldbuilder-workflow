@@ -26,7 +26,7 @@ Resolve the scraibe plugin root — the directory containing `scripts/validate.p
 
 If nothing resolves, stop: "This plugin requires the scraibe plugin. Install it first."
 
-Record the resolved root — later steps use its scripts and defaults. Never hardcode this path; resolve it fresh each run.
+Record the resolved root as `<scraibe>` — later steps use its scripts and defaults. Never hardcode this path; resolve it fresh each run.
 
 ### Step 2: Check enablement at the working tree root
 
@@ -38,7 +38,7 @@ Determine that root first: it is the directory the session was started in — th
 
 A plugin counts as enabled when the session root's effective selection enables it, or when the user-level settings enable it and the session root does not disable it. A disable at the session root, or no selection recorded there, still stops.
 
-Resolve this plugin's root, called `<worldbuilder>` (the same name Steps 5 and 6 use), by the first route that works:
+Resolve this plugin's root, called `<worldbuilder>` (the name Steps 4 to 6 use), by the first route that works:
 
 1. `${CLAUDE_PLUGIN_ROOT}`, when it is set and contains `scripts/check_enablement.py`.
 2. Otherwise read `~/.claude/plugins/installed_plugins.json` and take the `installPath` of the entry whose key starts with `worldbuilder-workflow@`. That entry is a list of installs: when it holds more than one, take the install whose `projectPath` equals `<session-root>`, and the first otherwise.
@@ -70,28 +70,43 @@ If the domain folder does not exist, stop with this message: "The world's domain
 
 ### Step 4: Install the chrome
 
-- Copy `<scraibe>/defaults/obsidian/` to `<project>/.obsidian/`.
-- Overlay this skill's `worldvault/.obsidian/` directory on top (app config, community-plugin registration, and the vendored Templater plugin).
-- Copy this skill's `worldvault/Home.md` to the project root, replacing `{{PROJECT_NAME}}` with the project name.
-- Copy this skill's `worldvault/_bases/` directory to `<project>/_bases/`.
-- Create empty directories: `notes/`, `project/`, `reference/`, `_attachments/`.
-- Write these four lines into `<project>/.gitignore`, appending to the file when it exists and creating it otherwise. Skip any line the file already holds, so a second run adds no duplicate. They keep the built archives, the trial packages and the extract and prune scratch folders out of git; the world file under `exports/ainime/`, its `config.json` and the picture files it names stay tracked, and the project keeps no manifest.
+`<project>` is the project root written out in full, and `<Name>` is the name asked for in Step 2.
 
-  ```
-  exports/releases/
-  exports/trial/
-  exports/ainime/extract-*/
-  exports/ainime/assets-pruned-*/
-  ```
+**Check first.** Run these three commands before any command that writes. Run each line on its own and note its exit code. They write nothing.
+
+```
+python "<worldbuilder>/scripts/install_chrome.py" --project-root "<project>" --name "<Name>" --scraibe "<scraibe>" --check
+python "<worldbuilder>/scripts/create_project_docs.py" --project-root "<project>" --name "<Name>" --check
+python "<worldbuilder>/scripts/generate_templates.py" --out "<project>" --dir "notes/=character,location,faction,event,concept,story" --dir "project/=foundation,plan,direction" --dir "reference/=reference" --obsidian --check
+```
+
+- Exit code 2 from any of the three comes first, even when another check gave 1. It is an error in the installation or the input: **stop** and show the message.
+- Otherwise, exit code 1 from any of the three means that files exist that setup would not write. Show the human the listed files and ask whether to keep them and add only what is missing, or to stop. On "keep", run the writing commands of Steps 4 to 6, which are the lines without `--check`, with `--keep-existing` added to each. Do not add it to a `--check` line: the two options exclude each other.
+- When all three give exit code 0, go on.
+
+**Then install the chrome:**
+
+```
+python "<worldbuilder>/scripts/install_chrome.py" --project-root "<project>" --name "<Name>" --scraibe "<scraibe>"
+```
+
+It installs scraibe's default Obsidian settings with this skill's `worldvault/.obsidian/` laid over them (app config, community-plugin registration, the vendored Templater plugin), `Home.md` with the world's name, and `_bases/`. It creates the empty directories `notes/`, `project/`, `reference/` and `_attachments/`, and replaces no file.
+
+It also adds to `<project>/.gitignore` whichever of these lines the file lacks. They keep the built archives, the trial packages and the extract and prune scratch folders out of git. The world file under `exports/ainime/`, its `config.json` and the picture files it names stay tracked, and the project keeps no manifest.
+
+```
+exports/releases/
+exports/trial/
+exports/ainime/extract-*/
+exports/ainime/assets-pruned-*/
+```
 
 Chrome lives at the vault root — `Home.md` and the Bases carry no vault frontmatter, and that is correct. Scraibe's corpus rule excludes reserved spaces (`+/`, `repo/`, `.claude/`, `Imports/`), so nothing there is validated as a vault document.
 
 ### Step 5: Create the project documents
 
-From the project root, with this plugin's root recorded as `<worldbuilder>`:
-
 ```
-python <worldbuilder>/scripts/create_project_docs.py --project-root . --name "<Name>"
+python "<worldbuilder>/scripts/create_project_docs.py" --project-root "<project>" --name "<Name>"
 ```
 
 This creates `project/foundation.md`, `project/plan.md`, `project/direction.md` with correct frontmatter (an empty `tags` list), body templates from `defaults/types.json`.
@@ -100,13 +115,9 @@ Verify that all three files exist and that `project/plan.md` contains the `## Ca
 
 ### Step 6: Generate the creation templates
 
-From the project root, with this plugin's root recorded as `<worldbuilder>`:
-
-    python <worldbuilder>/scripts/generate_templates.py --out . \
-      --dir "notes/=character,location,faction,event,concept,story" \
-      --dir "project/=foundation,plan,direction" \
-      --dir "reference/=reference" \
-      --obsidian
+```
+python "<worldbuilder>/scripts/generate_templates.py" --out "<project>" --dir "notes/=character,location,faction,event,concept,story" --dir "project/=foundation,plan,direction" --dir "reference/=reference" --obsidian
+```
 
 The generator reads its type roster from this plugin's own
 `defaults/types.json` — there is no `--config`, and nothing is read from
@@ -122,10 +133,14 @@ This applies to notes created from here on, and only inside Obsidian. It
 does not reach back to the three documents Step 5 already created, which
 is why Step 5 applies their bodies itself.
 
+To regenerate the templates later, add `--replace-existing` to this command.
+Close the vault in Obsidian before that run. Setup itself never uses the
+option.
+
 ### Step 7: Validate and hand off
 
 ```
-python <scraibe>/scripts/validate.py project --root . --format human
+python "<scraibe>/scripts/validate.py" project --root "<project>" --format human
 ```
 
 There is no rules-generation step: scraibe retired `generate_rules.py` and the generated-rules mechanism with it. Project conventions live in the project's own agent-conventions file, which `scraibe:setup` maintains.
