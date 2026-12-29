@@ -1,7 +1,7 @@
-"""The audit every export passes before packaging: a script check and a model read of the world file.
+"""The audit every export passes before packaging: a script check and a model read of the world file (or a reason: `build --without-model-read`).
 
 Usage (run from anywhere; a world folder is given by path):
-  python -I scripts/audit_world.py script (--world FOLDER [--game G] | --file PATH) [--segments S S S] [--patterns FILE]
+  python -I scripts/audit_world.py script (--world FOLDER [--game G] | --file PATH) [--segments S ...] [--patterns FILE]
                                      [--config FILE]
       Runs the ten script checks on FOLDER/<game>/world.json (or any world file with --file), prints each
       check as PASS, FAIL or REPORT naming the field and the offending text, and writes the same text as a NEW file
@@ -16,7 +16,7 @@ Usage (run from anywhere; a world folder is given by path):
           never a failure, because a capitalised-word heuristic cannot tell a missing entry from a name in passing
         4 character colours: a `text-<hue>-<shade>` class, shade 300 or 400, one the platform's stylesheet defines (the
           set is in scripts/platform-colours.json, with its source URL and date), unique across the world's whole cast
-        5 calendar: daysPerSeason 14, daySegments exactly the three declared names, the fields that name segments
+        5 calendar: daysPerSeason 14, daySegments exactly the declared names (any count, at least one), the fields that name segments
           (weatherPools per season, locations) keyed by exactly those names, artStyle.background.time_contexts by the names lowercased
           with spaces as underscores (Blood Day -> blood_day, the form the platform reads), calendarConfig.baseYear and
           startingYear each a whole number when present and equal when both are present, every story trigger's
@@ -61,7 +61,8 @@ Model-read pass condition: the newest *-model.txt in the audit folder that carri
 object keyed by the finding's first quoted text with one full sentence (at least six words, ending in a full
 stop) saying why the text stands. A finding the file was
 changed to fix needs no disposition: the change makes the report stale and a fresh read follows.
-build_world.py --check runs the script checks (printing, writing no file); the release command's build runs both parts first.
+build_world.py --check runs the script checks (printing, writing no file); the release command's build runs both parts first (its --without-model-read "<reason>"
+records a reason in place of the model read).
 """
 import argparse, functools, hashlib, json, re, secrets, shutil, subprocess, sys, tempfile, unicodedata
 from datetime import datetime, timezone
@@ -89,7 +90,6 @@ TRIGGER_KINDS = ("opening", "world", "quest", "character")
 # The platform's story-trigger recurrence field (ainime-games.com script bundle, 2026-10-21): the editor writes "recurrence" as one of
 # these and "recurring" as true exactly for "yearly"; "interval" also carries "recurrenceIntervalDays".
 RECURRENCES = ("once", "yearly", "seasonal", "weekly", "interval")
-SEGMENT_COUNT = 3
 # string keys that hold ids, paths or class names rather than prose; the name check skips them
 NAME_SKIP_KEYS = {"id", "url", "color", "worldId", "image", "baseImage", "keywords", "expressions", "recurring"}
 STOP = set("""a an the and but or if when while as after before of in on at to for with from by is are was were be it its
@@ -301,7 +301,7 @@ def is_whole(value) -> bool:
 def check_calendar(world: dict, segments, event_keys: bool = True, limit_years=DEFAULT_TRIGGER_DAY_LIMIT_YEARS) -> Check:
     """`limit_years` is the world's limit of a story event's day in years, as config.json "audit" sets it (any value, so
     an invalid one is reported here); a limit that is not a whole number of 1 or more skips only the upper-limit comparison."""
-    c = Check(5, "calendar: 14-day seasons, the three declared segments, coupled keys, year fields, trigger days, character-event justifications")
+    c = Check(5, "calendar: 14-day seasons, the declared segments, coupled keys, year fields, trigger days, character-event justifications")
     limit_ok = is_whole(limit_years) and limit_years >= 1
 
     def trigger_days(year):
@@ -326,9 +326,8 @@ def check_calendar(world: dict, segments, event_keys: bool = True, limit_years=D
         trigger_days(None)
         return c
     declared = list(segments or [])
-    if len(declared) != SEGMENT_COUNT:
-        c.lines.append(f"declared segments {declared}: the world must declare exactly {SEGMENT_COUNT} "
-                       "(config.json \"segments\" or --segments)")
+    if not declared:
+        c.lines.append("declared segments: the world declares none (config.json \"segments\" or --segments)")
     if cal.get("daysPerSeason") != DAYS_PER_SEASON:
         c.lines.append(f"calendarConfig.daysPerSeason: {cal.get('daysPerSeason')!r}, expected {DAYS_PER_SEASON}")
     if cal.get("daySegments") != declared:
