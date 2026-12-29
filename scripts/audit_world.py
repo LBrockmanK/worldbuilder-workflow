@@ -816,12 +816,23 @@ def is_disposition(value) -> bool:
     return len(text.split()) >= MIN_DISPOSITION_WORDS and text.endswith((".", ".”", ".\""))
 
 
+def quote_groups(keys) -> dict:
+    """{quote key: the positions in the report of the findings that have it}."""
+    groups = {}
+    for i, key in enumerate(keys):
+        groups.setdefault(key, []).append(i)
+    return groups
+
+
 def disposition_keys(findings) -> list:
     """Where dispositions.json holds each finding's sentence: (key, sub-key). The sub-key is None for a finding that
     alone has its quote key, else "<place among the findings with that key, from 1>: <text>"."""
-    keys = [key for _, _, key in findings]
-    return [(key, f"{keys[:i].count(key) + 1}: {text}" if keys.count(key) > 1 else None)
-            for i, (_, text, key) in enumerate(findings)]
+    addresses = [(key, None) for _, _, key in findings]
+    for key, places in quote_groups(key for key, _ in addresses).items():
+        if len(places) > 1:
+            for place, i in enumerate(places, 1):
+                addresses[i] = (key, f"{place}: {findings[i][1]}")
+    return addresses
 
 
 def disposition_problem(report: str, n: int, key: str, sub, others, disp: dict):
@@ -867,8 +878,10 @@ def model_read_problems(game_dir: Path, world_bytes: bytes):
     disp_path = audit / "dispositions.json"
     disp = json.loads(disp_path.read_text(encoding="utf-8")) if disp_path.exists() else {}
     problems = []
-    for i, ((n, _, key), (_, sub)) in enumerate(zip(findings, disposition_keys(findings))):
-        others = [m for j, (m, _, other) in enumerate(findings) if other == key and j != i]
+    addresses = disposition_keys(findings)
+    groups = quote_groups(key for key, _ in addresses)
+    for i, ((n, _, _), (key, sub)) in enumerate(zip(findings, addresses)):
+        others = [] if sub is None else [findings[j][0] for j in groups[key] if j != i]
         line = disposition_problem(latest.name, n, key, sub, others, disp)
         if line:
             problems.append(line)

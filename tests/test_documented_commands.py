@@ -305,9 +305,12 @@ class SettingsBesideTheFile(unittest.TestCase):
     def check_run(self, world, settings, code, result):
         """`script --file`, with `settings` as the config.json beside the file and no --segments."""
         with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'world.json'
+            # the tool looks for art settings beside the file and one folder up: both belong to the fixture
+            folder = Path(tmp) / 'world'
+            folder.mkdir()
+            path = folder / 'world.json'
             path.write_text(json.dumps(world), encoding='utf-8')
-            (Path(tmp) / 'config.json').write_text(json.dumps(settings), encoding='utf-8')
+            (folder / 'config.json').write_text(json.dumps(settings), encoding='utf-8')
             found, out = run_main(audit_world, 'script', '--file', str(path))
         self.assertEqual(found, code, out)
         self.assertIn(result, out)
@@ -321,6 +324,12 @@ class SettingsBesideTheFile(unittest.TestCase):
         world = with_alternate_greeting(clean_world_json())
         self.check_run(world, {'segments': SEGMENTS}, 1, 'RESULT: FAIL (check 2)')
         self.check_run(world, {'segments': SEGMENTS, 'audit': EXEMPTION}, 0, 'RESULT: PASS')
+
+    def test_a_run_reads_no_file_of_the_shared_temporary_folder(self):
+        with tempfile.TemporaryDirectory() as shared:
+            (Path(shared) / 'art.json').write_text('{"sprite_type": "full_body"}', encoding='utf-8')
+            with mock.patch.object(tempfile, 'tempdir', shared):
+                self.check_run(clean_world_json(), {'segments': SEGMENTS}, 0, 'RESULT: PASS')
 
     def test_the_segments_reach_the_calendar_check(self):
         self.check_run(clean_world_json(), {'segments': SEGMENTS}, 0, 'RESULT: PASS')

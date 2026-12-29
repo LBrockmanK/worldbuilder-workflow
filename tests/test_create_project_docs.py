@@ -67,29 +67,44 @@ class ProjectRootTests(unittest.TestCase):
         self.assertIn('## Cast Plan', text)
         self.assertNotIn('## Phase Status', text)
 
-    def check_second_run(self, second_run):
-        """Each document holds a sentinel; after the second run it holds
-        the same bytes, and the run has refused."""
+    def write_sentinels(self):
         paths = {name: os.path.join(self.root, 'project', f'{name}.md')
                  for name in DOCUMENTS}
         for name, path in paths.items():
             with open(path, 'wb') as f:
                 f.write(f'sentinel of {name}'.encode())
-        self.assertEqual(second_run(), 1)
+        return paths
+
+    def check_sentinels(self, paths):
         for name, path in paths.items():
             with open(path, 'rb') as f:
                 self.assertEqual(f.read(), f'sentinel of {name}'.encode(),
                                  name)
 
+    def changed_documents(self, paths):
+        found = []
+        for name, path in paths.items():
+            with open(path, 'rb') as f:
+                if f.read() != f'sentinel of {name}'.encode():
+                    found.append(name)
+        return found
+
     def test_a_second_run_refuses_rather_than_overwriting(self):
-        self.check_second_run(lambda: run(self.root).returncode)
+        """Each document holds a sentinel; after the second run it holds
+        the same bytes, and the run has refused."""
+        paths = self.write_sentinels()
+        self.assertEqual(run(self.root).returncode, 1)
+        self.check_sentinels(paths)
 
     def test_the_second_run_check_fails_on_a_script_that_overwrites(self):
         # The stand-in raises only after the last document, so that the
         # script reaches all three before it refuses.
         for overwritten in (DOCUMENTS, ('foundation',), ('plan',),
                             ('direction',)):
+            reached = []
+
             def create_doc(project_dir, doc_type, *rest):
+                reached.append(doc_type)
                 path = os.path.join(project_dir, f'{doc_type}.md')
                 if doc_type in overwritten:
                     with open(path, 'w', encoding='utf-8') as f:
@@ -98,14 +113,17 @@ class ProjectRootTests(unittest.TestCase):
                     raise FileExistsError(path)
                 return path
 
-            def second_run():
-                return run_main(create_project_docs, '--project-root',
-                                self.root, '--name', 'Test World')[0]
-
             with self.subTest(overwritten=overwritten), mock.patch.object(
                     create_project_docs, 'create_doc', create_doc):
+                paths = self.write_sentinels()
+                code = run_main(create_project_docs, '--project-root',
+                                self.root, '--name', 'Test World')[0]
+                self.assertEqual(reached, list(DOCUMENTS))
+                self.assertEqual(self.changed_documents(paths),
+                                 list(overwritten))
+                self.assertEqual(code, 1)
                 with self.assertRaises(AssertionError):
-                    self.check_second_run(second_run)
+                    self.check_sentinels(paths)
 
 
 class ExportDiffLookupTests(unittest.TestCase):

@@ -76,7 +76,7 @@ def missing_names(note_type, document):
 
 
 def structure_sections(document):
-    """The sections the "Note structure" table of the story format document lists."""
+    """The sections the "Note structure" table of a format document lists."""
     table = section(document, '## Note structure').split('\n###')[0]
     cells = [line.split('|')[1].strip() for line in table.splitlines() if line.startswith('|')]
     return [cell for cell in cells if cell != 'Section' and not set(cell) <= set('-: ')]
@@ -136,9 +136,21 @@ class NoteTypes(CheckerCase):
                 with self.subTest(note_type=note_type, name=name), self.assertRaises(AssertionError):
                     self.check_names_given(note_type, copy)
 
+    def check_no_storylines(self, template_text, document):
+        listed = structure_sections(document)
+        self.assertIn('Design Notes', listed)  # the table is found
+        structure = section(document, '## Note structure')
+        for names in (headings(template_text, '{1,6}'), headings(structure, '{1,6}'), listed):
+            self.assertNotIn('storylines', [h.casefold() for h in names])
+
     def test_the_faction_template_and_structure_hold_no_storylines_heading(self):
-        for text in (template('faction'), section(format_text('faction'), '## Note structure')):
-            self.assertNotIn('storylines', [h.casefold() for h in headings(text, '{1,6}')])
+        self.check_no_storylines(template('faction'), format_text('faction'))
+
+    def test_a_faction_table_with_a_storylines_row_fails(self):
+        document = format_text('faction')
+        copy = changed(document, '| Collective Behavior |', '| Storylines | Arcs |\n| Collective Behavior |')
+        with self.assertRaises(AssertionError):
+            self.check_no_storylines(template('faction'), copy)
 
     def test_a_faction_template_with_a_storylines_heading_fails(self):
         with self.assertRaises(AssertionError):

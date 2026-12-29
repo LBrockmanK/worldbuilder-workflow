@@ -75,6 +75,7 @@ StoryTrigger schema:
   "promptInjection": "Narrative direction text injected on this day.",
   "playerBlurb": "One or two sentences the player reads on the in-game calendar.",
   "recurrence": "once",
+  "recurring": false,
   "hiddenFromPlayer": false
 }
 ```
@@ -85,7 +86,7 @@ StoryTrigger schema:
 | `playerBlurb` | string | Text for the player, read on the in-game calendar days ahead. The platform's own event writer requires it on every event, and the Calendar tab offers "Write missing player text" for events without it |
 | `recurrence` | string | `once`, `yearly`, `seasonal`, `weekly` or `interval`, counted from `triggerOnDay` |
 | `recurrenceIntervalDays` | integer | The cadence in days when `recurrence` is `interval`; without it the platform falls back to a fortnight |
-| `recurring` | boolean | The older form of `recurrence`. The platform reads it only when `recurrence` is absent: `true` means `yearly`, `false` or absent means `once`. The export writes it as true for `yearly` and leaves it false or out for every other recurrence, as the audit script checks |
+| `recurring` | boolean | The older form of `recurrence`. The platform reads it only when `recurrence` is absent: `true` means `yearly`, `false` or absent means `once`. The export always writes it, as true for `yearly` and false for every other recurrence, as the card builder's shape check and the audit script ask |
 | `hiddenFromPlayer` | boolean, optional | Hides the event from the player's calendar entirely |
 
 Prefer a named `recurrence` mode to `interval` when one fits: a named mode stays correct if the calendar is resized later.
@@ -102,6 +103,7 @@ A character event returned to the calendar also carries a `justification`:
   "promptInjection": "Narrative direction text injected on this day.",
   "playerBlurb": "Player-facing calendar text.",
   "recurrence": "once",
+  "recurring": false,
   "hiddenFromPlayer": false
 }
 ```

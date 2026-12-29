@@ -345,6 +345,16 @@ class DocumentedForm(unittest.TestCase):
         self.check_states_the_form(self.comment())
         self.check_states_the_form(self.procedure())
 
+    def check_states_the_minimum(self, text):
+        self.assertIn("at least six words", text)
+        self.assertIn("full stop at the end", text)
+
+    def test_section_6a_states_what_counts_as_a_sentence(self):
+        self.check_states_the_minimum(self.procedure())
+        with self.assertRaises(AssertionError):
+            self.check_states_the_minimum("Dispositions go in `audit/dispositions.json`, one full sentence each, keyed "
+                                          "by the finding's quote key: up to the first full stop.")
+
     def test_the_old_sentence_fails_the_check(self):
         with self.assertRaises(AssertionError):
             self.check_states_the_form("Dispositions go in `audit/dispositions.json`, keyed by the finding's first "

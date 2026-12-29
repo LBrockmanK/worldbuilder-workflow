@@ -30,7 +30,7 @@ If any prerequisite is incomplete, return to the relevant Wide-phase skill rathe
 
 ## Field Map
 
-Each field is marked **req** (required) or **opt** (optional), and a conditionally required field names its condition in parentheses. "Required" is this plugin's standard: the pre-flight check in `export-procedure.md` or the audit script asks for each required field. The platform itself requires fewer fields. Optional fields are included when the world needs them.
+Each field is marked **req** (required) or **opt** (optional), and a conditionally required field names its condition in parentheses. "Required" is this plugin's standard: the pre-flight check in `export-procedure.md` or the audit script asks for each required field, except for the list `characters[]`, which no gate demands. The platform itself requires fewer fields. Optional fields are included when the world needs them.
 
 **Where the sources live.** All entity notes (character, location, faction, event, concept and story) sit in the project's flat `notes/` folder, and each note's `type` property says which kind it is. The two named documents are `project/foundation.md` and `project/direction.md`. Extracted source material is in `reference/` and is not export input.
 
@@ -58,7 +58,8 @@ Each field is marked **req** (required) or **opt** (optional), and a conditional
 | standard 13 in `standards.md` (new worlds) | `stage.mode`, `stage.spriteFraming`, `stage.spriteShape` | **req** (new world; full-body world) |
 | `project/direction.md` | `arcManagerGuidance` | **req** |
 | intention story notes + event notes in `notes/` | `storyTriggers[]` (including `hiddenFromPlayer`) | **req** (a world with festival or observance events) |
-| event notes in `notes/` | `calendarConfig.weatherPools`, `eventCalendarSummary` | **req** |
+| `project/foundation.md` and the world's setting | `calendarConfig.weatherPools` | **req** |
+| event notes in `notes/` | `eventCalendarSummary` | **req** |
 | concept notes in `notes/` | `loreEntries[]` | **req** |
 | character notes in `notes/` | `characters[]` | **req** |
 | `project/foundation.md` — Art style | the prompt texts (prefix, suffix, negative prompt) of `artStyle.background.*` and `artStyle.sprite.*` | **req** |
@@ -191,7 +192,7 @@ Every season carries one key per declared segment name (standard 1 in `standards
 }
 ```
 
-**`playerBlurb`** (string) — The player sees each upcoming event's `name` and `playerBlurb` on the in-game calendar; the `promptInjection` stays private. An event with `hiddenFromPlayer: true` is not on the calendar and needs no `playerBlurb`. **`recurrence`** (string) — `once`, `yearly`, `seasonal`, `weekly`, or `interval` with `recurrenceIntervalDays`. The older boolean `recurring` is read by the platform only when `recurrence` is absent; the export writes `recurrence`. The export also writes `recurring` as true for `yearly` and leaves it false or out for every other recurrence, as the audit script checks.
+**`playerBlurb`** (string) — The player sees each upcoming event's `name` and `playerBlurb` on the in-game calendar; the `promptInjection` stays private. An event with `hiddenFromPlayer: true` is not on the calendar and needs no `playerBlurb`. **`recurrence`** (string) — `once`, `yearly`, `seasonal`, `weekly`, or `interval` with `recurrenceIntervalDays`. The older boolean `recurring` is read by the platform only when `recurrence` is absent; the export writes `recurrence`. The export always writes `recurring`, as true for `yearly` and false for every other recurrence, as the card builder's shape check and the audit script ask.
 
 Every trigger declares a `kind`, and a `character` trigger also carries a `justification`. Both are audit-only keys that the build strips (standard 2 in `standards.md`).
 
@@ -339,7 +340,7 @@ Check all introduction notes to ensure each character's introduction scene can o
 
 Each sprite set carries three fields beyond `name`, `description` and `expressions`:
 
-- **`appearance`** (required, string) — What the character looks like in this set. Start with the character's physical-features preamble (hair, eyes, skin, build, species features), written identically in every set, then describe this set's outfit. Only the outfit part varies between sets. No personality, story or pose content. The character-level `appearance` equals the default set's `appearance`.
+- **`appearance`** (required, string) — What the character looks like in this set. Start with the character's physical-features preamble (hair, eyes, skin, build, species features), written identically in every set, then describe this set's outfit. Only the outfit part varies between sets. No personality, story or pose content. The character-level `appearance` is the Body preamble word for word; the default set's `appearance` is the physical features and that set's outfit.
 - **`baseImage`** (optional, string) — The set's reference image: the path of a picture file inside the project, as every picture field of the world file holds (never an `asset://` reference; the release command writes those when it builds). Set it to the same path as the set's `expressions.neutral` when that picture exists, so the platform generates the other expressions from the same base.
 - **`basePrompt`** (optional, string) — The image-generation prompt for the set's base image. Not yet seen in an inspected export: the purpose here is read from the field name and its pairing with `baseImage`, and is unverified. Until it is confirmed, write it from the set's `appearance` only when the platform is to generate the base image, and leave it out when `baseImage` points to a bundled asset.
 

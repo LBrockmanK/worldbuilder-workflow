@@ -96,7 +96,7 @@ The built archive and its record stay out of git: the release command writes the
 ### Art style
 
 - [ ] `artStyle.background` has `style_prefix`, `style_suffix`, `negative_prompt` and a `time_contexts` entry for every day segment, keyed as standard 1 in `standards.md` says.
-- [ ] `artStyle.background` passes the background check in standard 9 in `standards.md`.
+- [ ] `artStyle.background` passes the background check in standard 9 in `standards.md`. A world that ships no location pictures has no packaged picture to set beside the test sheet, so the world's owner approves the test sheet by itself.
 - [ ] `artStyle.sprite` has `style_prefix`, `style_suffix` and `negative_prompt`, tuned for emergent characters (standard 9 in `standards.md`).
 - [ ] `artStyle.vnScene` is set and approved (standard 10 in `standards.md`).
 - [ ] `artStyle.sprite.clothingRules`, when the world has world-wide costume rules, is a string array with one rule per entry.
@@ -124,7 +124,7 @@ An existing `.sbworld` holds generated pictures (location images, character spri
 
 Run after the pre-flight check passes. It finds content that will never reach the player.
 
-**Lore entry keyword analysis.** Search for each lore entry's keywords in the whole world file, outside the lore entries themselves.
+**Lore entry keyword analysis.** Search for each lore entry's keywords in the whole world file, in two parts: outside the lore entries, and in the other lore entries. Neither part counts the entry's own keyword list.
 
 *Will never fire (CRITICAL):*
 - Keywords that appear nowhere else in the export. If no in-world content would naturally mention the term, the player never meets it and the entry is dead content.
@@ -229,7 +229,7 @@ Every export, for a full world as for a quick world, passes the audit in standar
   python -I "<worldbuilder>/scripts/audit_world.py" check-model --file "<project-root>/exports/ainime/world.json"
   ```
 
-  The first command stores the report in the same `audit/` folder, opening with the digest of the file it read. `check-model` exits with status 1 and names each finding that has no disposition. Dispositions go in `audit/dispositions.json`, one full sentence each, keyed by the finding's quote key: the first text between straight or curly double quotation marks, or, for a finding that quotes nothing, its text up to the first full stop that a space follows, with the spaces at its ends removed (the whole text when there is no such full stop). When two or more findings of the report share a quote key, the value under that key is a JSON object with one sentence per finding under the sub-key `<place>: <text>`: the place counts the findings that share the key from 1 in report order, and the text is the finding's text without its number, its lines joined by one space. A sentence stored under the key itself then clears none of them, and `check-model` prints each missing sub-key ready to paste.
+  The first command stores the report in the same `audit/` folder, opening with the digest of the file it read. `check-model` exits with status 1 and names each finding that has no disposition. Dispositions go in `audit/dispositions.json`, one full sentence each, of at least six words and with a full stop at the end, keyed by the finding's quote key: the first text between straight or curly double quotation marks, or, for a finding that quotes nothing, its text up to the first full stop that a space follows, with the spaces at its ends removed (the whole text when there is no such full stop). When two or more findings of the report share a quote key, the value under that key is a JSON object with one sentence per finding under the sub-key `<place>: <text>`: the place counts the findings that share the key from 1 in report order, and the text is the finding's text without its number, its lines joined by one space. A sentence stored under the key itself then clears none of them, and `check-model` prints each missing sub-key ready to paste.
 
 The audit passes when the script report shows no failure and the model report is current for the file's digest, with every finding fixed or carrying a recorded disposition. Record both reports and the dispositions in the Export item. A failure in either part blocks the build. The release command's `build` (section 7) runs the script check on the world file again with the settings file (`config.json`) alone, and checks that the model read is current for the file's digest, so a world that has not passed them is never packed. The run of the script check with `--patterns`, `--segments` or another settings file stays a manual step: the build does not repeat it.
 

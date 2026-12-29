@@ -120,7 +120,8 @@ in the Anima vault's worldbuilder-workflow domain.
 | `characters[].spriteSets[].basePrompt` | Derived | Agent writes it from the set's `appearance` |
 | `characters[].spriteSets[].framing` | Constructed | Sprite type of the set, standard 13 in `skills/worldbuilder-ainime-export/standards.md` |
 | `characters[].spriteSets[].versionOf` | Constructed | Export-time link from a version set to its look |
-| `availableExpressions` | Structural | `project/foundation.md` expression tier |
+| `characters[].spriteSets[].expressionPrompts` | Constructed | written by the card builder from the prompt records of the drawn pictures: `scripts/fullbody_build.py` for a full-body world, `scripts/sprite_layout.py` for a world with the shared sprite layout |
+| `availableExpressions` | Structural | `project/foundation.md` expression tier; a world may define its own list instead, and Standard is the default (`skills/worldbuilder-ainime-export/expression-standard.md`) |
 
 ## Location fields
 
@@ -162,6 +163,9 @@ exported as `loreEntries[]` (see Lore fields above).
 | `stage.mode` | Constructed | Standard 13 in `skills/worldbuilder-ainime-export/standards.md` |
 | `stage.spriteFraming` | Constructed | Standard 13 in `skills/worldbuilder-ainime-export/standards.md` |
 | `stage.spriteShape` | Constructed | Standard 13 in `skills/worldbuilder-ainime-export/standards.md` |
+| `stage.vnReferenceFraming` | Constructed | written only by the builder of full-body worlds (`scripts/fullbody_build.py`) |
+| `stage.phone.spriteFraming` | Constructed | written only by the builder of full-body worlds (`scripts/fullbody_build.py`) |
+| `stage.characters.<name>.scale` | Constructed | written only by the builder of full-body worlds (`scripts/fullbody_build.py`), from the character's `scale` record in the art settings |
 
 ## Music fields
 
@@ -173,7 +177,7 @@ exported as `loreEntries[]` (see Lore fields above).
 | `moods[].name` | Constructed | export-time naming convention of the Moods section of `docs/target-system.md` |
 | `moods[].description` | Derived | the foundation document's music reference; for a `character_theme` entry, the character note |
 | `moods[].category` | Constructed | export-time choice among the three values; absent on system moods |
-| `moods[].characterRef` | Structural | the character note's file name, as `characters[].name`; on `character_theme` entries only |
+| `moods[].characterRef` | Structural | the exported `characters[].name`; on `character_theme` entries only |
 | `moods[].prompt` | Derived | the foundation document's music reference; for a `character_theme` entry, the character note; empty when `url` holds a link |
 | `moods[].url` | Constructed | builder-specified link to existing hosted audio; empty when `prompt` drives generation |
 

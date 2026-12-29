@@ -14,6 +14,8 @@ import fixture
 from fixture import SEGMENTS, clean_world_json
 
 import audit_world
+import build_world
+import fullbody_build
 import world_release
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -419,6 +421,20 @@ def calendar_lines(trigger):
     return audit_world.check_calendar(world, SEGMENTS).lines
 
 
+def shape_problems(trigger):
+    draft = {'characters': [], 'loreEntries': [], 'storyTriggers': [trigger]}
+    return [l for l in build_world.shape_report(draft) if l.startswith('PROBLEM story trigger')]
+
+
+def check_recurring_rule(skill, reference):
+    found = [l for l in reference.splitlines() if l.startswith('| `recurring` |')]
+    assert len(found) == 1, found
+    for text in (flat(skill), found[0]):
+        assert 'always writes' in text, 'the key is not always written'
+        assert 'as true for `yearly` and false for every other recurrence' in text
+        assert 'false or out' not in text
+
+
 class TriggerExamples(unittest.TestCase):
     def test_every_trigger_example_passes_the_calendar_check(self):
         for text, number in ((skill_text(), 1), (calendar_text(), 1), (reference_text(), 2)):
@@ -426,6 +442,7 @@ class TriggerExamples(unittest.TestCase):
             self.assertEqual(len(examples), number)
             for example in examples:
                 self.assertEqual(calendar_lines(example), [], example['name'])
+                self.assertEqual(shape_problems(example), [], example['name'])
 
     def test_a_yearly_example_without_recurring_fails(self):
         example = trigger_examples(skill_text())[0]
@@ -433,11 +450,22 @@ class TriggerExamples(unittest.TestCase):
         lines = calendar_lines(example)
         self.assertTrue(any('"recurring" is None but "recurrence" is \'yearly\'' in l for l in lines), lines)
 
+    def test_an_example_without_recurring_fails_the_shape_check(self):
+        for example in trigger_examples(reference_text()):
+            del example['recurring']
+            self.assertEqual(calendar_lines(example), [])
+            self.assertTrue(any("['recurring']" in l for l in shape_problems(example)), example['name'])
+
     def test_the_skill_and_the_reference_state_the_recurring_rule(self):
-        self.assertIn('writes `recurring` as true for `yearly`', flat(skill_text()))
-        rows_ = [l for l in reference_text().splitlines() if l.startswith('| `recurring` |')]
-        self.assertEqual(len(rows_), 1)
-        self.assertIn('as true for `yearly`', rows_[0])
+        skill, reference = skill_text(), reference_text()
+        check_recurring_rule(skill, reference)
+        line = [l for l in reference.splitlines() if l.startswith('| `recurring` |')][0]
+        for copy in ((changed(skill, 'as true for `yearly` and false for every other recurrence',
+                              'as true for `yearly` and leaves it false or out for every other recurrence'), reference),
+                     (skill, changed(reference, line, changed(line, 'and false for every other recurrence',
+                                                              'and leaves it false or out')))):
+            with self.assertRaises(AssertionError):
+                check_recurring_rule(*copy)
 
 
 # --- introduction timing, role, appearance, characterRef ------------------------------------------------------
@@ -446,7 +474,8 @@ def check_introduction_timing(skill, procedure):
     text = flat(section(skill, '## Available Day Assignment'))
     assert "can occur on or after the character's `availableFromDay`" in text
     assert 'before their `availableFromDay`' not in text
-    demanding_line(procedure, CHARACTERS, ['introduction scenario is plausible on or after'])
+    line = demanding_line(procedure, CHARACTERS, ['introduction scenario is plausible on or after'])
+    assert 'no trigger introduces the character before that day' in line, line
 
 
 def check_role(skill):
@@ -462,13 +491,34 @@ def check_appearance(skill):
     assert 'condensed' not in text
 
 
+UUID_SHAPE = re.compile(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-')
+
+
+def check_opening_arc(skill, procedure):
+    text = paragraph(section(skill, '## Setting and Adventure Fields'), '**`initialStoryArc`**')
+    assert "this plugin's exports always write an opening arc" in text
+    assert re.search(r'\bleave (it )?empty\b', text, re.I) is None, 'the skill lets the export leave it empty'
+    for sentence in re.split(r'(?<=\.)\s+', flat(section(procedure, '## 1. Pre-flight check'))):
+        if '`initialStoryArc`' in sentence:
+            assert sentence.rstrip('.').endswith('are non-empty') or 'empty' not in sentence, sentence
+
+
+def check_trigger_limit(procedure):
+    lines = [demanding_line(procedure, STORY, ['non-recurring trigger has `triggerOnDay`'])]
+    fire = section(procedure, '## 3. Can-this-ever-fire detection').splitlines()
+    lines += [l for l in fire if l.startswith('- A non-recurring `triggerOnDay` greater')]
+    assert len(lines) == 2, lines
+    for line in lines:
+        assert "three years of calendar length, unless the world's settings file" in line, line
+
+
 def check_character_ref(skill, reference):
     moods = section(reference, '### Character theme moods (`category: "character_theme"`)')
     note = paragraph(moods, '**`characterRef`**')
     assert "character's `name`" in note
     assert 'UUID of the character entry' not in note
     for value in re.findall(r'"characterRef": "([^"]*)"', reference):
-        assert 'uuid' not in value, value
+        assert 'uuid' not in value and not UUID_SHAPE.search(value), value
     assert "`characterRef` to the character's name" in flat(section(skill, '## Moods'))
 
 
@@ -502,6 +552,34 @@ class TextAgreement(unittest.TestCase):
         old = changed(reference, "**`characterRef`** — The character's `name`",
                       '**`characterRef`** — UUID of the character entry')
         self.assert_fails(check_character_ref, skill, old)
+        shaped = changed(reference, '"characterRef": "Reina"',
+                         '"characterRef": "3f2b9c1e-8a4d-4e7b-9c21-5d0e6f7a8b90"')
+        self.assert_fails(check_character_ref, skill, shaped)
+
+    def test_a_trigger_may_not_introduce_a_character_early(self):
+        skill, procedure = skill_text(), procedure_text()
+        self.assert_fails(check_introduction_timing, skill,
+                          changed(procedure, 'and no trigger introduces the character before that day',
+                                  'and a trigger may introduce the character before that day'))
+
+    def test_the_export_always_writes_an_opening_arc(self):
+        skill, procedure = skill_text(), procedure_text()
+        check_opening_arc(skill, procedure)
+        sentence = "this plugin's exports always write an opening arc."
+        self.assert_fails(check_opening_arc,
+                          changed(skill, sentence, sentence + ' Leave empty for a fully randomized opening arc.'),
+                          procedure)
+        first = demanding_line(procedure, STRUCTURAL, ['are non-empty'])
+        self.assert_fails(check_opening_arc, skill,
+                          changed(procedure, first, first + ' `initialStoryArc` may be left empty.'))
+
+    def test_the_trigger_day_limit_is_three_years(self):
+        procedure = procedure_text()
+        check_trigger_limit(procedure)
+        for opening in ('- [ ] Every non-recurring trigger has', '- A non-recurring `triggerOnDay` greater'):
+            line = [l for l in procedure.splitlines() if l.startswith(opening)][0]
+            old = changed(line, 'three years of calendar length', 'two years of calendar length')
+            self.assert_fails(check_trigger_limit, changed(procedure, line, old))
 
 
 # --- platform-set keys ----------------------------------------------------------------------------------------
@@ -600,13 +678,71 @@ def check_trigger_day_sentence(skill):
 def check_keyword_scope(procedure):
     text = paragraph(section(procedure, '## 3. Can-this-ever-fire detection'), '**Lore entry keyword analysis.**')
     assert 'whole world file' in text and 'outside the lore entries' in text
+    assert 'in the other lore entries' in text, 'a keyword of another entry cannot be told from a dead one'
+    assert "Neither part counts the entry's own keyword list" in text
     assert '`' not in text, 'the scope sentence lists fields'
+
+
+def check_background_without_pictures(procedure):
+    line = demanding_line(procedure, ART, ['passes the background check in standard 9'])
+    assert 'ships no location pictures' in line, line
+    assert 'no packaged picture' in line and 'approves the test sheet by itself' in line, line
+
+
+def check_required_claim(skill):
+    text = paragraph(section(skill, '## Field Map'), 'Each field is marked')
+    assert 'except for the list `characters[]`, which no gate demands' in text
+
+
+def check_weather_source(skill):
+    weather = row(skill, 'calendarConfig.weatherPools')
+    assert weather['names'] == ['calendarConfig.weatherPools'], weather['line']
+    assert 'project/foundation.md' in weather['source'] and 'event notes' not in weather['source'], weather['line']
+    assert 'event notes' in row(skill, 'eventCalendarSummary')['source']
+
+
+def check_set_appearance(skill):
+    text = paragraph(section(skill, '## Sprite Sets'), '**`appearance`**')
+    assert 'equals the default set' not in text
+    assert "character-level `appearance` is the Body preamble word for word" in text
+    assert "the default set's `appearance` is the physical features and that set's outfit" in text
 
 
 class OtherPassages(unittest.TestCase):
     def assert_fails(self, check, *args):
         with self.assertRaises(AssertionError):
             check(*args)
+
+    def test_a_world_with_no_location_pictures_can_meet_standard_9(self):
+        procedure = procedure_text()
+        check_background_without_pictures(procedure)
+        line = demanding_line(procedure, ART, ['passes the background check in standard 9'])
+        self.assert_fails(check_background_without_pictures,
+                          changed(procedure, line,
+                                  '- [ ] `artStyle.background` passes the background check in standard 9 in '
+                                  '`standards.md`.'))
+
+    def test_the_required_claim_names_its_exception(self):
+        skill = skill_text()
+        check_required_claim(skill)
+        self.assert_fails(check_required_claim,
+                          changed(skill, ', except for the list `characters[]`, which no gate demands', ''))
+
+    def test_the_weather_pools_come_from_the_foundation_document(self):
+        skill = skill_text()
+        check_weather_source(skill)
+        lines = [row(skill, n)['line'] for n in ('calendarConfig.weatherPools', 'eventCalendarSummary')]
+        old = '| event notes in `notes/` | `calendarConfig.weatherPools`, `eventCalendarSummary` | **req** |'
+        self.assert_fails(check_weather_source, changed(skill, '\n'.join(lines), old))
+
+    def test_a_sets_appearance_need_not_equal_the_characters(self):
+        skill = skill_text()
+        check_set_appearance(skill)
+        sprites = section(skill, '## Sprite Sets')
+        line = [l for l in sprites.splitlines() if l.startswith('- **`appearance`**')][0]
+        self.assert_fails(check_set_appearance,
+                          changed(skill, line, line + " The character-level `appearance` equals the default set's "
+                                                      '`appearance`.'))
 
     def test_no_document_names_influence_bands(self):
         texts = documents()
@@ -635,6 +771,9 @@ class OtherPassages(unittest.TestCase):
                '`futureStorySeeds`, `settingSummary`, `introText`, `arcManagerGuidance`, `initialStoryArc` and every '
                "trigger's `promptInjection`.")
         self.assert_fails(check_keyword_scope, changed(procedure, now, old))
+        outside_only = ('**Lore entry keyword analysis.** Search for each lore entry\'s keywords in the whole world '
+                        'file, outside the lore entries themselves.')
+        self.assert_fails(check_keyword_scope, changed(procedure, now, outside_only))
 
 
 # --- the reliability map --------------------------------------------------------------------------------------
@@ -700,13 +839,17 @@ UNROWED = {
     'artStyle.vnScene.style_reference_enabled': 'set in the platform',
 }
 
+# Leaves the card builder writes by itself: neither of the skill's field tables names them.
+BUILDER_LEAVES = ['stage.vnReferenceFraming', 'stage.phone.spriteFraming', 'stage.characters.<name>.scale',
+                  'characters[].spriteSets[].expressionPrompts']
+
 # leaf: (category, a word its Source cell must hold)
 MOOD_LEAVES = {
     'slot': ('Constructed', 'slot names'),
     'name': ('Constructed', 'convention'),
     'description': ('Derived', 'music reference'),
     'category': ('Constructed', 'export-time'),
-    'characterRef': ('Structural', 'file name'),
+    'characterRef': ('Structural', 'exported `characters[].name`'),
     'prompt': ('Derived', 'music reference'),
     'url': ('Constructed', 'builder-specified'),
 }
@@ -736,7 +879,7 @@ def map_row(text, field):
 def check_map_coverage(skill, text):
     names = {n for r in rows(skill) for n in r['names'] if not n.startswith('"')}
     assert names == set(SKILL_LEAVES), sorted(names ^ set(SKILL_LEAVES))
-    expected = sorted(leaf for leaves in SKILL_LEAVES.values() for leaf in leaves)
+    expected = sorted([leaf for leaves in SKILL_LEAVES.values() for leaf in leaves] + BUILDER_LEAVES)
     found = sorted(r['field'] for r in map_rows(text))
     assert found == expected, (sorted(set(expected) - set(found)), sorted(set(found) - set(expected)), found)
     for r in map_rows(text):
@@ -773,6 +916,9 @@ def check_map_values(text):
     assert '`layer`' in lore['source'] and 'SKILL.md' in lore['source'], lore['line']
     appearance = map_row(text, 'characters[].appearance')
     assert 'verbatim' in appearance['source'] and 'condensed' not in appearance['source'], appearance['line']
+    expressions = map_row(text, 'availableExpressions')['source']
+    for words in ('expression tier', 'own list', 'Standard is the default', 'expression-standard.md'):
+        assert words in expressions, (words, expressions)
     assert 'is not produced by the export' not in flat(text)
     assert 'exported as `loreEntries[]`' in flat(section(text, '## Location fields'))
 
@@ -794,6 +940,27 @@ class ReliabilityMap(unittest.TestCase):
 
     def test_every_field_the_skill_writes_has_one_leaf_row(self):
         check_map_coverage(skill_text(), map_text())
+
+    def test_the_rows_outside_the_skills_tables_are_what_the_full_body_builder_writes(self):
+        stage = fullbody_build.stage_for({}, [('Ann', {'scale': {'proposed': 1.0}})])
+        written = set()
+        for key, value in stage.items():
+            if key == 'characters':
+                written |= {'stage.characters.<name>.' + leaf for leaf in value['Ann']}
+            elif isinstance(value, dict):
+                written |= {'stage.%s.%s' % (key, leaf) for leaf in value}
+            else:
+                written.add('stage.' + key)
+        tabled = {leaf for leaves in SKILL_LEAVES.values() for leaf in leaves}
+        self.assertEqual(written - tabled, {leaf for leaf in BUILDER_LEAVES if leaf.startswith('stage.')})
+        self.assertIn('"expressionPrompts": dict(prompts)', read('scripts', 'fullbody_build.py'))
+        text = map_text()
+        for leaf in BUILDER_LEAVES:
+            r = map_row(text, leaf)
+            self.assertEqual(r['category'], 'Constructed', r['line'])
+            self.assertIn('scripts/fullbody_build.py', r['source'])
+            with self.assertRaises(AssertionError, msg=leaf):
+                check_map_coverage(skill_text(), changed(text, r['line'] + '\n', ''))
 
     def test_each_mood_leaf_has_its_category_and_source(self):
         check_mood_leaves(skill_text(), reference_text(), map_text())
@@ -841,6 +1008,13 @@ class ReliabilityMap(unittest.TestCase):
                           changed(text, description, description.replace('| Derived |', '| Constructed |')))
         lore = map_row(text, 'loreEntries[].availableFromDay')['line']
         self.assert_fails(check_map_values, changed(text, lore, lore.replace('| Derived |', '| Structural |')))
+        ref = map_row(text, 'moods[].characterRef')['line']
+        self.assert_fails(check_mood_leaves, skill, reference, changed(
+            text, ref, "| `moods[].characterRef` | Structural | the character note's file name, as `characters[].name`; "
+                       'on `character_theme` entries only |'))
+        expressions = map_row(text, 'availableExpressions')['line']
+        self.assert_fails(check_map_values, changed(
+            text, expressions, '| `availableExpressions` | Structural | `project/foundation.md` expression tier |'))
         appearance = map_row(text, 'characters[].appearance')['line']
         self.assert_fails(check_map_values,
                           changed(text, appearance, appearance.replace('verbatim', 'verbatim or lightly condensed')))

@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from test_check_sheets import BARE_SHEET, EXTRACTION, sized
+from test_check_sheets import BARE_SHEET, EXTRACTION, RULES, SHEET, sized
 from test_export_field_agreement import changed, flat, paragraph, read, section
 
 import check_sheets
@@ -87,7 +87,13 @@ def check_card_writer(standard):
     assert not missing, missing
     places = [step[0].index(words) for words in GAP_ORDER]
     assert places == sorted(places), places
-    assert 'no FAIL line' in step[0]
+    # a row takes the batch of the heading above it
+    assert 'under a `### Sweep batch <n>` heading' in step[0]
+    assert 'add that heading again at the end of the section when another batch stands last' in step[0]
+    # only a completed run lets the writer go on
+    assert 'go on only when the run completes with exit code 0 and prints no FAIL line' in step[0]
+    assert 'Exit code 2 means that the run checked nothing' in step[0]
+    assert 'A `HOLD` line is an open contradiction, which stays `OPEN` for the human' in step[0]
 
 
 class CardWriter(InstructionCheck):
@@ -96,13 +102,20 @@ class CardWriter(InstructionCheck):
         check_card_writer(standard)
         for copy in (changed(standard, 'does not distil it', 'does not build it'),
                      without_sentence(standard, "First add the row to the character's extraction file"),
-                     without_sentence(standard, 'Then correct the two figures')):
+                     without_sentence(standard, 'Then correct the two figures'),
+                     without_sentence(standard, 'A Facts row takes the batch'),
+                     changed(standard, 'go on only when the run completes with exit code 0 and prints no FAIL line',
+                             'go on only when it prints no FAIL line'),
+                     without_sentence(standard, 'Exit code 2 means'),
+                     without_sentence(standard, 'A `HOLD` line')):
             self.assert_fails(check_card_writer, copy)
 
 
 # The sheet tool on the whole addition: the passing pair of a world with no settings file, then one more fact.
 FACT_END = '(source: raw/alpha/log/4.txt) [F0004]\n'
 NEW_LINE = '- 「Good night」 — Ann — says good night (source: raw/alpha/log/4.txt) [F0005]\n'
+# A line with no extraction row, its text taken from a row the file holds, so the id is its only fault.
+UNKNOWN_LINE = '- 「Over here」 — narration — she is here (source: raw/alpha/log/4.txt) [F0005]\n'
 ROW_END = '- 「Over here」 — narration — she is here (source: raw/alpha/log/4.txt)\n'
 NEW_ROW = '- 「Good night」 — Ann — says good night (source: raw/alpha/log/4.txt)\n'
 
@@ -118,13 +131,29 @@ def command(script, *args):
     return [sys.executable, '-X', 'utf8', str(SCRIPTS / script)] + [str(a) for a in args]
 
 
-def start(script, *args):
-    return subprocess.Popen(command(script, *args), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            text=True, encoding='utf-8', env=dict(os.environ, PYTHONUTF8='1'))
+def end(process):
+    """Kill a process that still runs, and collect one that was never collected."""
+    if process.stdout.closed:
+        return
+    if process.poll() is None:
+        process.kill()
+    process.communicate()
 
 
-def finish(process):
-    out, err = process.communicate(timeout=120)
+def launch(test, argv):
+    """A started process that `test` ends and collects on every path."""
+    process = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               text=True, encoding='utf-8', env=dict(os.environ, PYTHONUTF8='1'))
+    test.addCleanup(end, process)
+    return process
+
+
+def start(test, script, *args):
+    return launch(test, command(script, *args))
+
+
+def finish(process, timeout=120):
+    out, err = process.communicate(timeout=timeout)
     return process.returncode, out, err
 
 
@@ -140,7 +169,7 @@ class SheetToolOnTheAddition(unittest.TestCase):
 
     def run_sheet(self, sheet):
         path = put(self.root, 'reference/sheets/ann.md', sheet)
-        return finish(start('check_sheets.py', path, '--world-root', self.root))
+        return finish(start(self, 'check_sheets.py', path, '--world-root', self.root))
 
     def test_the_addition_passes_only_with_the_row_and_both_provenance_figures(self):
         base = sized(BARE_SHEET)
@@ -149,9 +178,11 @@ class SheetToolOnTheAddition(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
 
         # a fact line with no extraction row
-        line_added = changed(base, FACT_END, FACT_END + NEW_LINE)
-        code, out, err = self.run_sheet(line_added)
+        code, out, err = self.run_sheet(sized(changed(BARE_SHEET, FACT_END, FACT_END + UNKNOWN_LINE)))
         self.assertEqual(code, 1, out + err)
+        self.assertEqual(len(fail_lines(out)), 1, out)
+        self.assertIn('F0005', fail_lines(out)[0])
+        line_added = changed(base, FACT_END, FACT_END + NEW_LINE)
 
         # the row and the line, with both figures left as they were
         put(self.root, 'reference/extraction/ann.md', changed(EXTRACTION, ROW_END, ROW_END + NEW_ROW))
@@ -170,6 +201,51 @@ class SheetToolOnTheAddition(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
         self.assertTrue(out.startswith('OK ann: '), out)
         self.assertIn('1 sheet(s) checked, 0 FAIL line(s), 0 open contradiction(s)', out)
+
+
+# A fact recovered from a source of sweep batch 004, which the fixture's rules module calls lower confidence.
+RECOVERED_ROW = '- 「Good night」 — Ann — says good night (source: raw/alpha/log/3.txt)\n'
+RECOVERED_LINE = ('- 「Good night」 — Ann — says good night (source: raw/alpha/log/3.txt) '
+                  '[batch 004, lower confidence] [F0005]\n')
+
+
+class RecoveredFactKeepsItsBatch(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = tmp.name
+        put(self.root, 'reference/source-checks.json', '{"rules_module": "rules/world_rules.py"}')
+        put(self.root, 'rules/world_rules.py', RULES)
+        sheet = changed(SHEET, 'Ruled gaps: none\n', '')
+        sheet = changed(sheet, FACT_END, FACT_END + RECOVERED_LINE)
+        self.marked = sized(changed(sheet, 'Facts: 4 facts; 1 lower-confidence', 'Facts: 5 facts; 2 lower-confidence'))
+        unmarked = changed(sheet, ' [batch 004, lower confidence] [F0005]', ' [F0005]')
+        self.unmarked = sized(changed(unmarked, 'Facts: 4 facts; 1 lower-confidence',
+                                      'Facts: 5 facts; 1 lower-confidence'))
+
+    def run_sheet(self, extraction, sheet):
+        put(self.root, 'reference/extraction/ann.md', extraction)
+        path = put(self.root, 'reference/sheets/ann.md', sheet)
+        return finish(start(self, 'check_sheets.py', path, '--world-root', self.root))
+
+    def test_a_row_under_its_own_heading_keeps_the_batch(self):
+        extraction = changed(EXTRACTION, '## Occupations',
+                             '### Sweep batch 004\n\n' + RECOVERED_ROW + '\n## Occupations')
+        code, out, err = self.run_sheet(extraction, self.marked)
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(out.startswith('OK ann: '), out)
+        code, out, err = self.run_sheet(extraction, self.unmarked)
+        self.assertEqual(code, 1, out + err)
+        self.assertIn('the line has no lower-confidence mark', out)
+
+    def test_a_row_under_the_last_heading_loses_the_batch(self):
+        extraction = changed(EXTRACTION, ROW_END, ROW_END + RECOVERED_ROW)
+        code, out, err = self.run_sheet(extraction, self.marked)
+        self.assertEqual(code, 1, out + err)
+        self.assertIn('carries a lower-confidence mark but none of its batches is lower confidence', out)
+        # and the wrong attribution passes without a mark
+        code, out, err = self.run_sheet(extraction, self.unmarked)
+        self.assertEqual(code, 0, out + err)
 
 
 # --- the asset inventory --------------------------------------------------------------------------------------
@@ -281,9 +357,9 @@ class ParallelResults(unittest.TestCase):
         args = [('check_quotes.py', Path(root) / ('reference/Fact list — %s.md' % w), '--world-root', root, '--remove')
                 for w in WORKERS]
         if together:
-            running = [start(*a) for a in args]
+            running = [start(self, *a) for a in args]
             return [finish(p) for p in running]
-        return [finish(start(*a)) for a in args]
+        return [finish(start(self, *a)) for a in args]
 
     def test_two_workers_lists_give_the_same_result_together_and_in_sequence(self):
         for together in (True, False):
@@ -310,10 +386,10 @@ class ParallelResults(unittest.TestCase):
                 args = [('check_sheets.py', Path(root) / ('reference/sheets/%s.md' % n), '--world-root', root)
                         for n in SHEETS]
                 if together:
-                    running = [start(*a) for a in args]
+                    running = [start(self, *a) for a in args]
                     results = [finish(p) for p in running]
                 else:
-                    results = [finish(start(*a)) for a in args]
+                    results = [finish(start(self, *a)) for a in args]
                 for (name, (exit_code, status, summary)), (code, out, err) in zip(SHEETS.items(), results):
                     self.assertEqual(code, exit_code, out + err)
                     self.assertTrue(out.startswith('%s %s: ' % (status, name)), out)
@@ -328,6 +404,21 @@ class ParallelResults(unittest.TestCase):
                     self.assertEqual(sum('the line does not cite raw/alpha/log/4.txt' in l for l in fails), 1, out)
 
 
+class StartedProcesses(unittest.TestCase):
+    def test_a_failed_collection_leaves_no_process_running(self):
+        class Runs(unittest.TestCase):
+            def runTest(self):
+                pass
+
+        owner = Runs()
+        sleeper = [sys.executable, '-c', 'import time; time.sleep(60)']
+        running = [launch(owner, sleeper) for _ in range(2)]
+        with self.assertRaises(subprocess.TimeoutExpired):
+            finish(running[0], timeout=0.2)
+        owner.doCleanups()
+        self.assertEqual([p.poll() is None for p in running], [False, False])
+
+
 # --- an absent source -----------------------------------------------------------------------------------------
 
 class AbsentSource(unittest.TestCase):
@@ -340,7 +431,7 @@ class AbsentSource(unittest.TestCase):
         synthetic_world(self.root)
         text = fact_list('one').replace(bullet('one', BAD['one']) + '\n', '').replace('raw/one.txt | 2', 'raw/gone.txt | 1')
         path = put(self.root, 'reference/Fact list — gone.md', text.replace('raw/one.txt', 'raw/gone.txt'))
-        code, out, err = finish(start('check_quotes.py', path, '--world-root', self.root))
+        code, out, err = finish(start(self, 'check_quotes.py', path, '--world-root', self.root))
         self.assertEqual(code, 1, out + err)
         self.assertIn('unmatched lines: 1', out.splitlines())
         self.assertIn('raw/gone.txt', out)
@@ -348,7 +439,7 @@ class AbsentSource(unittest.TestCase):
     def test_an_export_check_of_a_world_with_no_sheets_folder_fails(self):
         put(self.root, 'notes/.keep', '')
         world = put(self.root, 'world.json', '{"characters": []}')
-        code, out, err = finish(start('check_coverage.py', 'export', '--world-root', self.root,
+        code, out, err = finish(start(self, 'check_coverage.py', 'export', '--world-root', self.root,
                                       '--world-json', world))
         self.assertEqual(code, 1, out + err)
         self.assertTrue(any('reference/sheets/ does not exist' in l for l in out.splitlines()), out)

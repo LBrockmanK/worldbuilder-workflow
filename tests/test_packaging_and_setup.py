@@ -71,10 +71,12 @@ class Packaging(unittest.TestCase):
             with self.subTest(path=path), open(path, encoding='utf-8') as handle:
                 json.load(handle)
 
-    def test_each_registered_community_plugin_is_vendored(self):
+    def test_templater_is_shipped_and_the_other_plugin_comes_from_scraibe_unchecked(self):
+        """Two community plugins are registered. This plugin ships Templater, and its files are checked here. The other,
+        frontmatter-modified-date, comes from scraibe's chrome: this test does not check that it is there or works."""
         registered = json.loads(read(VAULT, '.obsidian', 'community-plugins.json'))
         self.assertEqual(registered, ['frontmatter-modified-date', 'templater-obsidian'])
-        # step 4 copies scraibe's chrome first, which holds the other one; this plugin vendors Templater
+        # step 4 copies scraibe's chrome first
         self.assertIn('`<scraibe>/defaults/obsidian/`', section(skill_text(), '### Step 4: Install the chrome'))
         for plugin in VENDORED_PLUGINS:
             self.assertIn(plugin, registered)

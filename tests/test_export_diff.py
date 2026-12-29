@@ -257,26 +257,27 @@ class ExportDiffDurabilityAndLayoutTests(unittest.TestCase):
             self.assertEqual(json.load(f)['settingSummary'],
                              'A new summary of the world.')
 
-    def check_nested_apply(self, apply):
-        root, exports = self.make_root(nested=True)
-        self.assertEqual(apply(root), 0)
+    def check_applied_summary(self, exports):
         with open(os.path.join(exports, 'world.json'), encoding='utf-8') as f:
             self.assertEqual(json.load(f)['settingSummary'],
                              'A new summary of the world.')
 
     def test_nested_project_is_the_fallback(self):
-        self.check_nested_apply(lambda root: self.run_diff(
-            root, '--apply', 'settingSummary').returncode)
+        root, exports = self.make_root(nested=True)
+        r = self.run_diff(root, '--apply', 'settingSummary')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.check_applied_summary(exports)
 
     def test_the_nested_check_fails_on_a_script_that_writes_nothing(self):
-        def apply(root):
-            code = run_main(export_diff, root, '--apply', 'settingSummary')[0]
-            self.assertEqual(code, 0)
-            return code
-
-        with mock.patch.object(export_diff, 'save_world', lambda *a: None):
-            with self.assertRaises(AssertionError):
-                self.check_nested_apply(apply)
+        root, exports = self.make_root(nested=True)
+        with mock.patch.object(export_diff, 'save_world') as save:
+            code, out = run_main(export_diff, root, '--apply',
+                                 'settingSummary')
+        # the run is otherwise whole, so only the summary is at fault
+        self.assertEqual(code, 0, out)
+        save.assert_called_once()
+        with self.assertRaises(AssertionError):
+            self.check_applied_summary(exports)
 
     def test_a_failed_replace_leaves_the_original_and_no_temp_file(self):
         import importlib.util
@@ -318,7 +319,9 @@ class ExportDiffDurabilityAndLayoutTests(unittest.TestCase):
 
 class FoundationHandoffTests(unittest.TestCase):
     """Every section the foundation skill asks for reaches its key of
-    world.json."""
+    world.json. The list sections are written here with "- " bullets, and
+    this covers the bulleted form only: the script reads no other line of a
+    list section."""
 
     def check_handoff(self):
         tmp = tempfile.TemporaryDirectory()
