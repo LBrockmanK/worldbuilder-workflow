@@ -1077,6 +1077,39 @@ def test_extract_refuses_a_damaged_assets_member(tmp_path, capsys, damage):
     assert_extract_refused(tmp_path, capsys, out)
 
 
+@pytest.mark.parametrize("method", [m for m in ("ZIP_STORED", "ZIP_DEFLATED", "ZIP_BZIP2", "ZIP_LZMA",
+                                                "ZIP_ZSTANDARD") if hasattr(zipfile, m)])
+def test_extract_refuses_or_keeps_the_bytes_of_a_member_damaged_at_any_offset(tmp_path, capsys, method):
+    original = b"invented words " * 60
+    good = tmp_path / "good.sbworld"
+    with zipfile.ZipFile(good, "w", compression=getattr(zipfile, method)) as z:
+        for name, data in GOOD[:3] + [("assets/a.png", original)]:
+            z.writestr(name, data)
+    with zipfile.ZipFile(good) as z:
+        info = z.getinfo("assets/a.png")
+    raw = good.read_bytes()
+    at = info.header_offset
+    start = at + 30 + int.from_bytes(raw[at + 26:at + 28], "little") + int.from_bytes(raw[at + 28:at + 30], "little")
+    size = info.compress_size
+    refused = 0
+    for offset in sorted(o for o in {0, 1, 2, 4, 5, 6, 9, 12, size // 2, size - 1} if 0 <= o < size):
+        folder = tmp_path / f"at-{offset}"
+        folder.mkdir()
+        bad = bytearray(raw)
+        bad[start + offset] ^= 0xFF
+        (folder / "a.sbworld").write_bytes(bytes(bad))
+        code = tool.main(["extract", str(folder / "a.sbworld"), "--into", str(folder / "ex")])
+        if code:
+            assert code == 1, offset
+            one_error(capsys)
+            assert [p.name for p in folder.iterdir()] == ["a.sbworld"], offset
+            refused += 1
+        else:  # a few header bytes of a compressed stream carry no data
+            capsys.readouterr()
+            assert (folder / "ex" / "assets" / "a.png").read_bytes() == original, offset
+    assert refused
+
+
 @pytest.mark.parametrize("method", ["ZIP_DEFLATED", "ZIP_BZIP2", "ZIP_LZMA"])
 def test_extract_refuses_a_damaged_compressed_member(tmp_path, capsys, method):
     out = tmp_path / "a.sbworld"
@@ -1261,3 +1294,179 @@ def test_a_lock_is_reported_before_a_missing_file(tmp_path, capsys, lock, gone):
     (fx / lock).write_bytes(b"other run")
     assert tool.main(prune_args(fx)) == 1
     assert lock in one_error(capsys)
+
+
+# ------------------------------------------------------------ extract: the last look before the rename
+
+@pytest.mark.parametrize("how", ["removed", "rewritten"])
+def test_extract_publishes_nothing_when_a_written_member_changed(tmp_path, monkeypatch, capsys, how):
+    out = write_zip(tmp_path / "a.sbworld", GOOD)
+    real_read = zipfile.ZipFile.read
+    reached = []
+
+    def other_writer(self, member, *args):
+        if getattr(member, "filename", member) == "assets/a.png":  # world.json is written by now
+            [partial] = tmp_path.glob("ex.partial-*")
+            if how == "removed":
+                (partial / "world.json").unlink()
+            else:
+                (partial / "world.json").write_bytes(b"somebody else")
+            reached.append(partial)
+        return real_read(self, member, *args)
+
+    monkeypatch.setattr(zipfile.ZipFile, "read", other_writer)
+    assert tool.main(["extract", str(out), "--into", str(tmp_path / "ex")]) == 1
+    monkeypatch.undo()
+    [partial] = reached
+    assert "world.json" in one_error(capsys)
+    assert not (tmp_path / "ex").exists()
+    if how == "removed":
+        assert [p.name for p in tmp_path.iterdir()] == ["a.sbworld"]
+    else:
+        assert [p.name for p in partial.rglob("*")] == ["world.json"]
+        assert (partial / "world.json").read_bytes() == b"somebody else"
+
+
+@pytest.mark.parametrize("leftover", [False, True], ids=["cleaned", "other-file-stays"])
+def test_extract_does_not_turn_a_programming_fault_into_its_own_error(tmp_path, monkeypatch, leftover):
+    out = write_zip(tmp_path / "a.sbworld", GOOD)
+    real_read = zipfile.ZipFile.read
+    reached = []
+
+    def faulty(self, member, *args):
+        if getattr(member, "filename", member) == "assets/a.png":
+            [partial] = tmp_path.glob("ex.partial-*")
+            if leftover:
+                (partial / "theirs.txt").write_bytes(b"theirs")
+            reached.append(partial)
+            raise AttributeError("injected fault")
+        return real_read(self, member, *args)
+
+    monkeypatch.setattr(zipfile.ZipFile, "read", faulty)
+    with pytest.raises(AttributeError, match="injected fault"):
+        tool.main(["extract", str(out), "--into", str(tmp_path / "ex")])
+    monkeypatch.undo()
+    [partial] = reached
+    assert not (tmp_path / "ex").exists()
+    if leftover:  # the cleanup ran: only what this run did not create is left
+        assert [p.name for p in partial.rglob("*")] == ["theirs.txt"]
+    else:
+        assert [p.name for p in tmp_path.iterdir()] == ["a.sbworld"]
+
+
+# ------------------------------------------------------------ prune: links at the saved and temporary manifest
+
+def says_link(monkeypatch, match):
+    real = Path.is_symlink
+    reached = []
+
+    def is_symlink(self):
+        if match(self.name):
+            reached.append(self)
+            return True
+        return real(self)
+
+    monkeypatch.setattr(Path, "is_symlink", is_symlink)
+    return reached
+
+
+def test_prune_refuses_a_linked_saved_manifest_by_stand_in(tmp_path, monkeypatch, capsys):
+    fx = three(tmp_path)
+    before = snapshot(fx)
+    reached = says_link(monkeypatch, lambda name: name == "manifest.before-prune.json")
+    assert tool.main(prune_args(fx, *IN_PLACE)) == 1
+    monkeypatch.undo()
+    assert reached and "manifest.before-prune.json" in one_error(capsys)
+    assert snapshot(fx) == before
+
+
+def test_prune_refuses_a_saved_manifest_replaced_by_a_link(tmp_path, monkeypatch, capsys):
+    fx = three(tmp_path)
+    before = snapshot(fx)
+    real_copy = tool.copy_checked
+    reached = []
+
+    def link_after(source, copy, data, mine):
+        real_copy(source, copy, data, mine)
+        if copy.name == "manifest.before-prune.json":
+            copy.unlink()
+            try:
+                copy.symlink_to(source.resolve())
+            except OSError as exc:
+                pytest.skip(f"this machine refuses symbolic links: {exc}")
+            reached.append(copy)
+
+    monkeypatch.setattr(tool, "copy_checked", link_after)
+    assert tool.main(prune_args(fx, *IN_PLACE)) == 1
+    monkeypatch.undo()
+    assert reached and "manifest.before-prune.json" in one_error(capsys)
+    assert {k: snapshot(fx)[k] for k in before} == before
+
+
+@pytest.mark.parametrize("apply", [IN_PLACE, ("--apply",)], ids=["in-place", "new-file"])
+def test_prune_refuses_a_linked_temporary_manifest_by_stand_in(tmp_path, monkeypatch, capsys, apply):
+    fx = three(tmp_path)
+    before = snapshot(fx)
+    reached = says_link(monkeypatch, lambda name: ".tmp-" in name)
+    assert tool.main(prune_args(fx, *apply)) == 1
+    monkeypatch.undo()
+    temp = reached[0]
+    assert temp.name in one_error(capsys)
+    temp.unlink()  # a link is not this run's file: it was left
+    assert snapshot(fx) == before
+
+
+# ------------------------------------------------------------ prune: a lock another run put there
+
+@pytest.mark.parametrize("name", ["assets.prune-lock", "manifest.json.prune-lock"])
+@pytest.mark.parametrize("fails", [False, True], ids=["completed", "not-completed"])
+def test_prune_leaves_a_lock_that_is_no_longer_its_own(tmp_path, monkeypatch, capsys, name, fails):
+    fx = three(tmp_path)
+    real_copy = tool.copy_checked
+    reached = []
+
+    def another_run_takes_the_name(*args):
+        if not reached:
+            (fx / name).unlink()
+            (fx / name).write_bytes(b"other run")
+            reached.append(name)
+            if fails:
+                raise OSError("injected failure")
+        return real_copy(*args)
+
+    monkeypatch.setattr(tool, "copy_checked", another_run_takes_the_name)
+    assert tool.main(prune_args(fx, *IN_PLACE)) == 1
+    monkeypatch.undo()
+    line = one_error(capsys)
+    assert reached and name in line and "no longer the one this run created" in line
+    assert ("prune was not completed" if fails else "prune was completed") in line
+    assert [p.name for p in fx.glob("*.prune-lock")] == [name]
+    assert (fx / name).read_bytes() == b"other run"
+
+
+# ------------------------------------------------------------ output in a small code page
+
+def run_cp1252(*args):
+    return subprocess.run([sys.executable, tool.__file__, *args], capture_output=True, timeout=60,
+                          env={**os.environ, "PYTHONIOENCODING": "cp1252"})
+
+
+def test_dry_run_prints_a_kind_the_code_page_lacks(tmp_path):
+    fx = make_fixture(tmp_path / "fx", referenced=(A1,), missing=0)
+    edit_json(fx / "manifest.json", lambda m: m["bundledAssets"][1].update(kind="\u65e5"))
+    done = run_cp1252(*prune_args(fx))
+    assert done.returncode == 0, done.stderr
+    assert b"\\u65e5" in done.stdout
+
+
+def test_apply_prints_a_path_the_code_page_lacks(tmp_path):
+    fx = make_fixture(tmp_path / "\u65e5", referenced=(A1,), missing=0)
+    done = run_cp1252(*prune_args(fx, "--apply"))
+    assert done.returncode == 0, done.stderr
+    assert b"\\u65e5" in done.stdout
+
+
+def test_control_error_line_prints_a_path_the_code_page_lacks(tmp_path):
+    done = run_cp1252("extract", str(tmp_path / "\u65e5.sbworld"))
+    assert done.returncode == 1
+    assert done.stderr.startswith(b"error: archive not found") and b"\\u65e5" in done.stderr
