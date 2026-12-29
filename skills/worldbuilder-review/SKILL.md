@@ -19,7 +19,7 @@ The critic runs read-only on Sol through the codex CLI: `codex exec --sandbox re
 - **Governing format document** (required) — path to the format doc (e.g., `card-format.md`).
 - **Declared starting point** (when the project has one) — path to the project's starting-world-state document. When there is none, the starting point is the boundary the item's Specification records.
 - **Reference material** (required when the document was produced from Q&A or source ingestion; omitted only when no source material exists) — paths to source documents (behavioral evidence, data profiles, Q&A transcripts, or equivalent), or the item's Specification when it holds the interview answers.
-- **Kept likeness** (when the item records one) — the item's record of a relationship likeness the human kept (`card-format.md`, Checks, Relationship entries). It is an input also when source material replaces the interview.
+- **Recorded decisions** (when the item records any) — the waivers that the item's Specification records, with their reasons, and a relationship likeness the human kept (`card-format.md`, Checks, Relationship entries). They are an input also when source material replaces the interview.
 
 ---
 
@@ -31,7 +31,7 @@ Open the format document's `## Review criteria` section. If it exists, use its C
 
 ### Phase 2: Review
 
-Read each entry in the document. For each entry, check it against every applicable rule from the Checks list (section-scoped checks filtered by which section the entry belongs to; document-level checks applied across the whole document). Also check against `docs/slop-phrases.md` and `../writing-style.md`. Record each finding with: the rule violated (by name and location in the format doc or shared resource), the entry text, and the specific violation. An entry that violates two rules gets two findings, one per rule, also when one repair would settle both.
+Read each entry in the document. For each entry, check it against every applicable rule from the Checks list (section-scoped checks filtered by which section the entry belongs to; document-level checks applied across the whole document). Also check against `docs/slop-phrases.md` and `../writing-style.md`. Record each finding with: the rule violated (by name and location in the format doc or shared resource), the entry text, and the specific violation. An entry that violates 2 rules gets 2 findings, one per rule, also when one repair would settle both.
 
 **Evidence readback.** For a note with a coverage ledger, read each Background, Soul and Voice / Dialogue entry against the evidence its ledger row cites (`../source-extraction-standard.md`, The evidence readback). The ledger is read as evidence and is not itself reviewed, although it sits in the exempt Design Notes. Whether an invented seed carries its mark is not part of this readback; the card format's Checks cover it.
 
@@ -57,7 +57,7 @@ The report has one section named `## Critic report`. It is a numbered list of fi
 - **Class** — `auto-fix` or `escalate`.
 - **Repair text** — for an `auto-fix`: the exact replacement text for the quoted text, ready to paste. An absent-content finding normally escalates, because adding content is not mechanical. For an `escalate`: the reason the finding failed the two-part test (which part), and a proposed repair when one can be offered without a characterization choice.
 
-Findings on the same text carry the same **Quoted text**, and when each is `auto-fix`, the same **Repair text**, which settles them all. If one of them is `escalate`, they all are.
+Findings on the same text carry the same **Quoted text**, and when each is `auto-fix`, the same **Repair text**, which settles them all. If one of them is `escalate`, they all are. A finding that escalates only because another finding on the same text escalates says so in its **Repair text** field (`escalated with finding <n>`) in place of the failed part of the test, and may still offer its repair. This goes before any "always auto-fix" classification of a format document.
 
 After the `## Critic report` section, a `## Scoped out` section lists, for each exempt item, the rule name and the exemption cited. A report with no findings says so under `## Critic report`.
 

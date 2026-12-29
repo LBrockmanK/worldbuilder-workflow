@@ -104,7 +104,7 @@ Fields the script does not cover (characters, lore entries, calendar events) are
 ### Which copy counts
 
 - Content that states a fact of the world has its home in the note. Where `../source-extraction-standard.md`, One home for a fact, gives the fact its home in a reference sheet, the sheet is that home. A correction goes to the home first and is then carried to `world.json`.
-- Content that exists only for the platform has its home in `world.json` and is edited there. A world built from fan settings (`build-from-cards.md`, which says which input holds what) makes that edit in the build's inputs (`authored.json`, `events.json`, `config.json`, `art.json` for locations, or `storylines/<game>/<character id>.txt`), never in the built `world.json`, because the next build replaces it.
+- Content that exists only for the platform has its home in `world.json` and is edited there. A world built from fan settings (`build-from-cards.md`, which says which input holds what) makes that edit in the build's inputs (`authored.json`, `events.json`, `config.json`, the locations file that `build-from-cards.md` names for the world's layout, or `storylines/<game>/<character id>.txt`), never in the built `world.json`, because the next build replaces it.
 
 | Source in the Field Map | Corrected at its home first | Edited in `world.json` |
 |---|---|---|
@@ -118,13 +118,13 @@ Fields the script does not cover (characters, lore entries, calendar events) are
 | location notes | What the place looks like | Location names, picture paths and final prompts |
 | builder-specified fields, and standard 13 in `standards.md` | Nothing: no note states them | All of it, except the daily directive (below) |
 
-`export_diff.py` derives fields from the foundation and direction documents, and each follows its document. An `inspirations` or `tonalInspirations` entry ships as plain text: a link ships as its title, without the address, because the player's world cannot open a project note. The script copies the line as it stands, so replace the link with its title in `world.json` after the field is applied. Three of those fields can hold both kinds of content.
+`export_diff.py` derives fields from the foundation and direction documents, and each follows its document. An `inspirations` or `tonalInspirations` entry ships as plain text: a link ships as its title, without the address, because the player's world cannot open a project note. The script copies the line as it stands, so replace the link with its title in `world.json` after the field is applied. 3 of those fields can hold both kinds of content.
 
 - **The opening story arc (`initialStoryArc`).** The situation the player arrives into follows the foundation document's Opening Situation section. Once the opening arc note exists, who is involved and what happens in the arc follow that note. A manual expansion written only for the platform stays in the world file. Once the field holds an expansion, correct a fact at its home first (the foundation document or the arc note), then in the affected passage of the world file. Do not apply the field whole from the document, because that overwrites the expansion.
 - **The daily directive (`dailyPlannerDirective`).** It follows the foundation document when that document has a Daily Directive section. When it has none, the directive is platform-only content and is edited in the world file. Where the field holds the document's text and an addition made only for the platform, the rule for the opening story arc applies: correct the document first, then the affected passage of the world file, and do not apply the field whole.
 - **The story direction (`arcManagerGuidance`).** It follows `project/direction.md`, and at export it also carries the intentions with no concrete trigger day (Story Direction and Triggers), and the home of each is its intention story note. Correct the direction text in the document and a carried intention in its note, then the affected passage of the world file. While the field holds a carried intention, do not apply it whole.
 
-While any of these three fields holds such an expansion, addition or carried intention, do not run `--apply-all`: it writes every differing field, these among them. Name the other fields with `--apply`.
+While any of these 3 fields holds such an expansion, addition or carried intention, do not run `--apply-all`: it writes every differing field, these among them. Name the other fields with `--apply`.
 
 ---
 
@@ -497,6 +497,6 @@ The exported world file is a deliverable of the Export item. The scraibe adversa
 - **Shape:** document — the rounds are capped and the human's approval is the gate.
 - **Criteria:** the pre-flight check, the can-this-ever-fire detection, the derived-output check and the two-part audit in `export-procedure.md`.
 - **Scope:** named file — the exported `.sbworld`, reviewed through the versioned `world.json` it was built from.
-- **Reference inputs:** the Wide-phase notes the export was built from; the reference sheets; the audit settings (`config.json`), the current audit reports and `audit/dispositions.json` (`export-procedure.md`, sections 6 and 6a); `../../docs/target-system.md`.
+- **Reference inputs:** the Wide-phase notes the export was built from; the reference sheets; the audit settings (`config.json`), the current audit reports and `audit/dispositions.json` (`export-procedure.md`, sections 6 and 6a); the Export item's record (recorded omissions, waivers and justifications) and the export report; `../../docs/target-system.md`.
 - **Stakes default:** durable.
 - **Overrides:** none.

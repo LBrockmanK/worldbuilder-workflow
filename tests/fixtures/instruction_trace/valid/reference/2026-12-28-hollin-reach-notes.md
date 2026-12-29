@@ -1,7 +1,7 @@
 ---
 type: reference
 title: Hollin Reach author notes
-description: "Invented author notes on the town of Hollin Reach and three of its people."
+description: "Invented author notes on the town of Hollin Reach and 3 of its people."
 tags: []
 created: "[[2026-12-28]]"
 resources: []
@@ -39,6 +39,8 @@ Invented notes, written for this fixture world.
 - Tessa takes Hask's ledger book as a threat to the skiff. She answers him with his full title and keeps the boat between them.
 - Widow Pell fed Tessa's brother through the weeks after the flood. Tessa leaves fish on Pell's step before dawn so that the debt is settled before Pell can refuse it.
 - When one of her knots slips, she ties it 3 more times the way Bram, her dead father, tied it.
+- Tessa's younger brother, Finn, asks to row the skiff. Tessa takes the asking as a risk to him and keeps the second oar locked in the shed.
+- Tessa's mother, Ilse, writes home from the salt pans. Tessa is still sore that Ilse left, and she answers Ilse's letters with news of Finn alone.
 - On market mornings she holds the skiff against the steps and calls her fare. She takes coin or a day's work, and she keeps the line in her fist until the fare is agreed.
 - She pays for favours in fish or rope.
 - On slack days she hauls salt up from the boats and is paid in salt.

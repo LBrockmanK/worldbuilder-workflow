@@ -104,7 +104,7 @@ Rules the critic enforces, organized by scope. Each check names the rule and its
 - Writing doctrine compliance (`skills/writing-style.md`). Violation: any failure mode listed there.
 
 **Frontmatter:**
-- Description (this document, Note structure — Frontmatter). Violation: more than two sentences, a physical description in place of what makes the place distinctive, design rationale or an export recommendation.
+- Description (this document, Note structure — Frontmatter). Violation: more than 2 sentences, a physical description in place of what makes the place distinctive, design rationale or an export recommendation.
 
 **Form & History:**
 - Physical Form entry format (this document, Form & History — Physical Form). Violation: more than 3 sentences, no concrete detail, or a floor plan.

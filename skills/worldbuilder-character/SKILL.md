@@ -182,7 +182,7 @@ A note that passes every item below is ready for the critic. It takes `complete`
 - [ ] Reference documents from a prior ingestion run read when working from source material
 - [ ] When working from source material: the coverage ledger, the evidence readback and the checker run are done as `../source-extraction-standard.md` sets out in The coverage ledger, The evidence readback and The checker
 - [ ] Story Seeds section present with its Introduction entry, both unless `introduction` is waived; the waiver does not reach the export (`card-format.md`, Story Seeds; target range there)
-- [ ] Every invented seed marked and listed in the step's return; the answer comes in the revision step, before `complete` (`card-format.md`, Story Seeds)
+- [ ] Every invented seed marked and listed in the step's return; the answer comes before `complete` (`card-format.md`, Story Seeds)
 - [ ] Other selected addon blocks completed (Relationships, Intimate Dynamics, Voice / Dialogue as determined in the Specification)
 - [ ] Entries follow section-appropriate writing rules per `card-format.md`, including the rules it takes from `../writing-style.md`
 - [ ] Design Notes present with both subsections (`../creative-step.md`, Design Notes)

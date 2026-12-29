@@ -17,6 +17,8 @@ Maud
 Hask
 Widow Pell
 Bram
+Finn
+Ilse
 Summary: Calls her fare over the next ferrier's. Pays what she owes inside the week. Stays outside the Wharf Guild.
 
 **Corin** — Ferry landing | Supporting | Human, 27

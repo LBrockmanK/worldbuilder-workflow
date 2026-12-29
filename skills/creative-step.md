@@ -93,3 +93,4 @@ A work item's Plan that writes world notes in bulk follows this section. It does
 - A lore, location, group or concept note gets its own writer dispatch.
 - Writer dispatches declare the `world-writer` position at medium effort.
 - A fix wave goes back to the writer that wrote the note.
+- The session that dispatched the writer puts the invented Story Seeds to the human and applies the answers (`worldbuilder-character/card-format.md`, Story Seeds).

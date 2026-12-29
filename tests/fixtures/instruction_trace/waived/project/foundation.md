@@ -59,7 +59,7 @@ The bridge is gone. To reach your bed tonight, you hire a boat.
 
 ## Opening Situation
 
-The week before the river first freezes, a few weeks after the autumn flood took the bridge. The ferriers are busy and the guild's stores are lower than usual.
+The week before the river first freezes, a few weeks after the autumn flood took the bridge. The ferriers are busy and the guild's stores are lower than usual. A ferrier calls a fare from the steps and waits for the player's answer. The player is a new lodger who brings fares and rent in a lean season, so the town watches how the player pays what they owe.
 
 ## Locations list
 
@@ -82,7 +82,7 @@ The week before the river first freezes, a few weeks after the autumn flood took
 - Guild hall: weighs and stores salt and grain. Tension: the weighers disagree on lending before payment. Connections: buys salt from the salt pans and sends grain to the mill. Trajectory: it gathers the town's debts if stores keep falling. Hook: it holds the winter's food. Named connection: the Salt pans.
 - Lodging house: lets rooms to travellers and workers. Tension: the keeper takes lodgers on credit and needs them to pay. Connections: buys lamp oil from the chandlery. Trajectory: it fills with stranded travellers when the boats stop. Hook: the player sleeps here. Named connection: the Chandlery.
 - Salt pans: rake salt from the river's beds downriver. Tension: rakers send wages home late. Connections: sends salt to the guild hall by ferry. Trajectory: work stops with the frost. Hook: families are split between town and pans. Named connection: the Ferry landing.
-- Chandlery: sells rope, tar and lamp oil. Tension: two siblings disagree on how much to lend. Connections: supplies the ferry landing and the lodging house. Trajectory: its credit book grows until someone must call it in. Hook: everyone owes it something. Named connection: the Lodging house.
+- Chandlery: sells rope, tar and lamp oil. Tension: 2 siblings disagree on how much to lend. Connections: supplies the ferry landing and the lodging house. Trajectory: its credit book grows until someone must call it in. Hook: everyone owes it something. Named connection: the Lodging house.
 - Mill: grinds the town's grain. Tension: the miller's share is disputed. Connections: takes grain from the guild hall. Trajectory: it idles if the guild holds its grain. Hook: bread depends on it. Named connection: the Guild hall.
 
 ## Art style

@@ -187,9 +187,13 @@ with no source and no answer behind it
   title.
 - In a note with a coverage ledger, the seed's row reads `invented` in
   the Source cell.
-- The creative step returns every invented seed as one list, as a
-  question to keep or strike each. The human answers in the revision
-  step, before the note takes `complete`.
+- Every invented seed goes to the human as one list, as a question to
+  keep or strike each, and the answer comes before the note takes
+  `complete`. For an entity item, the creative step returns the list and
+  the human answers in the revision step. For a note written in bulk, the
+  session that dispatched the writer puts the list to the human and
+  applies the answers with the corrections after that item's review of
+  the note.
 - A struck seed is removed with all its ledger rows; a seed with several
   claims has several rows. The ledger numbers entries by position, so
   renumber the rows of every later seed to the new positions.
@@ -200,6 +204,9 @@ with no source and no answer behind it
   replacement or the waiver in place: `check_notes.py` always (with
   `--waive introduction` where it is waived), and `check_coverage.py`
   when the note has a coverage ledger.
+- A replacement Introduction entry is new text. The critic reads it
+  against this document's Checks, and an existing introduction note is
+  brought into agreement with it, before the note takes `complete`.
 
 **Writing for freeform play:** The target platform is freeform —
 events can diverge from any scripted path. Write Story Seeds as
@@ -429,7 +436,7 @@ violation pattern — it does not reproduce the full rule text.
 - Block form, a trigger/condition note (same section). Violation: a seed
   with no trigger or condition.
 - Block form, 2-4 sentences of scenario prose (same section). Violation:
-  no scenario prose, one sentence, or more than four.
+  no scenario prose, one sentence, or more than 4.
 - Mark of an invented seed (same section, Invented seeds), read against
   the `invented` rows of the ledger where the note has one. Violation: a
   row reads `invented` and the seed has no `*(invented)*` mark, or a

@@ -40,6 +40,8 @@ Tessa is 24 and rows a ferry skiff from the Tide Market steps in Hollin Reach.
 - Tessa takes Hask's ledger book as a threat to the skiff. She answers him with his full title and keeps the boat between them. (source: 2026-12-28-hollin-reach-notes.md)
 - Widow Pell fed Tessa's brother through the weeks after the flood. Tessa leaves fish on Pell's step before dawn so that the debt is settled before Pell can refuse it. (source: 2026-12-28-hollin-reach-notes.md)
 - When one of her knots slips, she ties it 3 more times the way Bram, her dead father, tied it. (source: 2026-12-28-hollin-reach-notes.md)
+- Tessa's younger brother, Finn, asks to row the skiff. Tessa takes the asking as a risk to him and keeps the second oar locked in the shed. (source: 2026-12-28-hollin-reach-notes.md)
+- Tessa's mother, Ilse, writes home from the salt pans. Tessa is still sore that Ilse left, and she answers Ilse's letters with news of Finn alone. (source: 2026-12-28-hollin-reach-notes.md)
 - On market mornings she holds the skiff against the steps and calls her fare. She takes coin or a day's work, and she keeps the line in her fist until the fare is agreed. (source: 2026-12-28-hollin-reach-notes.md)
 - She pays for favours in fish or rope. (source: 2026-12-28-hollin-reach-notes.md)
 - On slack days she hauls salt up from the boats and is paid in salt. (source: 2026-12-28-hollin-reach-notes.md)

@@ -19,7 +19,7 @@ This skill is the builder's instruction for the Foundation work item. The define
 
 ## Interview
 
-The definer draws on the three parts of this section: the opening act, the six foundational questions and the questions for the other sections. The definer's rounds run on the answer page, and the human's answers go into the item's Specification.
+The definer draws on the 3 parts of this section: the opening act, the six foundational questions and the questions for the other sections. The definer's rounds run on the answer page, and the human's answers go into the item's Specification.
 
 ### Opening Act: Ingestion
 
@@ -84,9 +84,9 @@ Design the setting as 6–8 household clusters before naming any individuals. Ch
 
 ### Questions for the other sections
 
-The foundation document also holds content that the six questions do not supply. Ask for each of these, and record the answers in the Specification:
+The foundation document also holds content that the 6 questions do not supply. Ask for each of these, and record the answers in the Specification:
 
-- For each household: what is its function, its internal tension, its trajectory, its narrative hook, and its named connection to another household?
+- For each household: where is it, what is its function, its internal tension, its trajectory, its narrative hook, and its named connection to another household, and how are the 2 connected?
 - Which source games and media inspire the world, and what is drawn from each?
 - Which films, books, music or anime give the tonal inspirations, and what tone is borrowed from each?
 - Which 8–12 tropes and themes recur in this world?

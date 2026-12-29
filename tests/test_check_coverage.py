@@ -433,6 +433,55 @@ class WorldModeTests(CheckerCase):
         self.put('notes/Alice.md', alice_note(ledger=ledger, seeds=seeds))
         return self.world()
 
+    def introduction_world(self, seeds, rows):
+        """Alice's note with `seeds` and the Story Seeds ledger rows `rows`,
+        each an (entry key, source) pair."""
+        ledger = ALICE_LEDGER.replace(
+            '| Story Seeds | 1 | claim | alice-source.md | |',
+            '\n'.join(f'| Story Seeds | {key} | claim | {source} | |'
+                      for key, source in rows))
+        self.put('notes/Alice.md', alice_note(ledger=ledger, seeds=seeds))
+        return self.world()
+
+    def check_alice(self, *args):
+        return subprocess.run(
+            [sys.executable, '-X', 'utf8',
+             os.path.join(ROOT, 'scripts', 'check_notes.py'),
+             '--world-root', self.root, *args,
+             os.path.join(self.root, 'notes', 'Alice.md')],
+            capture_output=True, text=True, encoding='utf-8')
+
+    INVENTED = ("**Introduction** *(invented)*\n\nCondition: arrival. She "
+                "waves.")
+    LATER = "**The well**\n\nCondition: drought. She draws water."
+    INVENTED_ROWS = (('1.a', 'invented'), ('1.b', 'invented'),
+                     ('2', 'alice-source.md'))
+
+    def assert_passes(self, result):
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_a_struck_invented_introduction_that_is_replaced(self):
+        before = self.introduction_world(
+            f'{self.INVENTED}\n\n{self.LATER}', self.INVENTED_ROWS)
+        self.assert_passes(before)
+        self.assert_passes(self.check_alice())
+        replaced = self.introduction_world(
+            "**Introduction**\n\nCondition: the first morning. She calls her "
+            f"price.\n\n{self.LATER}",
+            (('1', 'alice-source.md'), ('2', 'alice-source.md')))
+        self.assert_passes(replaced)
+        self.assert_passes(self.check_alice())
+
+    def test_a_struck_invented_introduction_under_the_waiver(self):
+        rows = (('1', 'alice-source.md'),)
+        self.assert_passes(self.introduction_world(self.LATER, rows))
+        unwaived = self.check_alice()
+        self.assertEqual(unwaived.returncode, 1, unwaived.stdout)
+        self.assertIn('Story Seeds has no Introduction entry', unwaived.stdout)
+        self.assert_passes(self.check_alice('--waive', 'introduction'))
+        stale = self.introduction_world(self.LATER, self.INVENTED_ROWS)
+        self.assertEqual(stale.returncode, 1, stale.stdout)
+
     def test_striking_a_seed_with_several_rows(self):
         first = "**Introduction**\n\nCondition: arrival. She waves."
         struck = "**The well**\n\nCondition: drought. She draws water."

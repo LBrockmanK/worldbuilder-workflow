@@ -133,7 +133,7 @@ Rules the critic enforces, organized by scope. Each check names the rule and its
 - Writing doctrine compliance (`skills/writing-style.md`). Violation: any failure mode listed there.
 
 **Frontmatter:**
-- Description (this document, Note structure — Frontmatter). Violation: more than two sentences, or it describes the faction in the abstract and not what a player meets in scenes.
+- Description (this document, Note structure — Frontmatter). Violation: more than 2 sentences, or it describes the faction in the abstract and not what a player meets in scenes.
 
 **Origin & Structure:**
 - Founding stated (this document, Origin & Structure). Violation: no account of how the faction came to exist or of its original purpose.

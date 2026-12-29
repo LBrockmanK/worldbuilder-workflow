@@ -1,8 +1,13 @@
 """Tests that the instruction files, the type roster and the check scripts
 state the same rules.
 
-Each check is one function over the text it reads, so the same function runs on
-the real files and on a mutation that puts an old conflict back.
+An obligation or a prohibition is held as whole sentences: `CLAUSES` lists,
+for each rule, every sentence, list item or table row that states it, with its
+condition, subject and verb. One test reads them on the branch. One test
+removes each and reverses its polarity, and expects the rule to fail.
+
+The other checks are one function over the text it reads, so the same function
+runs on the real files and on a mutation that puts an old conflict back.
 """
 import ast
 import json
@@ -50,6 +55,657 @@ def assert_rejected(check, *texts):
     except AssertionError:
         return
     raise AssertionError('mutation accepted by ' + check.__name__)
+
+
+# -- whole sentences and their reversals -------------------------------------
+
+def statements(text):
+    """The sentences, list items, table rows and headings of `text`, each on
+    one line and lower-case."""
+    text = re.sub(r'(?m)^(#+ .*)$', r'\n\1\n', text)
+    found = []
+    for block in re.split(r'\n[ \t]*\n|\n(?=[ \t]*(?:[-*] |\d+\. |\|))', text):
+        block = re.sub(r'^\s*(?:(?:[-*]|\d+\.|#+)(?: \[ \])? )*', '', block)
+        found += re.split(
+            r'(?<=[.!?])\s+|(?<=[.!?]\*\*)\s+|(?<=[.!?]["\'`)])\s+',
+            flat(block).strip())
+    return [s for s in found if s]
+
+
+def holds(text, *clauses):
+    """Each clause stands in `text` as whole statements: nothing is added
+    before, inside or after it."""
+    joined = '\0' + '\0'.join(statements(text)) + '\0'
+    for clause in clauses:
+        assert '\0' + '\0'.join(statements(clause)) + '\0' in joined, clause
+
+
+NEGATIONS = (
+    (r'\bnever\b', 'always'), (r'\bdo not\b', 'do'), (r'\bdoes not\b', 'does'),
+    (r'\bnot\b ', ''), (r'\bno\b', 'a'), (r'\bunless\b', 'when'),
+    (r'\bonly\b ', ''), (r'\bnothing\b', 'anything'),
+    (r'\bneither\b', 'either'), (r'\bnone\b', 'one'),
+)
+EXCEPTION = ' unless the human says otherwise'
+
+
+def reversals(said):
+    """`said` removed, and `said` with its polarity reversed."""
+    yield ''
+    lowered = said[0].lower() + said[1:]
+    for opening in ('Do not ', 'Never ', 'Unless the human says otherwise, ',
+                    'The step skips this: '):
+        yield opening + lowered
+    stop = said[-1] if said.endswith(('.', '?', '!')) else ''
+    yield said[:len(said) - len(stop)] + EXCEPTION + stop
+    for old, new in NEGATIONS:
+        changed = re.sub(old, new, said, count=1, flags=re.I)
+        if changed != said:
+            yield changed
+
+
+def assert_reversals_rejected(check, text, clause, within=None):
+    """`check` rejects `text` with `clause` removed or reversed, wherever it
+    stands in the part of `text` that `within` names."""
+    part = within(text) if within else text
+    start = text.index(part)
+    pattern = re.compile(r'\s+'.join(map(re.escape, clause.split())), re.I)
+    found = pattern.search(part)
+    assert found, 'nothing to mutate: ' + clause
+    for index in range(len(list(reversals(found.group(0))))):
+        changed = pattern.sub(
+            lambda m: list(reversals(m.group(0)))[index], part)
+        assert changed != part, clause
+        assert_rejected(check, text[:start] + changed + text[start + len(part):])
+
+
+def part_of(text, titles):
+    for title in titles:
+        if title == 'Updating an Existing Export':
+            # not `section`: a comment in a code block reads as a heading there
+            text = text.split('## ' + title, 1)[1].split('\n## ', 1)[0]
+        else:
+            text = section(text, title)
+    return text
+
+
+CLAUSES = {
+    'displaced-content': ('skills/worldbuilder-character/relationships.md', ('Displaced content',), (
+        'Anything you remove is not simply deleted.',
+        "Return it with your step's results as a Blueprint note that names the other character.",
+        'A worker writes nothing outside its own notes.',
+        "The session that dispatched the workers writes the returned items into that character's entry of the cast plan once, after all workers of the batch have returned.",
+        "A person with no entry in the cast plan gets none made: the session keeps the note in the item's record and lists it for the human.",
+    )),
+    'displaced-content-check': ('skills/worldbuilder-character/relationships.md', (), (
+        "When writing a relationship entry reveals something true about the other person — a behavioral pattern, a motivation, a likely reaction — that insight is displaced content: return it with your step's results (Displaced content, below).",
+        'Treat it as displaced content (below).',
+        "Return it with your step's results as a Blueprint note that names the other character.",
+    )),
+    'batch-worker-steps': ('skills/worldbuilder-character/automated-workflow.md', ('Creative step',), (
+        'One worker per character.',
+        'Reads ALL files from the Required Reading Set',
+        'Reads 2-3 exemplar relationship sections from completed cast members',
+        "Reads the reference material, and from the character's own card only what `SKILL.md`, Source isolation, allows while drafting (the Core sections are not read)",
+        'Writes entries following `relationships.md` — behavioral engines, not anecdote lists; dual archetypes where the relationship carries competing dynamics; perspective-focus with the card owner as grammatical subject',
+        'Runs the self-review from `relationships.md` (perspective focus, archetype distribution, coverage validation)',
+        'Edits the character card',
+        'Runs the verification pass of `SKILL.md`, Source isolation',
+        'Reports: entries written, distribution, uncertainties, displaced content (`relationships.md`, Displaced content) and any count over an archetype limit with a proposed change',
+    )),
+    'batch-read-for-character': ('skills/worldbuilder-character/automated-workflow.md', ('For the character itself',), (
+        '| Character card | Frontmatter and the Relationships section, for what the note already holds.',
+        'The Core sections are not read while drafting when reference material exists; the verification pass reads the whole card (`SKILL.md`, Source isolation) |',
+    )),
+    'isolation-rule': ('skills/worldbuilder-character/SKILL.md', ('Source isolation',), (
+        "Do not read the character's existing Core sections.",
+        'Isolation binds the drafting of entries.',
+        'After the entries are drafted, a verification pass reads the whole card for the Completion Checklist and the evidence readback, and does not rewrite the Core sections.',
+    )),
+    'isolation-handover': ('skills/worldbuilder-character/SKILL.md', (), (
+        'Run the verification pass, then hand on to the critic.',
+    )),
+    'isolation-start': ('skills/creative-step.md', ('How a creative step starts',), (
+        "Read the whole item: its Specification, its Work section and the entity notes written so far, except as the character skill's Source isolation says.",
+    )),
+    'batch-second-archetype': ('skills/worldbuilder-character/automated-workflow.md', ('Failure Modes This Workflow Prevents',), (
+        '**Missed second archetypes.**',
+        "Workers left out a second archetype where a relationship earned one, because the brief didn't include `relationships.md`, which explains that a single relationship can carry more than one archetype and shows when to use them.",
+    )),
+    'batch-limits': ('skills/worldbuilder-character/automated-workflow.md', ('Creative revision step',), (
+        "**Distribution:** count each character's archetypes against the limits in `relationships.md`, Archetype Distribution.",
+        'A count over a limit goes to the human as that section says; this step does not repair it.',
+    )),
+    'intimate-skill': ('skills/worldbuilder-character/SKILL.md', (), (
+        "**Intimate Dynamics:** Include the block only when the human asks for it for this character, and record the request in the item's Specification.",
+        'Never raise it or ask about it.',
+    )),
+    'intimate-card': ('skills/worldbuilder-character/card-format.md', (), (
+        "Written only when the human asks for it for this character, and the item's Specification records the request.",
+        'Never raise it or ask about it.',
+    )),
+    'intimate-reference': ('skills/worldbuilder-character/intimate.md', (), (
+        "Only read this if the item's Specification records that the human asked for Intimate Dynamics for this character.",
+        'Otherwise skip this file entirely.*',
+        "The block is written only when the human asks for it for that character, in the item's Specification (`card-format.md`, Addon blocks, Intimate Dynamics).",
+        'Never raise it or ask about it.',
+    )),
+    'evidence-readback-check': ('skills/worldbuilder-character/card-format.md', ('Checks',), (
+        'Evidence readback, for a note with a coverage ledger (`skills/source-extraction-standard.md`, The evidence readback).',
+        'Violation: an entry that says more than the evidence its row cites.',
+    )),
+    'seeds-hold-setups': ('skills/worldbuilder-character/card-format.md', ('Starting world state',), (
+        '**Story sections:** Story Seeds holds the setups for the events and characters that arrive after that point.',
+    )),
+    'derived-copies': ('skills/source-extraction-standard.md', (), (
+        '`Derived copies` names in plain words the places outside the card that reproduce the fact, so a correction visits every copy: for example "the exported appearance text" (from the Body preamble), "the exported role line" (from occupations) and "the exported sprite set descriptions" (from ownership and appearance).',
+        'The ledger sits in a world note, so a cell holds no platform field name.',
+    )),
+    'feeling-exception': ('skills/writing-style.md', ('Style Model',), (
+        "An entry may state the character's own feelings about the other person and readings of them.",
+        'It still says what the feeling makes the character do, and it never states what the other person thinks or feels.',
+    )),
+    'feeling-pointer': ('skills/worldbuilder-character/relationships.md', (), (
+        "This character's feelings about the other person and interpretations of what they observe are legitimate content, under the condition in `../writing-style.md`, Style Model.",
+    )),
+    'seed-structure-checks': ('skills/worldbuilder-character/card-format.md', ('Checks',), (
+        'Story Seeds section and its Introduction entry present (this document, Addon blocks — Story Seeds), both unless `introduction` is waived.',
+        'Violation: missing section or entry with no recorded waiver.',
+        'Violation: a seed with no title.',
+        'Violation: a seed with no trigger or condition.',
+        'Violation: no scenario prose, one sentence, or more than 4.',
+        'Mark of an invented seed (same section, Invented seeds), read against the `invented` rows of the ledger where the note has one.',
+        "Violation: a row reads `invented` and the seed has no `*(invented)*` mark, or a marked seed's row cites a source.",
+    )),
+    'introduction-waiver': ('skills/worldbuilder-character/card-format.md', ('Story Seeds',), (
+        '**The `introduction` waiver:** under a recorded `introduction` waiver, neither the Introduction entry nor the Story Seeds section is required, and the critic raises neither as missing.',
+        'The waiver lets the note pass its check and its review.',
+        'It does not reach the export: the export requires an Introduction entry for every character it ships, so a waived character gets its entry before the export.',
+    )),
+    'introduction-waiver-checklist': ('skills/worldbuilder-character/SKILL.md', ('Completion Checklist',), (
+        'Story Seeds section present with its Introduction entry, both unless `introduction` is waived; the waiver does not reach the export (`card-format.md`, Story Seeds; target range there)',
+    )),
+    'entry-decides': ('skills/worldbuilder-character/card-format.md', ('Story Seeds',), (
+        'The Introduction entry decides the first meeting.',
+        'An introduction story note is an optional, longer working-out of it (`../worldbuilder-story/note-format.md`) and must agree with the entry.',
+        'When the first meeting changes, correct the entry first and the story note after it.',
+    )),
+    'entry-decides-skill': ('skills/worldbuilder-character/SKILL.md', ('Story Notes',), (
+        'It is optional, and the Introduction entry decides the first meeting (`card-format.md`, Story Seeds).',
+    )),
+    'invented-seeds': ('skills/worldbuilder-character/card-format.md', ('Story Seeds',), (
+        '**Invented seeds:** an invented seed is the one claim a writer may make with no source and no answer behind it (`../source-extraction-standard.md`, The gap rule).',
+        "Mark it with the working annotation `*(invented)*` after the seed's title.",
+        "In a note with a coverage ledger, the seed's row reads `invented` in the Source cell.",
+        'Every invented seed goes to the human as one list, as a question to keep or strike each, and the answer comes before the note takes `complete`.',
+        'For an entity item, the creative step returns the list and the human answers in the revision step.',
+        "For a note written in bulk, the session that dispatched the writer puts the list to the human and applies the answers with the corrections after that item's review of the note.",
+        'A struck seed is removed with all its ledger rows; a seed with several claims has several rows.',
+        'The ledger numbers entries by position, so renumber the rows of every later seed to the new positions.',
+        "When the struck seed is an invented Introduction entry, replace the entry, or have the item's Specification waive `introduction` with a recorded reason, before the note takes `complete`.",
+        'After a strike, run the check scripts on the final state, with the replacement or the waiver in place: `check_notes.py` always (with `--waive introduction` where it is waived), and `check_coverage.py` when the note has a coverage ledger.',
+        'A replacement Introduction entry is new text.',
+        "The critic reads it against this document's Checks, and an existing introduction note is brought into agreement with it, before the note takes `complete`.",
+    )),
+    'invented-seed-gap': ('skills/source-extraction-standard.md', ('The gap rule',), (
+        'The writer never fills a gap from invention, with one exception: a Story Seed may be invented, marked and listed for the human as `worldbuilder-character/card-format.md`, Story Seeds, sets out.',
+    )),
+    'invented-seed-writer': ('agents/writer.md', (), (
+        'When a note needs something your sources do not hold after the steps the brief requires, do not invent it.',
+        'The one exception is a Story Seed, which may be invented as `skills/worldbuilder-character/card-format.md`, Addon blocks, Story Seeds, sets out: mark it, and list every invented seed in your return.',
+        'Every other claim stays under the rule above.',
+    )),
+    'invented-seed-bulk': ('skills/creative-step.md', ('Planning world notes written in bulk',), (
+        'The session that dispatched the writer puts the invented Story Seeds to the human and applies the answers (`worldbuilder-character/card-format.md`, Story Seeds).',
+    )),
+    'invented-seed-checklist': ('skills/worldbuilder-character/SKILL.md', ('Completion Checklist',), (
+        "Every invented seed marked and listed in the step's return; the answer comes before `complete` (`card-format.md`, Story Seeds)",
+    )),
+    'invented-seed-hand-on': ('skills/creative-step.md', ('Hand on',), (
+        'The creative step ends by returning: the paths of the notes it wrote or changed, any questions, every invented Story Seed as one list (`worldbuilder-character/card-format.md`, Story Seeds), and the spin-off proposals.',
+    )),
+    'invented-seed-revision': ('skills/creative-step.md', ('Revision step',), (
+        "Apply the human's answer on each invented Story Seed, a struck seed included, as `worldbuilder-character/card-format.md`, Story Seeds, sets out.",
+    )),
+    'invented-mark-at-export': ('skills/worldbuilder-ainime-export/card-assembly.md', (), (
+        '2 things are removed from the content: the relationship archetype labels (see Relationships) and the working mark `*(invented)*` after a Story Seeds title, which is removed whole, words and parentheses with it.',
+        'No `(invented)` mark in any storyline label: `*(invented)*` is removed whole',
+    )),
+    'archetype-limits': ('skills/worldbuilder-character/relationships.md', ('Archetype Distribution',), (
+        'No archetype more than twice for one character, and Community Thread once.',
+        "A count over a limit flags the likeness for the human's decision: return it as a question with a proposed change.",
+        'It does not fail the card, and neither the writer nor the session repairs it without that decision.',
+        'A likeness the human keeps is recorded in the item with the answer and passes the check from then on.',
+    )),
+    'archetype-limits-check': ('skills/worldbuilder-character/card-format.md', ('Checks',), (
+        'Archetype limits (`relationships.md`, Archetype Distribution, Limits).',
+        'Violation: a count over a limit with no recorded answer of the human; always `escalate`.',
+    )),
+    'critic-inputs': ('skills/worldbuilder-review/SKILL.md', ('Inputs',), (
+        "**Recorded decisions** (when the item records any) — the waivers that the item's Specification records, with their reasons, and a relationship likeness the human kept (`card-format.md`, Checks, Relationship entries).",
+        'They are an input also when source material replaces the interview.',
+    )),
+    'findings-share-a-repair': ('skills/worldbuilder-review/SKILL.md', ('Phase 4: Write the report',), (
+        'Findings on the same text carry the same **Quoted text**, and when each is `auto-fix`, the same **Repair text**, which settles them all.',
+        'If one of them is `escalate`, they all are.',
+        'A finding that escalates only because another finding on the same text escalates says so in its **Repair text** field (`escalated with finding <n>`) in place of the failed part of the test, and may still offer its repair.',
+        'This goes before any "always auto-fix" classification of a format document.',
+    )),
+    'findings-are-one-replacement': ('skills/creative-step.md', ('Revision step',), (
+        'Findings that share both texts are one replacement.',
+    )),
+    'one-finding-per-rule': ('skills/worldbuilder-review/SKILL.md', ('Phase 2: Review',), (
+        'An entry that violates 2 rules gets 2 findings, one per rule, also when one repair would settle both.',
+    )),
+    'critic-readback': ('skills/worldbuilder-review/SKILL.md', ('Phase 2: Review',), (
+        'For a note with a coverage ledger, read each Background, Soul and Voice / Dialogue entry against the evidence its ledger row cites (`../source-extraction-standard.md`, The evidence readback).',
+        'The ledger is read as evidence and is not itself reviewed, although it sits in the exempt Design Notes.',
+    )),
+    'background-positive-check': ('skills/worldbuilder-character/card-format.md', ('Checks',), (
+        'Positive statements (`skills/writing-style.md`, Write positive statements and Four Failure Modes).',
+        'Violation: either half of the pair says what is not there or does not happen ("not", "never", "without") instead of what is or does.',
+    )),
+    'concept-body-check': ('skills/worldbuilder-concept/note-format.md', ('Review criteria', 'Checks'), (
+        'Lore content written (this document, Lore).',
+        'Violation: no statement of what is true about the thing.',
+    )),
+    'event-body-check': ('skills/worldbuilder-event/note-format.md', ('Review criteria', 'Checks'), (
+        'Origin stated (this document, What Happens).',
+        'Violation: no statement of what the event commemorates or why it exists.',
+    )),
+    'faction-body-check': ('skills/worldbuilder-faction/note-format.md', ('Review criteria', 'Checks'), (
+        'Founding stated (this document, Origin & Structure).',
+        'Violation: no account of how the faction came to exist or of its original purpose.',
+    )),
+    'story-body-check': ('skills/worldbuilder-story/note-format.md', ('Review criteria', 'Checks'), (
+        'Introduction elements, for an introduction note (this document, Situation).',
+        'Each of these is a violation of its own: no where; no when; no statement of who else is present; no circumstances that make it a natural first meeting.',
+    )),
+    'concept-description': ('skills/worldbuilder-concept/note-format.md', (), (
+        '**Description.**',
+        '1–2 sentences covering what this piece of world knowledge is and when it matters in scenes.',
+        'A description that does not say when the lore activates is incomplete.',
+        'Written last (`../../CONTEXT.md`, Properties).',
+    )),
+    'concept-description-check': ('skills/worldbuilder-concept/note-format.md', ('Review criteria', 'Checks'), (
+        'Description (this document, Note structure — Frontmatter), unless `concept-description` is waived.',
+        'Violation: more than 2 sentences, or it does not say what the knowledge is, or it does not say when it matters in scenes.',
+    )),
+    'event-description': ('skills/worldbuilder-event/note-format.md', (), (
+        '**Description.**',
+        '1–2 sentences on what this event does to the community, not what it is.',
+        'Written last (`../../CONTEXT.md`, Properties).',
+    )),
+    'event-description-check': ('skills/worldbuilder-event/note-format.md', ('Review criteria', 'Checks'), (
+        'Description (this document, Note structure — Frontmatter).',
+        'Violation: more than 2 sentences, or it says what the event is and not what it does to the community.',
+    )),
+    'faction-description': ('skills/worldbuilder-faction/note-format.md', (), (
+        '**Description.**',
+        '1–2 sentences on what this group is, what it does to scenes and what a player can expect from any member, behavioral rather than descriptive.',
+        'A reader who sees only this field knows what to expect when the faction enters a scene.',
+        'Written last (`../../CONTEXT.md`, Properties).',
+    )),
+    'faction-description-check': ('skills/worldbuilder-faction/note-format.md', ('Review criteria', 'Checks'), (
+        'Description (this document, Note structure — Frontmatter).',
+        'Violation: more than 2 sentences, or it describes the faction in the abstract and not what a player meets in scenes.',
+    )),
+    'location-description': ('skills/worldbuilder-location/note-format.md', (), (
+        '**Description.**',
+        "1–2 sentences on what this place is, what makes it distinctive and what role it plays in the setting's social and narrative life.",
+        'It is not a physical description, which goes in Form & History, and it holds no design rationale and no export recommendation.',
+        'Written last (`../../CONTEXT.md`, Properties).',
+    )),
+    'location-description-check': ('skills/worldbuilder-location/note-format.md', ('Review criteria', 'Checks'), (
+        'Description (this document, Note structure — Frontmatter).',
+        'Violation: more than 2 sentences, a physical description in place of what makes the place distinctive, design rationale or an export recommendation.',
+    )),
+    'concept-description-pointer': ('skills/worldbuilder-concept/SKILL.md', (), (
+        '`note-format.md` is the governing document for the note structure, entry formats, required entries and section-scoped writing rules.',
+        '**Description field:** the world navigation summary.',
+        'Its rule is in `note-format.md`, Note structure — Frontmatter.',
+        'Written per `note-format.md`, Note structure — Frontmatter, or waived in the Specification (waiver: `../creative-step.md`, Required entries and waivers)',
+    )),
+    'event-description-pointer': ('skills/worldbuilder-event/SKILL.md', (), (
+        '`note-format.md` is the governing document for the note structure, entry formats, required entries and section-scoped writing rules.',
+        '**Description field:** the world navigation summary.',
+        'Its rule is in `note-format.md`, Note structure — Frontmatter.',
+        'Written per `note-format.md`, Note structure — Frontmatter',
+    )),
+    'faction-description-pointer': ('skills/worldbuilder-faction/SKILL.md', (), (
+        '`note-format.md` is the governing document for the note structure, entry formats, required entries and section-scoped writing rules.',
+        '**Description field:** the world navigation summary.',
+        'Its rule is in `note-format.md`, Note structure — Frontmatter.',
+        'Written per `note-format.md`, Note structure — Frontmatter',
+    )),
+    'location-description-pointer': ('skills/worldbuilder-location/SKILL.md', (), (
+        '`note-format.md` is the governing document for the note structure, entry formats, required entries and section-scoped writing rules.',
+        '**Description field:** the world navigation summary.',
+        'Its rule is in `note-format.md`, Note structure — Frontmatter.',
+        'Written per `note-format.md`, Note structure — Frontmatter',
+    )),
+    'concept-description-waiver': ('skills/worldbuilder-concept/SKILL.md', ('Concept Note Lifecycle',), (
+        'Verify every note has `aliases` and `description` filled or waived (`layer` is optional)',
+    )),
+    'layer-optional': ('skills/worldbuilder-concept/note-format.md', (), (
+        '**Layer rationale:** for a concept with a `layer`, why it is classified surface, mid or deep, and what would be lost one layer higher or lower.',
+        'A concept with no `layer` gets none.',
+        '`layer` is optional.',
+        'When set, it takes `surface` (freely shareable), `mid` (contextual) or `deep` (revealed late).',
+        'The tones below apply to a concept that has a `layer`.',
+        'Layer tone, for a concept with a `layer` (this document, Lore — The three-layer structure).',
+        'A concept with no `layer` is not judged.',
+    )),
+    'layer-optional-skill': ('skills/worldbuilder-concept/SKILL.md', (), (
+        "`aliases` is complete and `layer` is set when the concept has one; other fields follow the concept entry in the plugin's type roster.",
+        'Present with both subsections; narrative purpose stated, and a layer rationale for a concept with a `layer` (`note-format.md`, Design Notes)',
+        'For a concept with a `layer`, content written at that layer tone; iceberg split present if the belief/truth gap is narratively live (`note-format.md`, Lore)',
+    )),
+    'layer-optional-words': ('CONTEXT.md', (), (
+        '`layer` (event, concept, text) — the knowledge layer: surface, mid or deep.',
+    )),
+    'ingestion-review': ('skills/worldbuilder-source-ingestion/SKILL.md', ('Review',), (
+        '**Criteria:** The No-Inference Principle and the Reference Document Structure sections of this skill; per-piece provenance (Extraction Guidance) and the Source Absence Notes; and for a character corpus, the source map, the asset inventory and that the sweep is complete (`../source-extraction-standard.md`).',
+    )),
+    'ingestion-source-links': ('skills/worldbuilder-source-ingestion/SKILL.md', (), (
+        'Write each source in the frontmatter `sources` field as a link to its file or web page.',
+        'A path that holds a space goes between angle brackets inside the link.',
+    )),
+    'faction-not-exported': ('skills/worldbuilder-faction/SKILL.md', (), (
+        'Faction notes are not exported yet.',
+    )),
+    'location-export-reach': ('skills/worldbuilder-location/SKILL.md', (), (
+        'The export reads a location note for its picture prompts.',
+        'Its other text is not exported yet.',
+    )),
+    'introduction-note-parent': ('skills/worldbuilder-story/note-format.md', ('Note structure',), (
+        'It is an optional, longer working-out of the Introduction entry in the character note, which decides the first meeting (`../worldbuilder-character/card-format.md`, Story Seeds).',
+        'The note agrees with the entry and is corrected after it.',
+        "The parent of an arc is the direction document; the parent of an intention is its arc; the parent of an introduction is the character's own note.",
+    )),
+    'introduction-note-checks': ('skills/worldbuilder-story/note-format.md', ('Review criteria', 'Checks'), (
+        "For an introduction the parent is the character's own note, so a link to another character's note is a violation.",
+        "Agreement with the Introduction entry, for an introduction note (this document, Note structure — Frontmatter), read against the character's note, given as reference material.",
+    )),
+    'introduction-note-words': ('CONTEXT.md', (), (
+        "`up` (story, text) — the parent note: the direction document for an arc, the arc for an intention, the character's own note for an introduction.",
+    )),
+    'closure': ('skills/creative-step.md', ('Closure',), (
+        'The note is open until it carries a closure tag (`../CONTEXT.md`, Status lifecycle).',
+        "Passing the entity skill's self-check makes a note ready for the critic and does not close it.",
+        "A note takes `complete` at the end of the revision step, after the critic's report is applied and no escalated finding is open.",
+        "A world note written in bulk under a work item's Plan takes it after that item's review of the note and its corrections.",
+        'A substantive edit of a note that carries `complete` takes the tag off in the same edit.',
+        "The note takes the tag again only after the critic has read the edited note and the corrections are applied with no escalated finding open; on the bulk route, after that item's review of the edited note and its corrections.",
+        'An edit is substantive when it changes what an entry or a property says.',
+        'A corrected spelling or a repaired link is not.',
+        'Until the tag is back, the note is not exported.',
+    )),
+    'closure-words': ('CONTEXT.md', ('Status lifecycle',), (
+        'An entity note takes `complete` after the critic has read it and the corrections are applied, and loses it at a substantive edit (`skills/creative-step.md`, Closure).',
+        '`project/foundation.md` and `project/direction.md` take it when the human confirms them.',
+    )),
+    'character-ready-for-critic': ('skills/worldbuilder-character/SKILL.md', ('Completion Checklist',), (
+        'A note that passes every item below is ready for the critic.',
+        'It takes `complete` later (`../creative-step.md`, Closure).',
+    )),
+    'concept-ready-for-critic': ('skills/worldbuilder-concept/SKILL.md', (), (
+        'A note that passes every item is ready for the critic and takes `complete` later (`../creative-step.md`, Closure).',
+    )),
+    'event-ready-for-critic': ('skills/worldbuilder-event/SKILL.md', (), (
+        'A note that passes every item is ready for the critic and takes `complete` later (`../creative-step.md`, Closure).',
+    )),
+    'faction-ready-for-critic': ('skills/worldbuilder-faction/SKILL.md', (), (
+        'A note that passes every item is ready for the critic and takes `complete` later (`../creative-step.md`, Closure).',
+    )),
+    'location-ready-for-critic': ('skills/worldbuilder-location/SKILL.md', (), (
+        'A note that passes every item is ready for the critic and takes `complete` later (`../creative-step.md`, Closure).',
+    )),
+    'story-ready-for-critic': ('skills/worldbuilder-story/SKILL.md', (), (
+        'A note that passes every item is ready for the critic and takes `complete` later (`../creative-step.md`, Closure).',
+    )),
+    'phase-tags': ('skills/worldbuilder-world-foundation/SKILL.md', ('Phase completion criteria',), (
+        '**Concept and event notes complete** — all three layers present (surface, mid, deep); background NPC guidelines concept note written; event notes written for all named recurring events; each note is `complete` (`../creative-step.md`, Closure).',
+        '**Story notes complete** — opening arc note written (evocative, not scripted); key intention notes written for major story possibilities; each note is `complete` (`../creative-step.md`, Closure).',
+        '**Location notes complete** — every named location from the foundation document has a note; each note is `complete` (`../creative-step.md`, Closure).',
+        '**Faction notes complete** — every household cluster from the foundation document has a faction note; each note is `complete` (`../creative-step.md`, Closure).',
+        "**Character notes complete** — for each character, the character's note is `complete` (`../creative-step.md`, Closure).",
+    )),
+    'export-review-criteria': ('skills/worldbuilder-ainime-export/SKILL.md', ('Review',), (
+        '**Criteria:** the pre-flight check, the can-this-ever-fire detection, the derived-output check and the two-part audit in `export-procedure.md`.',
+    )),
+    'export-review-inputs': ('skills/worldbuilder-ainime-export/SKILL.md', ('Review',), (
+        "**Reference inputs:** the Wide-phase notes the export was built from; the reference sheets; the audit settings (`config.json`), the current audit reports and `audit/dispositions.json` (`export-procedure.md`, sections 6 and 6a); the Export item's record (recorded omissions, waivers and justifications) and the export report; `../../docs/target-system.md`.",
+    )),
+    'lore-day': ('skills/worldbuilder-ainime-export/SKILL.md', ('Lorebook Entries',), (
+        'A concept with no `layer` gets no `availableFromDay`, so the game may use the entry from the first day.',
+        'Name each such concept in the export report, so that a forgotten secret is seen before release.',
+    )),
+    'lore-day-preflight': ('skills/worldbuilder-ainime-export/export-procedure.md', (), (
+        "`availableFromDay` is set per layer on every entry whose concept note has a `layer`, and is at most the world's own limit: three years of calendar length, unless the world's settings file sets another.",
+        'An entry from a concept with no `layer` carries none, and the export report names each such concept.',
+    )),
+    'direction-complete': ('skills/worldbuilder-world-foundation/SKILL.md', ('Phase completion criteria',), (
+        "**Direction complete** — `project/direction.md` has the sections the story skill's Ongoing Story Direction names, each present when it applies to the world (romance pacing only when the world weighs in on romance; the hidden layer only when the world has one; quiet scenes always), and the opening arc sketched at a broad level (the story skill's Opening arc sketch).",
+        'A brief but complete document beats a detailed stub.',
+    )),
+    'direction-tagged': ('skills/worldbuilder-world-foundation/SKILL.md', ('Foundation Document',), (
+        'When the human confirms the foundation document is complete, set its status tag to `complete`.',
+        'Do the same for `project/direction.md`, once `worldbuilder-story` has filled it and the human confirms it.',
+    )),
+    'arc-sketch': ('skills/worldbuilder-story/SKILL.md', ('Opening arc sketch',), (
+        'The direction document holds a broad sketch of the opening arc until the opening arc note is complete.',
+        "Both take the situation the player arrives into from the foundation document's Opening Situation, and once the arc note exists, who is involved and what happens in the arc follow it (`../worldbuilder-ainime-export/SKILL.md`, Which copy counts).",
+        'The completion action that completes that note removes the sketch from `project/direction.md` and lists the removal among its changes.',
+        "That action is the revision step of the entity item, or, for a note written in bulk, the corrections after that item's review of the note (`../creative-step.md`, Closure).",
+        'Removing the sketch does not take the `complete` tag off `project/direction.md`: the arc note that replaces the sketch has been reviewed, and the rest of the document is unchanged.',
+    )),
+    'arc-sketch-hand-on': ('skills/worldbuilder-story/SKILL.md', (), (
+        'Completing the opening arc note also changes `project/direction.md` (Opening arc sketch, below).',
+    )),
+    'arc-sketch-export': ('skills/worldbuilder-ainime-export/SKILL.md', ('Prerequisites',), (
+        'Once the opening arc note is `complete`, `project/direction.md` holds no sketch of the opening arc (`../worldbuilder-story/SKILL.md`, Opening arc sketch)',
+    )),
+    'foundation-outputs-questions': ('skills/worldbuilder-world-foundation/SKILL.md', ('Interview',), (
+        "What is the setting's wound?",
+        "What is the community's character?",
+        "What is the player's connection to this place?",
+        "What is the setting's hidden layer?",
+        'What is the era?',
+        'How many household clusters, and what are they?',
+        'Ask for each of these, and record the answers in the Specification:',
+        'For each household: where is it, what is its function, its internal tension, its trajectory, its narrative hook, and its named connection to another household, and how are the 2 connected?',
+        'Which source games and media inspire the world, and what is drawn from each?',
+        'Which films, books, music or anime give the tonal inspirations, and what tone is borrowed from each?',
+        'Which 8–12 tropes and themes recur in this world?',
+        'Which locations does the world need, 10–14 of them, and what is each for?',
+        'What art style should the world have?',
+        'What music should the world have?',
+        'Does the world take after cozy farm games, so that the archetype lists under Cast Architecture apply, and does it weigh in on romance?',
+        'The builder writes Setting Summary, Genre and Tone, Community, World Introduction and Opening Situation from the answers to all the questions.',
+    )),
+    'event-waits': ('skills/worldbuilder-event/SKILL.md', ('Lifecycle',), (
+        'An event may be proposed as a spin-off in any phase; the note is written once `project/direction.md` is `complete`.',
+    )),
+    'wide-phase-waits': ('skills/worldbuilder-world-foundation/SKILL.md', ('Parallel execution',), (
+        'Once the foundation document and the direction document are both `complete`, concept, event, story, location, and faction notes are all independent of each other — any can proceed in any order, in parallel.',
+        'The direction document, tagged `complete`, comes before any Wide-phase notes.',
+    )),
+    'wide-phase-waits-story': ('skills/worldbuilder-story/SKILL.md', ('Overview',), (
+        '**Arc, intention, and introduction notes (Wide phase):** Once the direction document is tagged `complete`, this skill creates the story notes that extend it.',
+        'That the file exists is not enough, because setup creates it empty.',
+    )),
+    'archetype-scope': ('skills/worldbuilder-world-foundation/SKILL.md', ('Cast Architecture',), (
+        'The other archetypes and the count of characters with hostile content below apply to a world that takes after cozy farm games.',
+        'The romance slots and the anti-redundancy check apply when such a world also weighs in on romance.',
+        "The definer records in the Foundation item's Specification whether they apply.",
+        'Another world may use the lists as prompts when its human asks for them, never as a gate.',
+    )),
+    'archetype-coverage': ('skills/worldbuilder-world-foundation/SKILL.md', (), (
+        'For a world that takes after cozy farm games (Cast Architecture), verify also:',
+        'When that world also weighs in on romance: all 6 romance archetype slots filled across gender presentations, with no two romance candidates filling the same slot with the same execution',
+        "Non-romance archetypes placed: authority figure, mentor/elder, elderly anchor, child or teen, outcast/philosopher, practitioner, the one who left (or didn't), the secret-carrier",
+        '2–3 characters with meaningful negative-track content',
+    )),
+    'ingestion-pointer-readme': ('README.md', (), (
+        'Run `worldbuilder-source-ingestion` first, then the craft skills work from the reference documents it produces.',
+    )),
+    'ingestion-pointer-foundation': ('skills/worldbuilder-world-foundation/SKILL.md', (), (
+        'Run `worldbuilder-source-ingestion` first — each source becomes a reference document with provenance before anything is extracted from it',
+    )),
+    'ownership-readme': ('README.md', (), (
+        'Scraibe owns file management: frontmatter enforcement, status lifecycle, inbox, triage, audit.',
+        'Its skills write notes directly, with the frontmatter the roster defines.',
+    )),
+    'ownership-claude': ('CLAUDE.md', (), (
+        'Runs on the scraibe base plugin (hard dependency): scraibe owns file management — frontmatter enforcement, status lifecycle, inbox, triage, audit.',
+        'Skills in this plugin write notes directly, with the frontmatter the roster defines.',
+    )),
+    'ownership-words': ('CONTEXT.md', (), (
+        'This plugin defines the worldbuilding types and deliverables for the ainime-games.com world builder platform; scraibe owns all file management — frontmatter enforcement, status lifecycle, inbox, triage, audit.',
+        'Skills in this plugin write notes directly, with the frontmatter the roster defines; the generated Templater templates stamp the same frontmatter.',
+    )),
+    'export-field-names': ('skills/worldbuilder-ainime-export/SKILL.md', ('Overview',), (
+        "This skill is the only one in the worldbuilder workflow that writes ainime-games field names into a world's files.",
+    )),
+    'tag-prerequisite': ('skills/worldbuilder-ainime-export/SKILL.md', ('Prerequisites',), (
+        'Every note in `notes/` of a type the Field Map names as a source (character, concept, event, location and story notes) is tagged `complete`',
+        'A `complete` tag counts only with a review behind it.',
+        "Where the item that wrote or last changed a note holds no critic's report and no review of the note, the critic reads the note first, and the tag counts after the corrections.",
+    )),
+    'which-copy': ('skills/worldbuilder-ainime-export/SKILL.md', ('Updating an Existing Export',), (
+        'Content that states a fact of the world has its home in the note.',
+        'A correction goes to the home first and is then carried to `world.json`.',
+        'Content that exists only for the platform has its home in `world.json` and is edited there.',
+        "A world built from fan settings (`build-from-cards.md`, which says which input holds what) makes that edit in the build's inputs (`authored.json`, `events.json`, `config.json`, the locations file that `build-from-cards.md` names for the world's layout, or `storylines/<game>/<character id>.txt`), never in the built `world.json`, because the next build replaces it.",
+        '| Source in the Field Map | Corrected at its home first | Edited in `world.json` |',
+        '| `project/foundation.md`: Setting Summary, Genre and Tone, Inspirations, Tonal Inspirations, Key Tropes and Themes, Community, World Introduction, era | All of it: these fields follow the foundation document | Nothing |',
+        '| `project/foundation.md`: Opening Situation | The situation the player arrives into; once the opening arc note exists, who is involved and what happens in the arc follow that note (below) | An expansion written only for the platform |',
+        '| `project/foundation.md`: art style, expression tier, music reference | The look, the tier and the music the document states | The prompt wording written from them |',
+        '| `project/direction.md` and story arc notes | The story direction and what each life stage says happens | Keys and wording that only the platform needs |',
+        '| intention story notes and event notes | What happens, when and to whom, weather and the calendar summary | Ids, `kind`, `justification`, `hiddenFromPlayer`, and prompt or blurb wording that adds no fact |',
+        '| concept notes | The lore, the `keywords` a note states and the `layer` | Ids, derived keywords, `enabled` |',
+        '| character notes, with the cast plan | What the card says of the character, and `type` from `project/plan.md` | `role` wording, `startingInfluence`, `color`, `availableFromDay`, picture paths and generation prompts |',
+        '| location notes | What the place looks like | Location names, picture paths and final prompts |',
+        '| builder-specified fields, and standard 13 in `standards.md` | Nothing: no note states them | All of it, except the daily directive (below) |',
+    )),
+    'derived-fields': ('skills/worldbuilder-ainime-export/SKILL.md', ('Updating an Existing Export',), (
+        '`export_diff.py` derives fields from the foundation and direction documents, and each follows its document.',
+        "An `inspirations` or `tonalInspirations` entry ships as plain text: a link ships as its title, without the address, because the player's world cannot open a project note.",
+        'The script copies the line as it stands, so replace the link with its title in `world.json` after the field is applied.',
+        '3 of those fields can hold both kinds of content.',
+    )),
+    'protected-opening-arc': ('skills/worldbuilder-ainime-export/SKILL.md', ('Updating an Existing Export',), (
+        '| `project/foundation.md`: Opening Situation | The situation the player arrives into; once the opening arc note exists, who is involved and what happens in the arc follow that note (below) | An expansion written only for the platform |',
+        '**The opening story arc (`initialStoryArc`).**',
+        "The situation the player arrives into follows the foundation document's Opening Situation section.",
+        'Once the opening arc note exists, who is involved and what happens in the arc follow that note.',
+        'A manual expansion written only for the platform stays in the world file.',
+        'Once the field holds an expansion, correct a fact at its home first (the foundation document or the arc note), then in the affected passage of the world file.',
+        'Do not apply the field whole from the document, because that overwrites the expansion.',
+    )),
+    'protected-daily-directive': ('skills/worldbuilder-ainime-export/SKILL.md', ('Updating an Existing Export',), (
+        '**The daily directive (`dailyPlannerDirective`).**',
+        'It follows the foundation document when that document has a Daily Directive section.',
+        'When it has none, the directive is platform-only content and is edited in the world file.',
+        "Where the field holds the document's text and an addition made only for the platform, the rule for the opening story arc applies: correct the document first, then the affected passage of the world file, and do not apply the field whole.",
+    )),
+    'protected-story-direction': ('skills/worldbuilder-ainime-export/SKILL.md', ('Updating an Existing Export',), (
+        '**The story direction (`arcManagerGuidance`).**',
+        'It follows `project/direction.md`, and at export it also carries the intentions with no concrete trigger day (Story Direction and Triggers), and the home of each is its intention story note.',
+        'Correct the direction text in the document and a carried intention in its note, then the affected passage of the world file.',
+        'While the field holds a carried intention, do not apply it whole.',
+    )),
+    'protected-apply-all': ('skills/worldbuilder-ainime-export/SKILL.md', ('Updating an Existing Export',), (
+        'While any of these 3 fields holds such an expansion, addition or carried intention, do not run `--apply-all`: it writes every differing field, these among them.',
+    )),
+    'title-links': ('skills/worldbuilder-world-foundation/SKILL.md', ('Sections',), (
+        'A title stays plain text.',
+        'Add a link only where a note or a web page for it exists.',
+    )),
+    'story-self-check': ('skills/worldbuilder-story/SKILL.md', (), (
+        "State of affairs before player involvement stated; preconditions named for arc and intention notes only; for an introduction note, each of its elements present and agreement with the character's Introduction entry (`note-format.md`, Situation; Note structure — Frontmatter)",
+    )),
+    'concept-self-check': ('skills/worldbuilder-concept/SKILL.md', (), (
+        'The Lore section is written (`note-format.md`, Lore)',
+    )),
+    'event-self-check': ('skills/worldbuilder-event/SKILL.md', (), (
+        'The Origin is written (`note-format.md`, What Happens)',
+    )),
+}
+
+
+@pytest.mark.parametrize('rule', CLAUSES)
+def test_the_rule_is_stated(rule):
+    path, titles, clauses = CLAUSES[rule]
+    holds(part_of(read(*path.split('/')), titles), *clauses)
+
+
+@pytest.mark.parametrize('rule', CLAUSES)
+def test_a_removed_or_reversed_rule_is_caught(rule):
+    path, titles, clauses = CLAUSES[rule]
+
+    def check_rule(text):
+        holds(part_of(text, titles), *clauses)
+
+    text = read(*path.split('/'))
+    for clause in clauses:
+        assert_reversals_rejected(check_rule, text, clause,
+                                  lambda whole: part_of(whole, titles))
+
+
+# -- loaders ----------------------------------------------------------------
+
+def character(name):
+    return read('skills', 'worldbuilder-character', name)
+
+
+def standard():
+    return read('skills', 'source-extraction-standard.md')
+
+
+def style():
+    return read('skills', 'writing-style.md')
+
+
+def skill_text(name):
+    return read('skills', 'worldbuilder-' + name, 'SKILL.md')
+
+
+def note_format(name):
+    return read('skills', 'worldbuilder-' + name, 'note-format.md')
+
+
+def creative():
+    return read('skills', 'creative-step.md')
+
+
+def review():
+    return read('skills', 'worldbuilder-review', 'SKILL.md')
+
+
+def context():
+    return read('CONTEXT.md')
+
+
+def foundation():
+    return skill_text('world-foundation')
+
+
+def export():
+    return skill_text('ainime-export')
+
+
+def procedure():
+    return read('skills', 'worldbuilder-ainime-export', 'export-procedure.md')
+
+
+def card_assembly():
+    return read('skills', 'worldbuilder-ainime-export', 'card-assembly.md')
+
+
+ENTITY_TYPES = ('character', 'concept', 'event', 'faction', 'location',
+                'story')
 
 
 # -- concept layer is optional (01-L118) -----------------------------------
@@ -102,22 +758,59 @@ def test_a_returned_layer_waiver_is_caught():
         script, '`concept-aliases` and', '`concept-layer`, `concept-aliases` and'))
 
 
+def check_creative_waivers(step, script):
+    """The creative step's waivers are the script's (01-L118)."""
+    named = re.search(r'checks that the note\'s work item waives in its '
+                      r'specification: (.*?)\.', flat(step)).group(1)
+    accepted = accepted_waivers(ast.parse(script))
+    assert set(re.findall(r'`([\w-]+)`', named)) == set(accepted)
+
+
+def test_the_creative_step_names_the_waivers_the_script_accepts():
+    check_creative_waivers(creative(), read('scripts', 'check_notes.py'))
+
+
+def test_a_retired_waiver_in_the_creative_step_is_caught():
+    assert_rejected(check_creative_waivers, mutate(
+        creative(), '`concept-aliases`', '`concept-layer`, `concept-aliases`'),
+        read('scripts', 'check_notes.py'))
+
+
+def check_no_required_layer(fmt, skill, words):
+    """Layer rules apply only where a layer exists."""
+    for text in (fmt, skill, words):
+        low = flat(text)
+        assert 'required on a concept' not in low
+        assert '`layer`, `aliases`' not in low
+        assert '`layer` set and' not in low
+    for line in (fmt + '\n' + skill).splitlines():
+        low = line.lower()
+        if 'layer rationale' in low or 'layer tone' in low:
+            assert re.search(r'(has|with) (a |no )?`layer`', low), line
+
+
+def layer_texts():
+    return [note_format('concept'), skill_text('concept'), context()]
+
+
+def test_no_instruction_requires_a_layer():
+    check_no_required_layer(*layer_texts())
+
+
+def test_a_required_layer_in_the_instructions_is_caught():
+    fmt, skill, words = layer_texts()
+    assert_rejected(check_no_required_layer, fmt, skill,
+                    words + '\nRequired on a concept.\n')
+    assert_rejected(check_no_required_layer,
+                    fmt + '\n- **Layer rationale:** why.\n', skill, words)
+    assert_rejected(check_no_required_layer, fmt,
+                    skill + '\n- [ ] Correct layer tone\n', words)
+
+
 # -- character instructions -------------------------------------------------
 
 CHARACTER_FILES = ('SKILL.md', 'card-format.md', 'relationships.md',
                    'automated-workflow.md', 'intimate.md')
-
-
-def character(name):
-    return read('skills', 'worldbuilder-character', name)
-
-
-def standard():
-    return read('skills', 'source-extraction-standard.md')
-
-
-def style():
-    return read('skills', 'writing-style.md')
 
 
 # 01-L93: displaced content is returned, never written into the cast plan
@@ -129,94 +822,74 @@ def check_no_cast_plan_write(*texts):
         assert not write.search(flat(text))
 
 
-def check_displaced_content(guide):
-    rule = flat(section(guide, 'Displaced content'))
-    assert 'return it with your step' in rule
-    assert 'after all workers of the batch have returned' in rule
-    assert ('the session that dispatched the workers writes the returned '
-            "items into that character's entry of the cast plan") in rule
-    assert 'a worker writes nothing outside its own notes' in rule
-    assert ('a person with no entry in the cast plan gets none made: the '
-            "session keeps the note in the item's record and lists it for the "
-            'human') in rule
+def check_workers_never_touch_the_plan(batch):
+    """No worker step of a batch names the cast plan or its file."""
+    steps = flat(section(batch, 'Creative step'))
+    assert 'project/plan.md' not in steps
+    assert 'cast plan' not in steps
 
 
 def test_no_worker_writes_into_the_cast_plan():
     check_no_cast_plan_write(*map(character, CHARACTER_FILES))
-    check_displaced_content(character('relationships.md'))
+    check_workers_never_touch_the_plan(character('automated-workflow.md'))
 
 
 def test_a_worker_write_into_the_cast_plan_is_caught():
-    guide = character('relationships.md')
-    assert_rejected(check_no_cast_plan_write, guide + (
+    assert_rejected(check_no_cast_plan_write, character('relationships.md') + (
         '\nDisplaced content should be logged as a Blueprint note in the '
         'cast plan.\n'))
-    assert_rejected(check_displaced_content, mutate(
-        guide, 'Return it with your step', 'Write it during your step'))
-
-
-def test_a_worker_that_writes_the_cast_plan_is_caught():
-    guide = character('relationships.md')
-    assert_rejected(check_displaced_content, mutate(
-        guide, 'The session that dispatched the workers writes the returned',
-        'Each worker writes its own returned'))
-    assert_rejected(check_displaced_content, mutate(
-        guide, ' A worker writes nothing outside its own notes.', ''))
-    assert_rejected(check_displaced_content, mutate(
-        guide, 'gets none made', 'gets one made'))
+    batch = character('automated-workflow.md')
+    for new in ('Edits the character card and writes its own Blueprint notes '
+                'into project/plan.md',
+                'Edits the character card\n7. Adds its notes to the cast plan'):
+        assert_rejected(check_workers_never_touch_the_plan,
+                        mutate(batch, 'Edits the character card', new))
 
 
 # 01-L94: batch mode reads what source isolation allows
 
-def check_batch_isolation(skill, batch):
-    assert 'do not read the character\'s existing core sections' in flat(
-        section(skill, 'Source isolation'))
+def check_batch_isolation(batch):
     text = flat(batch)
     assert 'existing content (background, body, soul)' not in text
     assert "reads the character's own card and" not in text
-    for part in (section(batch, 'For the character itself'),
-                 section(batch, 'Creative step')):
-        assert 'source isolation' in flat(part)
-        assert 'core sections are not read' in flat(part)
-
-
-def check_verification_pass(skill, batch, step):
-    rule = flat(section(skill, 'Source isolation'))
-    assert 'isolation binds the drafting of entries' in rule
-    assert 'a verification pass reads the whole card' in rule
-    assert 'does not rewrite the core sections' in rule
-    assert 'verification pass' in flat(section(batch, 'Creative step'))
-    assert 'verification pass' in flat(section(batch, 'For the character itself'))
-    start = flat(section(step, 'How a creative step starts'))
-    assert "except as the character skill's source isolation says" in start
-
-
-def test_the_full_card_read_is_a_separate_pass():
-    check_verification_pass(character('SKILL.md'),
-                            character('automated-workflow.md'), creative())
-
-
-def test_an_isolation_with_no_later_read_is_caught():
-    skill, batch = character('SKILL.md'), character('automated-workflow.md')
-    step = creative()
-    assert_rejected(check_verification_pass, mutate(
-        skill, 'Isolation binds the drafting of entries.', ''), batch, step)
-    assert_rejected(check_verification_pass, skill, mutate(
-        batch, '; the verification pass reads the whole card', ''), step)
-    assert_rejected(check_verification_pass, skill, batch, mutate(
-        step, ", except as the character skill's Source isolation says", ''))
 
 
 def test_batch_mode_follows_source_isolation():
-    check_batch_isolation(character('SKILL.md'),
-                          character('automated-workflow.md'))
+    check_batch_isolation(character('automated-workflow.md'))
 
 
 def test_a_batch_read_of_the_core_sections_is_caught():
-    batch = character('automated-workflow.md')
-    assert_rejected(check_batch_isolation, character('SKILL.md'), mutate(
-        batch, '| Character card |',
+    assert_rejected(check_batch_isolation, mutate(
+        character('automated-workflow.md'), '| Character card |',
         '| Character card | Existing content (Background, Body, Soul) |\n|'))
+
+
+def check_verification_order(batch):
+    """The verification pass runs after the edit and before the report."""
+    steps = [flat(line) for line in
+             section(batch, 'Creative step').splitlines()
+             if re.match(r'\d+\. ', line)]
+    order = [next(i for i, step in enumerate(steps) if part in step)
+             for part in ('edits the character card',
+                          'runs the verification pass', 'reports:')]
+    assert order == sorted(order), order
+
+
+def test_the_verification_pass_stands_between_edit_and_report():
+    check_verification_order(character('automated-workflow.md'))
+
+
+def test_a_verification_pass_out_of_order_is_caught():
+    batch = character('automated-workflow.md')
+    lines = batch.split('\n')
+    at = {part: next(i for i, line in enumerate(lines) if part in line)
+          for part in ('. Edits the character card',
+                       '. Runs the verification pass', '. Reports:')}
+    for other in ('. Edits the character card', '. Reports:'):
+        swapped = list(lines)
+        a, b = at['. Runs the verification pass'], at[other]
+        swapped[a], swapped[b] = lines[b], lines[a]
+        assert_rejected(check_verification_order, '\n'.join(swapped))
 
 
 # 01-L95: the failure is a missed second archetype
@@ -225,7 +898,6 @@ def check_second_archetype(batch):
     failures = flat(section(batch, 'Failure Modes This Workflow Prevents'))
     assert 'one archetype per entry' not in failures
     assert 'no dual archetypes' not in failures
-    assert 'second archetype where a relationship earned one' in failures
 
 
 def test_one_archetype_per_entry_is_no_failure():
@@ -238,15 +910,14 @@ def test_one_archetype_per_entry_as_a_failure_is_caught():
         'No dual archetypes.'))
 
 
-# 01-L96: intimate dynamics only on the human's request (character half)
+# 01-L96: intimate dynamics only on the human's request
 
-def check_intimate_gate(skill, reference, card):
-    for text in (skill, reference, card):
+def check_no_intimate_flag(*texts):
+    for text in texts:
         low = flat(text)
         assert 'project-plan flag' not in low
         assert 'project planning' not in low
         assert 'intimate dynamics: yes' not in low
-        assert 'asks for' in low and 'intimate dynamics' in low
 
 
 def intimate_texts():
@@ -255,16 +926,28 @@ def intimate_texts():
 
 
 def test_intimate_dynamics_has_no_flag():
-    check_intimate_gate(*intimate_texts())
+    check_no_intimate_flag(*intimate_texts())
 
 
 def test_a_returned_intimate_flag_is_caught():
     skill, reference, card = intimate_texts()
-    assert_rejected(check_intimate_gate, skill + '\nCheck the project-plan flag.',
-                    reference, card)
-    assert_rejected(check_intimate_gate, skill, reference, mutate(
-        card, 'Written only when the human asks for it',
-        'The user decides at project planning whether'))
+    assert_rejected(check_no_intimate_flag,
+                    skill + '\nCheck the project-plan flag.', reference, card)
+    assert_rejected(check_no_intimate_flag, skill, reference,
+                    card + '\nThe user decides at project planning.\n')
+
+
+def check_no_intimate_question(skill):
+    assert 'intimate' not in flat(skill)
+
+
+def test_the_foundation_asks_no_intimate_question():
+    check_no_intimate_question(foundation())
+
+
+def test_a_returned_scope_question_is_caught():
+    assert_rejected(check_no_intimate_question,
+                    foundation() + '\n### Intimate-dynamics scope\n')
 
 
 # 01-L97, 01-L98: the card format's own examples follow its rules
@@ -329,38 +1012,49 @@ def test_a_behavioral_background_result_is_caught():
 
 # 01-L99: Story Seeds hold setups
 
-def check_seeds_hold_setups(card):
-    state = flat(section(card, 'Starting world state'))
-    assert 'story seeds holds the setups' in state
-    assert 'outcomes' not in state
+def check_no_outcomes_in_seeds(card):
+    assert 'outcomes' not in flat(section(card, 'Starting world state'))
 
 
-def test_story_seeds_hold_setups():
-    check_seeds_hold_setups(character('card-format.md'))
+def test_story_seeds_hold_no_outcomes():
+    check_no_outcomes_in_seeds(character('card-format.md'))
 
 
 def test_seeds_holding_outcomes_is_caught():
-    assert_rejected(check_seeds_hold_setups, mutate(
+    assert_rejected(check_no_outcomes_in_seeds, mutate(
         character('card-format.md'), 'holds the setups for the events',
         'holds the events, outcomes'))
 
 
 # 01-L100: no approved example uses a listed phrase
 
+# a bullet of the checklist that says when its phrase counts
+BY_CONTEXT = re.compile(r'\((when|in the) ')
+# the interpretive pattern: the verb and `as`, anywhere in one sentence
+INTERPRETIVE = re.compile(r'\b(reads?|frames?|positions?)\b[^.!?]*?\bas\b',
+                          re.I)
+
+
 def slop_patterns(checklist):
-    """One pattern for each quoted phrase of the checklist's bullet lines. A
-    bracketed placeholder stands for up to 4 words. The advice lines that
-    start with "Fix:" list replacements and are no bullet."""
-    found = []
+    """The interpretive pattern, and one pattern for each other quoted phrase
+    of the checklist's bullet lines. A phrase without a placeholder is matched
+    word for word; a bracketed placeholder stands for any words of one
+    sentence. A phrase that the checklist qualifies by context ("she carries
+    [X]" when X is abstract, "register" in the communication sense) is not
+    matched: a script cannot judge it. The advice lines that start with
+    "Fix:" list replacements and are no bullet."""
+    found = [INTERPRETIVE]
     for line in checklist.splitlines():
-        if not line.startswith('- '):
+        if not line.startswith('- ') or BY_CONTEXT.search(line):
             continue
         for phrase in re.findall(r'"([^"]+)"', line):
+            if INTERPRETIVE.search(phrase.replace('[X]', 'x')):
+                continue
             parts = re.split(r'(\[[^\]]*\])', phrase.rstrip(','))
             found.append(re.compile(r'(?<![\w])' + ''.join(
-                r'\S+(?: \S+){0,3}?' if part.startswith('[') else
+                r'[^.!?]+?' if part.startswith('[') else
                 re.escape(part) for part in parts) + r'(?![\w])', re.I))
-    assert len(found) > 40
+    assert len(found) > 35
     return found
 
 
@@ -381,25 +1075,35 @@ def check_examples_without_slop(guide, card):
                 pattern.pattern, text)
 
 
+def with_sentence(sentence):
+    """The guide with `sentence` added to an approved example."""
+    return mutate(character('relationships.md'), 'She takes his visits',
+                  sentence + ' She takes his visits')
+
+
 def test_approved_examples_use_no_listed_phrase():
     assert '"reads [X] as"' in read('docs', 'slop-phrases.md')
     check_examples_without_slop(character('relationships.md'),
                                 character('card-format.md'))
 
 
-def test_a_listed_phrase_in_an_example_is_caught():
-    assert_rejected(check_examples_without_slop, mutate(
-        character('relationships.md'), 'She takes his visits',
-        'She reads his visits'), character('card-format.md'))
+@pytest.mark.parametrize('sentence', [
+    'She has no language for it.', 'There is something cold about him.',
+    'The dock serves as her home.',
+    'She reads his weekly visits to her shop as threats.',
+    'He frames every late payment from the ferry landing as theft.',
+    'She has never named what she owes the family of her late father to '
+    'herself.'])
+def test_a_listed_phrase_in_an_example_is_caught(sentence):
+    assert_rejected(check_examples_without_slop, with_sentence(sentence),
+                    character('card-format.md'))
 
 
-@pytest.mark.parametrize('phrase', [
-    'She has no language for it.', 'She carries grief.',
-    'There is something cold about him.', 'The dock serves as her home.'])
-def test_each_group_of_listed_phrases_is_caught(phrase):
-    assert_rejected(check_examples_without_slop, mutate(
-        character('relationships.md'), 'She takes his visits',
-        phrase + ' She takes his visits'), character('card-format.md'))
+@pytest.mark.parametrize('sentence', [
+    'She carries a rope.', 'She reads the ledger. She sits as he talks.'])
+def test_a_plain_action_is_accepted(sentence):
+    check_examples_without_slop(with_sentence(sentence),
+                                character('card-format.md'))
 
 
 # 01-L101: the template points at the appearance preamble
@@ -420,50 +1124,27 @@ def test_a_template_without_the_preamble_pointer_is_caught():
         '_Appearance preamble', '_Entries'))
 
 
-# 01-L107: the card's Checks cite the evidence readback
-
-def check_readback_line(card, rules):
-    checks = flat(section(card, 'Checks'))
-    assert 'source-extraction-standard.md`, the evidence readback' in checks
-    section(rules, 'The evidence readback')
+def test_the_readback_that_the_checks_cite_exists():
+    section(standard(), 'The evidence readback')
 
 
-def test_the_checks_cite_the_evidence_readback():
-    check_readback_line(character('card-format.md'), standard())
+# 01-L108, 01-L807: the Story Seeds checks are not optional, and the waiver
+# reaches as far in the script as in the instructions
 
-
-def test_a_missing_readback_line_is_caught():
-    assert_rejected(check_readback_line, mutate(
-        character('card-format.md'), 'The evidence readback).', 'gaps).'),
-        standard())
-
-
-# 01-L108, 01-L807: the Checks test the Story Seeds structure, and the
-# waiver reaches as far in the instructions as in the script
-
-def check_seed_checks(card):
+def check_seed_checks_apply(card):
     checks = flat(section(card, 'Checks'))
     assert '(when included):**' not in checks.split('**story seeds', 1)[1]
     assert 'story seeds entries (when included)' not in checks
-    for element in ('a seed with no title', 'no trigger or condition',
-                    '2-4 sentences', 'no `*(invented)*` mark',
-                    'no scenario prose',
-                    'both unless `introduction` is waived'):
-        assert element in checks, element
 
 
-def check_waiver_reach(card, skill):
-    rule = flat(section(card, 'Story Seeds'))
-    assert 'neither the introduction entry nor the story seeds section' in rule
-    assert 'it does not reach the export' in rule
-    listed = flat(section(skill, 'Completion Checklist'))
-    assert 'both unless `introduction` is waived' in listed
-    assert 'does not reach the export' in listed
+def test_the_story_seeds_checks_always_apply():
+    check_seed_checks_apply(character('card-format.md'))
 
 
-def test_the_checks_test_the_story_seeds_structure():
-    check_seed_checks(character('card-format.md'))
-    check_waiver_reach(character('card-format.md'), character('SKILL.md'))
+def test_optional_story_seeds_checks_are_caught():
+    assert_rejected(check_seed_checks_apply, mutate(
+        character('card-format.md'), '**Story Seeds entries:**',
+        '**Story Seeds entries (when included):**'))
 
 
 def test_the_script_waiver_covers_the_section_and_the_entry(tmp_path):
@@ -478,40 +1159,6 @@ def test_the_script_waiver_covers_the_section_and_the_entry(tmp_path):
     waived = subprocess.run(command + ['--waive', 'introduction'],
                             capture_output=True, text=True)
     assert waived.returncode == 0, waived.stdout
-
-
-def test_optional_story_seeds_checks_are_caught():
-    card = character('card-format.md')
-    assert_rejected(check_seed_checks, mutate(
-        card, '**Story Seeds entries:**',
-        '**Story Seeds entries (when included):**'))
-    assert_rejected(check_seed_checks, mutate(
-        card, 'a seed with no title', 'a long title'))
-    assert_rejected(check_seed_checks, mutate(
-        card, 'no scenario prose, one sentence', 'one sentence'))
-    assert_rejected(check_waiver_reach, card, mutate(
-        character('SKILL.md'), 'both unless `introduction` is waived',
-        'always'))
-
-
-# 01-L120, 01-L765: the Introduction entry decides the first meeting
-
-def check_entry_decides(card, skill):
-    rule = flat(section(card, 'Story Seeds'))
-    assert 'the introduction entry decides the first meeting' in rule
-    assert 'optional, longer working-out' in rule
-    assert 'correct the entry first' in rule
-    assert 'introduction entry decides' in flat(section(skill, 'Story Notes'))
-
-
-def test_the_introduction_entry_decides():
-    check_entry_decides(character('card-format.md'), character('SKILL.md'))
-
-
-def test_a_missing_order_of_correction_is_caught():
-    assert_rejected(check_entry_decides, mutate(
-        character('card-format.md'), 'correct the entry first',
-        'correct either one'), character('SKILL.md'))
 
 
 # 01-L751: the old section name is gone
@@ -542,13 +1189,11 @@ def test_the_old_section_name_is_caught():
 def check_derived_copies(rules):
     bullet = next(line for line in rules.splitlines()
                   if line.startswith('- `Derived copies`'))
-    assert 'plain words' in bullet
-    assert 'no platform field name' in bullet
     for name in ('`appearance`', '`role`', 'spriteSets'):
         assert name not in bullet, name
 
 
-def test_derived_copies_are_plain_words():
+def test_derived_copies_name_no_field():
     check_derived_copies(standard())
 
 
@@ -559,151 +1204,55 @@ def test_a_field_name_as_a_derived_copy_is_caught():
 
 # 01-L758: relationship entries may state the character's own feelings
 
-def check_feeling_exception(rules, guide):
-    model = flat(section(rules, 'Style Model'))
-    assert "the character's own feelings" in model
-    assert 'the one exception' not in model
-    assert 'what the feeling makes the character do' in model
-    assert 'never states what the other person thinks or feels' in model
+def check_no_bare_feeling(rules, guide):
+    assert 'the one exception' not in flat(section(rules, 'Style Model'))
     bare = 'she trusts jonas more than she admits, and resents that she does.'
     for text in (rules, guide):
         assert bare not in flat(text)
-    assert 'writing-style.md`, style model' in flat(guide)
 
 
-def test_the_relationship_exception_is_stated():
-    check_feeling_exception(style(), character('relationships.md'))
+def test_no_example_states_a_feeling_alone():
+    check_no_bare_feeling(style(), character('relationships.md'))
 
 
 def test_a_feeling_with_no_behavior_as_right_is_caught():
-    assert_rejected(check_feeling_exception, mutate(
+    assert_rejected(check_no_bare_feeling, mutate(
         style(), ', resents that she does, and checks his work herself before '
         'she relies on it.', ', and resents that she does.'),
         character('relationships.md'))
 
 
 def test_an_exception_called_the_only_one_is_caught():
-    assert_rejected(check_feeling_exception, mutate(
+    assert_rejected(check_no_bare_feeling, mutate(
         style(), '**Relationship entries.**',
         '**Relationship entries are the one exception.**'),
         character('relationships.md'))
 
 
-# 01-L760: invented seeds, and the variety of relationships
+# 01-L760: the archetype limits go to the human
 
-def check_invented_seeds(card, rules, writer):
-    seeds = flat(section(card, 'Story Seeds'))
-    for part in ('`*(invented)*`', 'reads `invented` in the source cell',
-                 'every invented seed as one list',
-                 'removed with all its ledger rows',
-                 'renumber the rows of every later seed',
-                 'run the check scripts on the final state, with the '
-                 'replacement or the waiver in place',
-                 '`check_notes.py` always',
-                 '`check_coverage.py` when the note has a coverage ledger',
-                 'replace the entry, or have the item\'s specification waive '
-                 '`introduction`',
-                 'the human answers in the revision step'):
-        assert part in seeds, part
-    gap = flat(section(rules, 'The gap rule'))
-    assert 'with one exception: a story seed may be invented' in gap
-    bulk = flat(writer)
-    assert 'do not invent it' in bulk
-    assert 'the one exception is a story seed' in bulk
-    assert 'every other claim stays under the rule above' in bulk
-
-
-def invented_texts():
-    return [character('card-format.md'), standard(),
-            read('agents', 'writer.md')]
-
-
-def test_invented_seeds_are_marked_listed_and_struck_cleanly():
-    check_invented_seeds(*invented_texts())
-
-
-def test_a_gap_in_the_invented_seed_rule_is_caught():
-    card, rules, writer = invented_texts()
-    assert_rejected(check_invented_seeds, mutate(
-        card, 'run the check scripts on the final state', 'leave it'),
-        rules, writer)
-    assert_rejected(check_invented_seeds, mutate(
-        card, '`check_coverage.py`\n  when the note has a coverage ledger',
-        '`check_coverage.py`'), rules, writer)
-    assert_rejected(check_invented_seeds, mutate(
-        card, "replace the\n  entry, or have the item's Specification waive",
-        'keep the\n  entry, or waive'), rules, writer)
-    assert_rejected(check_invented_seeds, card, mutate(
-        rules, ', with one exception', ', ever'), writer)
-    assert_rejected(check_invented_seeds, card, rules, mutate(
-        writer, 'The one exception is', 'An example is'))
-
-
-def check_limits_go_to_the_human(guide, batch):
-    limits = flat(section(guide, 'Archetype Distribution'))
-    assert 'no archetype more than twice' in limits
-    assert 'community thread once' in limits
-    assert ('a likeness the human keeps is recorded in the item with the '
-            'answer and passes the check') in limits
-    assert "neither the writer nor the session repairs it" in limits
+def check_no_repair_of_limits(guide, batch):
     for text in (guide, batch):
         low = flat(text)
         assert 'fix any that does' not in low
         assert 'change what one of them is' not in low
         assert 'changing the relationship so' not in low
-    batch_low = flat(batch)
-    assert 'more than 2x' not in batch_low
-    assert 'this step does not repair it' in batch_low
+    assert 'more than 2x' not in flat(batch)
 
 
-def check_critic_reads_limits(card, critic):
-    listed = checks_of_card(card)
-    assert 'archetype limits (`relationships.md`, archetype distribution' in listed
-    assert ('a count over a limit with no recorded answer of the human; '
-            'always `escalate`') in listed
-    inputs = flat(section(critic, 'Inputs'))
-    assert 'likeness the human kept' in inputs
-    assert 'also when source material replaces the interview' in inputs
-
-
-def checks_of_card(card):
-    return flat(section(card, 'Checks'))
-
-
-def test_the_critic_checks_the_archetype_limits():
-    check_critic_reads_limits(character('card-format.md'), review())
-
-
-def test_a_critic_without_the_limits_is_caught():
-    card = character('card-format.md')
-    assert_rejected(check_critic_reads_limits, mutate(
-        card, 'always `escalate`', 'as the critic sees fit'), review())
-    assert_rejected(check_critic_reads_limits, mutate(
-        card, '- Archetype limits', '- Other limits'), review())
-    assert_rejected(check_critic_reads_limits, card, mutate(
-        review(), 'also when source material replaces the interview', 'only'))
-
-
-def test_an_archetype_limit_goes_to_the_human():
-    check_limits_go_to_the_human(character('relationships.md'),
-                                 character('automated-workflow.md'))
+def test_no_step_repairs_a_count_over_a_limit():
+    check_no_repair_of_limits(character('relationships.md'),
+                              character('automated-workflow.md'))
 
 
 def test_a_repair_of_an_archetype_limit_is_caught():
-    guide = character('relationships.md')
-    batch = character('automated-workflow.md')
-    assert_rejected(check_limits_go_to_the_human, guide + (
+    assert_rejected(check_no_repair_of_limits, character('relationships.md') + (
         '\nNo archetype may appear more than twice, fix any that does.\n'),
-        batch)
-    assert_rejected(check_limits_go_to_the_human, guide, mutate(
-        batch, 'this step does not repair it', 'repair it'))
-    assert_rejected(check_limits_go_to_the_human, mutate(
-        guide, 'Community Thread once', 'Community Thread twice'), batch)
-    assert_rejected(check_limits_go_to_the_human, mutate(
-        guide, 'and passes the check from then on', 'and fails'), batch)
+        character('automated-workflow.md'))
 
 
 # R3.F35: the whole strike policy stands in the card format alone
+
 def check_callers_cite_the_seed_policy(step, writer):
     for text in (flat(section(step, 'Hand on')),
                  flat(section(step, 'Revision step')),
@@ -728,260 +1277,66 @@ def test_a_caller_that_restates_the_seed_policy_is_caught():
         'and follow up the ledger and the scripts,'), writer)
 
 
-# R3.F3: an invented seed is answered in the revision step
-def check_checklist_waits_for_the_answer(skill):
-    listed = flat(section(skill, 'Completion Checklist'))
-    assert 'marked, listed for the human and answered' not in listed
-    assert "marked and listed in the step's return" in listed
-    assert 'the answer comes in the revision step, before `complete`' in listed
+# R3.F3: the checklist does not wait for the answer on an invented seed
+
+def check_checklist_does_not_wait(skill):
+    assert 'marked, listed for the human and answered' not in flat(
+        section(skill, 'Completion Checklist'))
 
 
 def test_the_checklist_does_not_ask_for_the_answer():
-    check_checklist_waits_for_the_answer(character('SKILL.md'))
+    check_checklist_does_not_wait(character('SKILL.md'))
 
 
 def test_a_checklist_that_asks_for_the_answer_is_caught():
-    assert_rejected(check_checklist_waits_for_the_answer, mutate(
+    assert_rejected(check_checklist_does_not_wait, mutate(
         character('SKILL.md'), "marked and listed in the step's return",
         'marked, listed for the human and answered'))
 
 
 # R3.F13: the export removes the working mark whole
-def check_invented_mark_removed(assembly):
-    text = flat(assembly)
-    assert 'the one removal of content' not in text
-    assert ('`*(invented)*` after a story seeds title, which is removed '
-            'whole') in text
-    assert '`*(invented)*` is removed whole' in flat(
-        section(assembly, 'Self-Check'))
+
+def check_no_single_removal(assembly):
+    assert 'the one removal of content' not in flat(assembly)
 
 
-def card_assembly():
-    return read('skills', 'worldbuilder-ainime-export', 'card-assembly.md')
+def test_the_export_names_both_removals():
+    check_no_single_removal(card_assembly())
 
 
-def test_the_export_removes_the_invented_mark():
-    check_invented_mark_removed(card_assembly())
-
-
-def test_an_export_that_keeps_the_invented_mark_is_caught():
-    assert_rejected(check_invented_mark_removed, mutate(
-        card_assembly(), 'which is removed whole', 'which ships'))
-    assert_rejected(check_invented_mark_removed, mutate(
-        card_assembly(), '`*(invented)*` is removed whole', 'kept'))
+def test_an_export_with_one_removal_is_caught():
+    assert_rejected(check_no_single_removal,
+                    card_assembly() + '\nThe one removal of content is it.\n')
 
 
 # -- the other note types, the critic and the completion tag ---------------
 
-ENTITY_TYPES = ('character', 'concept', 'event', 'faction', 'location',
-                'story')
+# R3.F14, 01-L110: each description rule lives in its format document
 
-
-def skill_text(name):
-    return read('skills', 'worldbuilder-' + name, 'SKILL.md')
-
-
-def note_format(name):
-    return read('skills', 'worldbuilder-' + name, 'note-format.md')
-
-
-def creative():
-    return read('skills', 'creative-step.md')
-
-
-def review():
-    return read('skills', 'worldbuilder-review', 'SKILL.md')
-
-
-def context():
-    return read('CONTEXT.md')
-
-
-def checks(document):
-    return flat(section(section(document, 'Review criteria'), 'Checks'))
-
-
-# 01-L118: the creative step's waivers are the script's
-
-def check_creative_waivers(step, script):
-    named = re.search(r'checks that the note\'s work item waives in its '
-                      r'specification: (.*?)\.', flat(step)).group(1)
-    accepted = accepted_waivers(ast.parse(script))
-    assert set(re.findall(r'`([\w-]+)`', named)) == set(accepted)
-
-
-def test_the_creative_step_names_the_waivers_the_script_accepts():
-    check_creative_waivers(creative(), read('scripts', 'check_notes.py'))
-
-
-def test_a_retired_waiver_in_the_creative_step_is_caught():
-    assert_rejected(check_creative_waivers, mutate(
-        creative(), '`concept-aliases`', '`concept-layer`, `concept-aliases`'),
-        read('scripts', 'check_notes.py'))
-
-
-# 01-L118: layer is optional, and layer rules apply only where one exists
-
-def check_layer_optional(fmt, skill, words):
-    for text in (fmt, skill, words):
-        low = flat(text)
-        assert 'required on a concept' not in low
-        assert '`layer`, `aliases`' not in low
-        assert '`layer` set and' not in low
-    for line in (fmt + '\n' + skill).splitlines():
-        low = line.lower()
-        if 'layer rationale' in low or 'layer tone' in low:
-            assert re.search(r'(has|with) (a |no )?`layer`', low), line
-    assert '`layer` is optional' in flat(fmt)
-
-
-def layer_texts():
-    return [note_format('concept'), skill_text('concept'), context()]
-
-
-def test_layer_is_optional_in_the_instructions():
-    check_layer_optional(*layer_texts())
-
-
-def test_a_required_layer_in_the_instructions_is_caught():
-    fmt, skill, words = layer_texts()
-    assert_rejected(check_layer_optional, fmt, skill,
-                    words + '\nRequired on a concept.\n')
-    assert_rejected(check_layer_optional, fmt + '\n- **Layer rationale:** why.\n',
-                    skill, words)
-    assert_rejected(check_layer_optional, fmt,
-                    skill + '\n- [ ] Correct layer tone\n', words)
-
-
-# 01-L109: every mandatory body part has a check
-
-BODY_CHECKS = {
-    'concept': ('lore content written',),
-    'event': ('origin stated',),
-    'faction': ('founding stated',),
-    'story': ('no where', 'no when', 'who else is present',
-              'no circumstances'),
-}
-
-
-def check_body_checks(name, fmt):
-    for phrase in BODY_CHECKS[name]:
-        assert phrase in checks(fmt), phrase
-
-
-def test_every_mandatory_body_part_is_checked():
-    for name in BODY_CHECKS:
-        check_body_checks(name, note_format(name))
-
-
-def test_a_dropped_body_check_is_caught():
-    for name, old in (('concept', 'Lore content written'),
-                      ('event', 'Origin stated'),
-                      ('faction', 'Founding stated'),
-                      ('story', 'who else is present')):
-        fmt = note_format(name)
-        start = fmt.index('## Review criteria')
-        assert_rejected(check_body_checks, name,
-                        fmt[:start] + mutate(fmt[start:], old, 'x'))
-
-
-# 01-L110: each description rule lives in its format document
-
-# for each type: what its description rule says, and what its Checks line says
-DESCRIPTION_PARTS = {
-    'concept': (('what this piece of world knowledge is',
-                 'when it matters in scenes'),
-                ('what the knowledge is', 'when it matters in scenes')),
-    'event': (('what this event does to the community', 'not what it is'),
-              ('what the event is and not what it does to the community',)),
-    'faction': (('what it does to scenes',
-                 'what a player can expect from any member'),
-                ('what a player meets in scenes',)),
-    'location': (('what makes it distinctive', 'not a physical description'),
-                 ('physical description', 'design rationale')),
-}
-
-
-def description_line(text, start):
-    found = [line for line in text.splitlines() if line.startswith(start)]
-    assert found, start
-    return flat(found[0])
-
-
-def check_description_home(name, fmt, skill):
-    rule = description_line(fmt, '**Description.**')
-    listed = description_line(
-        section(section(fmt, 'Review criteria'), 'Checks'),
-        '- Description (this document')
-    assert '**description.** 1–2 sentences' in rule
-    rule_parts, check_parts = DESCRIPTION_PARTS[name]
-    for part in rule_parts:
-        assert part in rule, part
-    for part in check_parts:
-        assert part in listed, part
+def check_no_description_rule_in_the_skill(skill):
     line = next(line for line in skill.splitlines()
                 if line.startswith('**Description field:**'))
-    assert 'note-format.md' in line
     assert 'sentences' not in line
 
 
-DESCRIBED = tuple(DESCRIPTION_PARTS)
+DESCRIBED = ('concept', 'event', 'faction', 'location')
 
 
-def test_each_description_rule_is_in_its_format_document():
+def test_no_skill_restates_a_description_rule():
     for name in DESCRIBED:
-        check_description_home(name, note_format(name), skill_text(name))
+        check_no_description_rule_in_the_skill(skill_text(name))
     assert 'one-line summary' not in flat(context())
 
 
 def test_a_description_rule_left_in_a_skill_is_caught():
     for name in DESCRIBED:
-        fmt, skill = note_format(name), skill_text(name)
-        assert_rejected(check_description_home, name, mutate(
-            fmt, '- Description (this document', '- Name (this document'),
-            skill)
-        assert_rejected(check_description_home, name, fmt, mutate(
-            skill, '**Description field:**',
+        assert_rejected(check_no_description_rule_in_the_skill, mutate(
+            skill_text(name), '**Description field:**',
             '**Description field:** 1–2 sentences,'))
 
 
-def test_a_description_rule_without_its_own_requirement_is_caught():
-    for name in DESCRIBED:
-        fmt, skill = note_format(name), skill_text(name)
-        start = fmt.index('## Review criteria')
-        for part in DESCRIPTION_PARTS[name][0]:
-            old = next(m.group(0) for m in [re.search(
-                re.escape(part), fmt[:start], re.I)] if m)
-            assert_rejected(check_description_home, name,
-                            mutate(fmt[:start], old, 'x') + fmt[start:], skill)
-        for part in DESCRIPTION_PARTS[name][1]:
-            old = re.search(re.escape(part), fmt[start:], re.I).group(0)
-            assert_rejected(check_description_home, name,
-                            fmt[:start] + mutate(fmt[start:], old, 'x'), skill)
-
-
-# R3.F14: the description check yields to its waiver
-def check_waived_description(fmt, skill):
-    listed = description_line(
-        section(section(fmt, 'Review criteria'), 'Checks'),
-        '- Description (this document')
-    assert 'unless `concept-description` is waived' in listed
-    assert 'filled or waived' in flat(section(skill, 'Concept Note Lifecycle'))
-
-
-def test_a_waived_concept_description_is_accepted():
-    check_waived_description(note_format('concept'), skill_text('concept'))
-
-
-def test_a_description_check_that_ignores_its_waiver_is_caught():
-    fmt, skill = note_format('concept'), skill_text('concept')
-    assert_rejected(check_waived_description, mutate(
-        fmt, ', unless `concept-description` is waived.', '.'), skill)
-    assert_rejected(check_waived_description, fmt, mutate(
-        skill, 'filled or waived', 'filled in'))
-
-
 # R3.F32: the description examples follow the no-em-dash rule
+
 def check_description_examples(*formats):
     found = [example for fmt in formats
              for example in re.findall(r'^\*\*Description\.\*\*.*?Example: "([^"]*)"',
@@ -1001,31 +1356,12 @@ def test_an_em_dash_in_a_description_example_is_caught():
         'distances \u2014 introductions'))
 
 
-# 01-L111: the ingestion review names every blocking check
-
-def check_ingestion_review(skill):
-    block = flat(section(skill, 'Review'))
-    for part in ('per-piece provenance', 'source absence notes',
-                 'source map', 'asset inventory', 'sweep is complete'):
-        assert part in block, part
-
-
-def test_the_ingestion_review_names_every_blocking_check():
-    check_ingestion_review(skill_text('source-ingestion'))
-
-
-def test_an_ingestion_review_without_a_check_is_caught():
-    assert_rejected(check_ingestion_review, mutate(
-        skill_text('source-ingestion'), 'the asset inventory', 'the rest'))
-
-
 # 01-L764: a source is a link
 
 def check_source_links(skill):
     block = skill.split('```yaml', 1)[1].split('```', 1)[0]
     entry = block.split('sources:', 1)[1].strip().splitlines()[0]
     assert re.match(r'- "\[[^\]]+\]\(<?[^)]+>?\)"$', entry), entry
-    assert 'as a link to its file or web page' in flat(skill)
 
 
 def test_ingestion_writes_sources_as_links():
@@ -1042,11 +1378,8 @@ def test_a_bare_source_path_is_caught():
 
 # 01-L117: no skill promises an export the field map lacks
 
-def check_export_promises(faction, location, export):
+def check_no_promised_export(faction, location, export):
     assert 'faction notes in `notes/`' not in flat(export)
-    assert 'faction notes are not exported yet' in flat(faction)
-    assert 'picture prompts' in flat(location)
-    assert 'other text is not exported yet' in flat(location)
     for text in (faction, location):
         assert 'export skills derive' not in flat(text)
 
@@ -1057,14 +1390,14 @@ def export_texts():
 
 
 def test_no_skill_promises_a_missing_export_step():
-    check_export_promises(*export_texts())
+    check_no_promised_export(*export_texts())
 
 
 def test_a_promised_faction_export_is_caught():
-    faction, location, export = export_texts()
-    assert_rejected(check_export_promises, faction + (
+    faction, location, export_skill = export_texts()
+    assert_rejected(check_no_promised_export, faction + (
         '\nExport skills derive their output from this note.\n'),
-        location, export)
+        location, export_skill)
 
 
 # 01-L107: the critic reads back what the writer reads back
@@ -1077,13 +1410,8 @@ def readback_sections(text):
 
 
 def check_critic_readback(critic, rules):
-    phase = section(critic, 'Phase 2: Review')
-    assert readback_sections(phase) == readback_sections(
-        section(rules, 'The evidence readback'))
-    assert 'not itself reviewed' in flat(phase)
-    assert re.search(r'for a note with a coverage ledger, read each [^.]*? '
-                     r'entry against the evidence its ledger row cites',
-                     flat(phase))
+    assert readback_sections(section(critic, 'Phase 2: Review')) == (
+        readback_sections(section(rules, 'The evidence readback')))
 
 
 def test_the_critic_reads_back_the_same_sections():
@@ -1096,64 +1424,7 @@ def test_a_narrower_critic_readback_is_caught():
         'Background and Soul'), standard())
 
 
-@pytest.mark.parametrize('old, new', [
-    ('read each Background', 'do not read each Background'),
-    ('against the evidence its ledger row cites',
-     "against the card's own wording"),
-])
-def test_a_readback_that_reads_no_evidence_is_caught(old, new):
-    assert_rejected(check_critic_readback,
-                    mutate(review(), old, new), standard())
-
-
-# R3.F6: findings on one text carry one shared repair
-def check_shared_repair(critic, step):
-    report = flat(section(critic, 'Phase 4: Write the report'))
-    assert 'findings on the same text carry the same **quoted text**' in report
-    assert 'the same **repair text**, which settles them all' in report
-    assert 'if one of them is `escalate`, they all are' in report
-    assert 'findings that share both texts are one replacement' in flat(
-        section(step, 'Revision step'))
-
-
-def test_findings_on_one_text_carry_one_repair():
-    check_shared_repair(review(), creative())
-
-
-def test_findings_that_break_each_other_are_caught():
-    assert_rejected(check_shared_repair, mutate(
-        review(), 'the same **Repair text**, which settles them all',
-        'its own **Repair text**'), creative())
-    assert_rejected(check_shared_repair, review(), mutate(
-        creative(), ' Findings that share both texts are one replacement.', ''))
-
-
-# 01-L119, 01-L120, 01-L765: the introduction note
-
-def check_introduction_note(fmt, words):
-    rule = flat(section(fmt, 'Frontmatter'))
-    assert "parent of an introduction is the character's own note" in rule
-    listed = checks(fmt)
-    assert "another character's note" in listed
-    assert 'agreement with the introduction entry' in listed
-    assert 'corrected after it' in flat(fmt)
-    assert "the character's own note for an introduction" in flat(words)
-
-
-def test_the_introduction_note_has_one_parent_and_follows_the_entry():
-    check_introduction_note(note_format('story'), context())
-
-
-def test_an_introduction_note_without_its_parent_is_caught():
-    fmt = note_format('story')
-    assert_rejected(check_introduction_note, mutate(
-        fmt, "another character's note", 'a note'), context())
-    assert_rejected(check_introduction_note, fmt, mutate(
-        context(), "the character's own note for an introduction",
-        'any note'))
-
-
-# 01-L122, 01-L761: when the completion tag is set and lost
+# 01-L122, 01-L761: no document sets the completion tag at the self-check
 
 def check_no_tag_at_self_check(*texts):
     early = re.compile(r'(mark (it|the note) `complete`|takes `complete`)'
@@ -1162,16 +1433,9 @@ def check_no_tag_at_self_check(*texts):
         assert not early.search(flat(text))
 
 
-def tagging_texts():
-    return [creative(), context()] + [skill_text(n) for n in ENTITY_TYPES]
-
-
 def test_no_document_sets_the_tag_at_the_self_check():
-    check_no_tag_at_self_check(*tagging_texts())
-    for name in ENTITY_TYPES:
-        text = flat(skill_text(name))
-        assert 'ready for the critic' in text, name
-        assert '`../creative-step.md`, closure' in text, name
+    check_no_tag_at_self_check(creative(), context(),
+                               *map(skill_text, ENTITY_TYPES))
 
 
 def test_a_tag_at_the_self_check_is_caught():
@@ -1179,284 +1443,67 @@ def test_a_tag_at_the_self_check_is_caught():
         '\nMark it `complete` when the entity skill\'s self-check passes.\n'))
 
 
-def check_closure(step):
-    rule = flat(section(step, 'Closure'))
-    for part in ('at the end of the revision step', 'no escalated finding',
-                 'written in bulk', 'takes the tag off in the same edit',
-                 'takes the tag again only after the critic has read',
-                 'a corrected spelling or a repaired link is not'):
-        assert part in rule, part
+def check_phases_name_no_self_check(skill):
+    for line in section(skill, 'Phase completion criteria').splitlines():
+        if 'notes complete**' in line:
+            assert 'self-check' not in line, line
 
 
-def test_closure_states_when_the_tag_is_set_and_lost():
-    check_closure(creative())
-
-
-def test_a_tag_that_survives_an_edit_is_caught():
-    assert_rejected(check_closure, mutate(
-        creative(), 'takes the tag off in the same edit', 'keeps the tag'))
-
-
-def check_context_tags(words):
-    rule = flat(section(words, 'Status lifecycle'))
-    assert '`project/direction.md`' in rule
-    assert 'prerequisites' in rule
-    assert '`skills/creative-step.md`, closure' in rule
-
-
-def test_the_word_list_names_the_direction_document_and_cites_closure():
-    check_context_tags(context())
-
-
-def test_a_word_list_without_the_direction_document_is_caught():
-    assert_rejected(check_context_tags, mutate(
-        context(), 'and `project/direction.md` take', 'takes'))
-
-
-def check_bulk_tag(step):
-    rule = flat(section(step, 'Closure'))
-    assert ('a note takes `complete` at the end of the revision step, after '
-            "the critic's report is applied") in rule
-    assert ("a world note written in bulk under a work item's plan takes it "
-            "after that item's review of the note and its corrections") in rule
-
-
-def test_the_bulk_route_tags_after_the_review():
-    check_bulk_tag(creative())
-
-
-def test_a_tag_at_the_self_check_on_either_route_is_caught():
-    assert_rejected(check_bulk_tag, mutate(
-        creative(), "takes it after that item's review of the note and its "
-        'corrections', 'takes it after the self-check'))
-
-
-COMPLETION_ENTRIES = ('Concept and event notes complete',
-                      'Story notes complete', 'Location notes complete',
-                      'Faction notes complete', 'Character notes complete')
-
-
-def check_phases_ask_for_the_tag(skill):
-    for title in COMPLETION_ENTRIES:
-        entry = flat(next(line for line in skill.splitlines()
-                          if line.startswith(f'**{title}**')))
-        assert '`complete` (`../creative-step.md`, closure)' in entry, title
-        assert 'self-check' not in entry, title
-
-
-def test_the_phase_criteria_ask_for_the_tag():
-    check_phases_ask_for_the_tag(foundation())
+def test_no_phase_closes_on_the_self_check():
+    check_phases_name_no_self_check(foundation())
 
 
 def test_a_phase_closed_on_the_self_check_is_caught():
-    for title in COMPLETION_ENTRIES:
-        skill = foundation()
-        start = skill.index(f'**{title}**')
-        assert_rejected(check_phases_ask_for_the_tag, skill[:start] + mutate(
-            skill[start:], 'is `complete` (`../creative-step.md`, Closure)',
-            'passes the self-check'))
-
-
-# 01-L760: the creative step returns invented seeds and applies the answers
-
-def check_step_returns_seeds(step):
-    hand_on = flat(section(step, 'Hand on'))
-    assert 'every invented story seed as one list' in hand_on
-    revision = flat(section(step, 'Revision step'))
-    assert 'struck seed' in revision
-    assert 'card-format.md`, story seeds' in revision
-
-
-def test_the_creative_step_returns_invented_seeds():
-    check_step_returns_seeds(creative())
-
-
-def test_a_step_that_drops_the_seed_list_is_caught():
-    assert_rejected(check_step_returns_seeds, mutate(
-        creative(), 'every invented Story Seed as one list', 'nothing else'))
+    assert_rejected(check_phases_name_no_self_check, mutate(
+        foundation(), 'is `complete` (`../creative-step.md`, Closure)',
+        'passes the self-check'))
 
 
 # -- foundation, direction, export text and repository documents ------------
 
-def foundation():
-    return skill_text('world-foundation')
-
-
-def export():
-    return skill_text('ainime-export')
-
-
-def procedure():
-    return read('skills', 'worldbuilder-ainime-export', 'export-procedure.md')
-
-
-# 01-L96: no scope question and no flag (foundation half)
-
-def check_no_intimate_question(skill):
-    assert 'intimate' not in flat(skill)
-
-
-def test_the_foundation_asks_no_intimate_question():
-    check_no_intimate_question(foundation())
-
-
-def test_a_returned_scope_question_is_caught():
-    assert_rejected(check_no_intimate_question,
-                    foundation() + '\n### Intimate-dynamics scope\n')
-
-
-# 01-L111: the export review names every blocking check
-
-def check_export_review(skill):
-    block = flat(section(skill, 'Review'))
-    for part in ('pre-flight check', 'can-this-ever-fire detection',
-                 'derived-output check', 'two-part audit'):
-        assert part in block, part
-
-
-def test_the_export_review_names_every_blocking_check():
-    check_export_review(export())
-
-
-def test_an_export_review_without_the_audit_is_caught():
-    skill = export()
-    start = skill.index('## Review\n')
-    assert_rejected(check_export_review, skill[:start] + mutate(
-        skill[start:], 'two-part audit', 'rest'))
-
-
 # 01-L118: a concept with no layer gets no day (export half)
 
-def check_lore_day_without_layer(skill, steps):
+def check_no_required_layer_at_export(skill):
     assert '`layer` set' not in flat(skill)
-    lore = flat(section(skill, 'Lorebook Entries'))
-    assert 'a concept with no `layer` gets no `availablefromday`' in lore
-    assert 'name each such concept in the export report' in lore
-    line = next(line for line in steps.splitlines()
-                if line.startswith('- [ ] `availableFromDay` is set'))
-    assert 'whose concept note has a `layer`' in line
-    assert 'names each such concept' in line
 
 
-def test_the_export_gives_a_concept_with_no_layer_no_day():
-    check_lore_day_without_layer(export(), procedure())
+def test_the_export_requires_no_layer():
+    check_no_required_layer_at_export(export())
 
 
 def test_a_required_layer_at_export_is_caught():
-    assert_rejected(check_lore_day_without_layer,
-                    export() + '\nConcept notes written with `layer` set\n',
-                    procedure())
-    assert_rejected(check_lore_day_without_layer, export(), mutate(
-        procedure(), 'whose concept note has a `layer`', 'in the file'))
+    assert_rejected(check_no_required_layer_at_export,
+                    export() + '\nConcept notes written with `layer` set\n')
 
 
 # 01-L121: every section a skill calls required is in the direction structure
 
-def check_direction_structure(story, skill):
+def check_direction_structure(story):
     structure = section(story, 'Ongoing Story Direction')
     for title in ('Quiet scenes', 'Opening arc sketch'):
         section(structure, title)
-    complete = flat(next(line for line in skill.splitlines()
-                         if line.startswith('**Direction complete**')))
-    assert 'quiet scenes' in complete
-    assert 'opening arc sketch' in complete
 
 
 def test_the_direction_structure_holds_every_required_section():
-    check_direction_structure(skill_text('story'), foundation())
+    check_direction_structure(skill_text('story'))
 
 
 def test_a_direction_structure_without_quiet_scenes_is_caught():
     assert_rejected(check_direction_structure, mutate(
-        skill_text('story'), '### Quiet scenes', '### Loud scenes'),
-        foundation())
-
-
-# 01-L122: the direction document is tagged when the human confirms it
-
-def check_direction_tagged(skill):
-    assert re.search(r'`project/direction\.md`[^.]*human confirms[^.]*\. '
-                     r'|human confirms[^.]*`project/direction\.md`',
-                     flat(section(skill, 'Foundation Document')))
-    assert 'set its status tag to `complete`' in flat(skill)
-    assert 'do the same for `project/direction.md`' in flat(skill)
-
-
-def test_the_direction_document_is_tagged_complete():
-    check_direction_tagged(foundation())
-
-
-def test_an_untagged_direction_document_is_caught():
-    assert_rejected(check_direction_tagged, mutate(
-        foundation(), 'Do the same for `project/direction.md`',
-        'Leave `project/direction.md`'))
-
-
-# 01-L123: the opening arc sketch goes when the arc note is complete
-
-def check_arc_sketch(story, skill):
-    rule = flat(section(story, 'Opening arc sketch'))
-    for part in ('until the opening arc note is complete',
-                 'removes the sketch', 'lists the removal',
-                 'revision step', 'written in bulk',
-                 '`../creative-step.md`, closure'):
-        assert part in rule, part
-    ready = flat(section(skill, 'Prerequisites'))
-    assert ('once the opening arc note is `complete`, `project/direction.md` '
-            'holds no sketch of the opening arc') in ready
-
-
-def test_the_opening_arc_has_one_home():
-    check_arc_sketch(skill_text('story'), export())
-
-
-def test_a_sketch_that_stays_on_one_route_is_caught():
-    assert_rejected(check_arc_sketch, mutate(
-        skill_text('story'), 'written in bulk', 'written later'), export())
-
-
-def test_a_sketch_removed_before_the_arc_note_is_complete_is_caught():
-    assert_rejected(check_arc_sketch, mutate(
-        skill_text('story'), 'until the opening arc note is complete',
-        'until the opening arc note is written'), export())
-    assert_rejected(check_arc_sketch, skill_text('story'), mutate(
-        export(), 'Once the opening arc note is `complete`',
-        'Once the opening arc note exists'))
-
-
-# the phase entry for characters is read per character, not per cast member
-def check_character_phase_entry(skill):
-    entry = flat(next(line for line in skill.splitlines()
-                      if line.startswith('**Character notes complete**')))
-    assert "the character's note is `complete`" in entry
-    assert 'cast plan' not in entry
-
-
-def test_a_cast_member_may_have_no_note():
-    check_character_phase_entry(foundation())
-
-
-def test_a_note_required_for_the_whole_cast_is_caught():
-    assert_rejected(check_character_phase_entry, mutate(
-        foundation(), "the character's note is `complete`",
-        'every character of the cast plan has a note; each note is '
-        '`complete`'))
+        skill_text('story'), '### Quiet scenes', '### Loud scenes'))
 
 
 # 01-L124: every output "Foundation complete" asks for has a question
 
-# each item of the entry, and the questions or sentences of the Interview that
-# supply it; each answer the item needs has a phrase of its own
+# each item of the entry, and the parts of the Interview that supply it
 WRITTEN_FROM_ANSWERS = ('the builder writes setting summary, genre and tone, '
                         'community, world introduction and opening situation')
 FOUNDATION_OUTPUTS = {
     'six foundational questions': ('the six foundational questions',),
     'setting summary': (WRITTEN_FROM_ANSWERS,),
     'genre': (WRITTEN_FROM_ANSWERS,),
-    'inspirations and tonal': (
-        'which source games and media inspire the world, and what is drawn '
-        'from each?',
-        'give the tonal inspirations, and what tone is borrowed from each?'),
+    'inspirations and tonal': ('which source games and media',
+                               'give the tonal inspirations'),
     'tropes': ('tropes and themes recur',),
     'community': (WRITTEN_FROM_ANSWERS,),
     'world introduction': (WRITTEN_FROM_ANSWERS,),
@@ -1464,9 +1511,7 @@ FOUNDATION_OUTPUTS = {
     'locations list': ('which locations',),
     'art style': ('what art style',),
     'musical theme': ('what music',),
-    'household clusters': (
-        'how many household clusters', 'what is its function',
-        'its internal tension', 'its trajectory', 'its narrative hook'),
+    'household clusters': ('how many household clusters',),
     'named connection': ('its named connection to another household',),
 }
 
@@ -1487,97 +1532,70 @@ def test_every_foundation_output_is_asked():
     check_every_output_is_asked(foundation())
 
 
-@pytest.mark.parametrize('old, new', [
-    ('What music', 'What else'),
-    ('; musical theme;', '; musical theme; a world map;'),
-    ('- Which source games and media inspire the world, and what is drawn '
-     'from each?\n', ''),
-    ('give the tonal inspirations', 'are useful'),
-    ('what is its function, ', ''),
-    ('its internal tension, ', ''),
-    ('its trajectory, ', ''),
-    ('its narrative hook, ', ''),
-    ('its named connection to another household', 'its name'),
-])
-def test_an_output_with_no_question_is_caught(old, new):
-    assert_rejected(check_every_output_is_asked,
-                    mutate(foundation(), old, new))
+def test_an_output_with_no_question_is_caught():
+    assert_rejected(check_every_output_is_asked, mutate(
+        foundation(), '; musical theme;', '; musical theme; a world map;'))
+
+
+# F15: each foundational question is asked about its own subject
+
+def check_six_subjects(skill):
+    asked = section(skill, 'The Six Foundational Questions')
+    headings = flat(' '.join(re.findall(r'^#### \d\. (.+)$', asked, re.M)))
+    for subject in ('wound', "community's character", "player's connection",
+                    'hidden layer', 'the era', 'household clusters'):
+        assert subject in headings, subject
+
+
+def test_each_foundational_question_has_its_subject():
+    check_six_subjects(foundation())
+
+
+def test_a_foundational_question_on_another_subject_is_caught():
+    assert_rejected(check_six_subjects, mutate(
+        foundation(), 'What is the era?', 'What is the population?'))
 
 
 # 01-L125: the Wide phase waits for a complete direction document
 
-def check_event_waits(event):
-    rule = flat(section(event, 'Lifecycle'))
-    assert 'written at any phase' not in rule
-    assert 'proposed as a spin-off in any phase' in rule
-    assert 'written once `project/direction.md` is `complete`' in rule
+def check_no_early_start(event, skill, story):
+    assert 'written at any phase' not in flat(section(event, 'Lifecycle'))
+    assert 'once the foundation document is `complete`, concept' not in flat(
+        section(skill, 'Parallel execution'))
+    assert 'once the direction document exists' not in flat(
+        section(story, 'Overview'))
 
 
-def test_an_event_note_waits_for_the_direction_document():
-    check_event_waits(skill_text('event'))
+def test_no_note_starts_before_the_direction_document():
+    check_no_early_start(skill_text('event'), foundation(),
+                         skill_text('story'))
 
 
-def test_an_event_note_at_any_phase_is_caught():
-    assert_rejected(check_event_waits, mutate(
-        skill_text('event'), 'the note is written once `project/direction.md` '
-        'is `complete`', 'Event notes can be written at any phase'))
-
-
-def check_direction_comes_first(skill, story):
-    parallel = flat(section(skill, 'Parallel execution'))
-    assert ('once the foundation document and the direction document are both '
-            '`complete`') in parallel
-    assert 'once the foundation document is `complete`, concept' not in parallel
-    overview = flat(section(story, 'Overview'))
-    assert 'once the direction document is tagged `complete`' in overview
-    assert 'once the direction document exists' not in overview
-
-
-def test_the_wide_phase_waits_for_the_direction_document():
-    check_direction_comes_first(foundation(), skill_text('story'))
-
-
-def test_a_start_on_an_empty_direction_document_is_caught():
-    assert_rejected(check_direction_comes_first, foundation(), mutate(
-        skill_text('story'), 'is tagged `complete`, this', 'exists, this'))
+def test_a_note_at_any_phase_is_caught():
+    assert_rejected(check_no_early_start, mutate(
+        skill_text('event'), 'An event may be proposed',
+        'Event notes can be written at any phase. An event may be proposed'),
+        foundation(), skill_text('story'))
 
 
 # 01-L126: the archetype lists apply to worlds like cozy farm games
 
-def check_archetype_scope(skill):
-    rule = flat(section(skill, 'Cast Architecture'))
-    assert 'takes after cozy farm games' in rule
-    assert 'never as a gate' in rule
-    assert 'cozy farm games' in flat(section(skill, 'Interview'))
+def check_archetype_lists_are_conditional(skill):
     cover = skill.split('Coverage check before', 1)[1].split('\n###', 1)[0]
     always, conditional = cover.split('takes after cozy farm games', 1)
     for part in ('romance archetype slots', 'Non-romance archetypes',
                  'negative-track'):
         assert part in conditional and part not in always, part
-    assert 'also weighs in on romance: all 6 romance archetype slots' in flat(
-        conditional)
-    assert ('the romance slots and the anti-redundancy check apply when such '
-            'a world also weighs in on romance') in rule
-    assert 'does it weigh in on romance?' in flat(section(skill, 'Interview'))
 
 
 def test_the_archetype_lists_are_not_universal():
-    check_archetype_scope(foundation())
+    check_archetype_lists_are_conditional(foundation())
 
 
 def test_a_universal_archetype_gate_is_caught():
-    assert_rejected(check_archetype_scope, mutate(
+    assert_rejected(check_archetype_lists_are_conditional, mutate(
         foundation(), 'Every household has at least one character assigned',
         'All 6 romance archetype slots filled'))
-
-
-@pytest.mark.parametrize('old, new', [
-    ('When that world also weighs in on romance: all', 'All'),
-    ('apply when such a world also weighs in on romance', 'always apply'),
-    (', and does it weigh in on romance?', '?'),
-])
-def test_romance_slots_asked_of_a_world_without_romance_are_caught(old, new):
-    assert_rejected(check_archetype_scope, mutate(foundation(), old, new))
 
 
 # 01-L750: the trial method file is tracked, the results are not
@@ -1600,35 +1618,28 @@ def test_an_ignored_method_file_is_caught():
         read('trials', 'METHODOLOGY.md'))
 
 
-# 01-L753: sources go to the plugin's own ingestion skill
+# 01-L753, 01-L754: the plugin's own ingestion skill, and who writes files
 
-def check_ingestion_pointer(*texts):
-    for text in texts:
-        low = flat(text)
-        assert 'run `scraibe:ingest`' not in low
-        assert 'run `worldbuilder-source-ingestion` first' in low
+def check_no_old_pointer(readme, skill):
+    for text in (readme, skill):
+        assert 'run `scraibe:ingest`' not in flat(text)
 
 
 def test_sources_go_to_the_plugins_ingestion_skill():
-    check_ingestion_pointer(read('README.md'), foundation())
+    check_no_old_pointer(read('README.md'), foundation())
 
 
 def test_a_pointer_to_the_general_ingest_is_caught():
-    assert_rejected(check_ingestion_pointer, mutate(
+    assert_rejected(check_no_old_pointer, mutate(
         read('README.md'), 'Run `worldbuilder-source-ingestion` first',
         'Run `scraibe:ingest` first'), foundation())
 
-
-# 01-L754: scraibe owns the listed services, the skills write the notes
 
 def check_ownership(*texts):
     for text in texts:
         low = flat(text)
         assert 'document creation, frontmatter' not in low
         assert 'scraibe owns file management.' not in low
-        assert ('frontmatter enforcement, status lifecycle, inbox, triage, '
-                'audit') in low
-        assert 'write notes directly' in low
 
 
 def test_file_ownership_is_stated_one_way():
@@ -1643,18 +1654,17 @@ def test_scraibe_creating_the_documents_is_caught():
 
 # 01-L757: only the export writes field names into a world's files
 
-def check_overview_sentence(skill):
-    rule = flat(section(skill, 'Overview'))
-    assert "writes ainime-games field names into a world's files" in rule
-    assert 'knows ainime-games field names' not in rule
+def check_no_sole_knowledge(skill):
+    assert 'knows ainime-games field names' not in flat(
+        section(skill, 'Overview'))
 
 
-def test_only_the_export_writes_field_names():
-    check_overview_sentence(export())
+def test_the_export_does_not_claim_to_know_the_names_alone():
+    check_no_sole_knowledge(export())
 
 
 def test_an_export_that_alone_knows_field_names_is_caught():
-    assert_rejected(check_overview_sentence, mutate(
+    assert_rejected(check_no_sole_knowledge, mutate(
         export(), "writes ainime-games field names into a world's files",
         'knows ainime-games field names'))
 
@@ -1678,7 +1688,6 @@ def check_tag_prerequisite(skill):
                      'faction'):
             if re.search(name + r'( arc)? notes', cell):
                 assert name in line.group(1), name
-    assert 'the critic reads the note first' in ready
 
 
 def test_the_export_asks_for_the_tag_on_every_source():
@@ -1690,9 +1699,6 @@ def test_a_note_type_exported_without_the_tag_is_caught():
     start = skill.index('## Prerequisites')
     assert_rejected(check_tag_prerequisite, skill[:start] + mutate(
         skill[start:], 'concept, ', ''))
-    assert_rejected(check_tag_prerequisite, skill[:start] + mutate(
-        skill[start:], 'story notes) is tagged `complete`',
-        'story notes) is accepted without review'))
 
 
 # 01-L763: which copy a correction goes to first
@@ -1703,226 +1709,84 @@ SOURCE_GROUPS = ('project/foundation.md', 'project/direction.md',
                  'builder-specified', 'standard 13')
 
 
-def check_which_copy(skill):
-    # not `section`: a comment in the code block reads as a heading there
-    updating = skill.split('## Updating an Existing Export', 1)[1]
-    updating = updating.split('\n## ', 1)[0]
-    assert 'every edit is made to it' not in flat(updating)
-    assert 'is the source of truth' not in flat(updating)
-    rule = section(updating, 'Which copy counts')
-    covered = flat(' '.join(line.split('|')[1] for line in rule.splitlines()
-                            if line.startswith('|')))
-    for cell in source_cells(skill):
-        groups = [g for g in SOURCE_GROUPS if g in cell.replace('`', '')]
-        assert groups, cell
-        for group in groups:
-            assert group in covered.replace('`', ''), group
-    body = flat(rule)
-    for part in ('initialstoryarc', 'dailyplannerdirective',
-                 'written only for the platform', '`--apply-all`',
-                 'has a daily directive section', 'when it has none',
-                 'do not run `--apply-all`',
-                 'made only for the platform'):
-        assert part in body, part
-
-
-def test_the_export_says_which_copy_counts():
-    check_which_copy(export())
-
-
-def test_one_source_of_truth_for_every_edit_is_caught():
-    skill = export()
-    assert_rejected(check_which_copy, mutate(
-        skill, '### Which copy counts',
-        'Every edit is made to it.\n\n### Which copy counts'))
-    start = skill.index('### Which copy counts')
-    assert_rejected(check_which_copy, skill[:start] + mutate(
-        skill[start:], '| concept notes', '| lore'))
-    assert_rejected(check_which_copy, skill[:start] + mutate(
-        skill[start:], '`--apply-all`', 'it'))
-    assert_rejected(check_which_copy, skill[:start] + mutate(
-        skill[start:], 'do not run `--apply-all`', 'run `--apply-all`'))
-
-
 def which_copy_text(skill):
     updating = skill.split('### Which copy counts', 1)[1]
     return updating.split('\n## ', 1)[0]
 
 
-# R3.F1: the story direction field also carries intentions
-def check_direction_field(skill):
-    rule = which_copy_text(skill)
-    low = flat(rule)
-    assert 'three of those fields can hold both kinds of content' in low
-    bullet = flat(next(line for line in rule.splitlines()
-                       if line.startswith('- **The story direction')))
-    for part in ('`arcmanagerguidance`', 'intentions with no concrete trigger',
-                 'the home of each is its intention story note',
-                 'a carried intention in its note', 'do not apply it whole'):
-        assert part in bullet, part
-    assert 'any of these three fields' in low
+def check_every_source_has_a_home(skill):
+    assert 'every edit is made to it' not in flat(skill)
+    assert 'is the source of truth' not in flat(
+        part_of(skill, ('Updating an Existing Export',)))
+    covered = flat(' '.join(line.split('|')[1]
+                            for line in which_copy_text(skill).splitlines()
+                            if line.startswith('|'))).replace('`', '')
+    for cell in source_cells(skill):
+        groups = [g for g in SOURCE_GROUPS if g in cell.replace('`', '')]
+        assert groups, cell
+        for group in groups:
+            assert group in covered, group
 
 
-def test_the_story_direction_field_is_mixed():
-    check_direction_field(export())
+def test_the_export_says_which_copy_counts():
+    check_every_source_has_a_home(export())
 
 
-def test_a_story_direction_field_applied_whole_is_caught():
+def test_one_source_of_truth_for_every_edit_is_caught():
     skill = export()
-    assert_rejected(check_direction_field, mutate(
-        skill, 'do not apply it whole', 'apply it whole'))
-    assert_rejected(check_direction_field, mutate(
-        skill, 'and the home of each is its intention story note',
-        'each at home in its intention story note'))
-    assert_rejected(check_direction_field, mutate(
-        skill, 'Three of those fields', 'Two of those fields'))
-    assert_rejected(check_direction_field, mutate(
-        skill, 'any of these three fields', 'either of the first fields'))
-
-
-# R3.F30: the arrival follows the foundation document, the arc its note
-def check_opening_arc_owners(skill, story):
-    rule = flat(which_copy_text(skill))
-    assert ('the situation the player arrives into follows the foundation '
-            "document's opening situation section. once the opening arc note "
-            'exists, who is involved and what happens in the arc follow that '
-            'note') in rule
-    assert 'its facts follow the foundation document' not in rule
-    row = flat(next(line for line in which_copy_text(skill).splitlines()
-                    if line.startswith('| `project/foundation.md`: Opening')))
-    assert 'once the opening arc note exists' in row
-    sketch = flat(section(story, 'Opening arc sketch'))
-    assert 'once the arc note exists' in sketch
-    assert 'which copy counts' in sketch
-
-
-def test_the_opening_arc_has_one_owner_for_each_fact():
-    check_opening_arc_owners(export(), skill_text('story'))
-
-
-def test_an_arc_fact_owned_by_the_foundation_alone_is_caught():
-    story = skill_text('story')
-    assert_rejected(check_opening_arc_owners, mutate(
-        export(), 'who is involved and what happens in the arc follow that '
-        'note. A manual', 'the foundation document decides. A manual'), story)
-    assert_rejected(check_opening_arc_owners, export(), mutate(
-        story, 'once the arc note exists', 'always'))
+    assert_rejected(check_every_source_has_a_home, mutate(
+        skill, '### Which copy counts',
+        'Every edit is made to it.\n\n### Which copy counts'))
+    start = skill.index('### Which copy counts')
+    assert_rejected(check_every_source_has_a_home, skill[:start] + mutate(
+        skill[start:], '| concept notes', '| lore'))
 
 
 # R3.F2: the build inputs of a built world
-def check_all_build_inputs(skill):
-    bullet = flat(next(line for line in which_copy_text(skill).splitlines()
-                       if line.startswith('- Content that exists only')))
-    for part in ('which says which input holds what', '`art.json` for locations',
-                 '`storylines/<game>/<character id>.txt`'):
-        assert part in bullet, part
+
+def build_bullet(skill):
+    """The bullet on content that exists only for the platform."""
+    return next(line for line in which_copy_text(skill).splitlines()
+                if line.startswith('- Content that exists only'))
 
 
-def test_every_build_input_is_named():
-    check_all_build_inputs(export())
+def check_no_fixed_location_file(skill):
+    """The layout of a world decides which file holds its locations."""
+    bullet = build_bullet(skill)
+    assert 'art.json' not in bullet and 'locations.json' not in bullet
+    assert ('the locations file that `build-from-cards.md` names for the '
+            "world's layout") in flat(bullet)
 
 
-def test_a_build_input_left_out_is_caught():
-    for old in ('`art.json` for locations, or ',
-                'or `storylines/<game>/<character id>.txt`',
-                ', which says which input holds what'):
-        assert_rejected(check_all_build_inputs, mutate(export(), old, ''))
+def test_the_build_reference_names_the_locations_file():
+    check_no_fixed_location_file(export())
 
 
-# R3.F19: the export review is given what its checks read
-def check_export_review_inputs(skill):
-    line = flat(next(line for line in skill.splitlines()
-                     if line.startswith('- **Reference inputs:**')))
-    for part in ('reference sheets', 'audit settings', 'audit reports',
-                 '`audit/dispositions.json`', '`export-procedure.md`'):
-        assert part in line, part
-
-
-def test_the_export_review_gets_its_inputs():
-    check_export_review_inputs(export())
-
-
-def test_an_export_review_without_an_input_is_caught():
-    assert_rejected(check_export_review_inputs, mutate(
-        export(), 'the reference sheets; ', ''))
-
-
-# R3.F20: an inspiration ships without its link
-def check_plain_inspirations(skill):
-    rule = flat(which_copy_text(skill))
-    assert ('`inspirations` or `tonalinspirations` entry ships as plain text: '
-            'a link ships as its title, without the address') in rule
-    assert 'replace the link with its title in `world.json`' in rule
-
-
-def test_an_inspiration_link_ships_as_its_title():
-    check_plain_inspirations(export())
-
-
-def test_a_shipped_link_is_caught():
-    assert_rejected(check_plain_inspirations, mutate(
-        export(), 'a link ships as its title, without the address',
-        'a link ships as it stands'))
-
-
-# 01-L764: an inspiration title is plain text unless a page or note exists
-
-def check_title_links(skill):
-    rule = flat(section(skill, 'Sections'))
-    assert 'a title stays plain text' in rule
-    assert 'only where a note or a web page for it exists' in rule
-
-
-def test_an_inspiration_title_is_linked_only_where_a_page_exists():
-    check_title_links(foundation())
-
-
-def test_a_lost_link_rule_is_caught():
-    assert_rejected(check_title_links, mutate(
-        foundation(), 'A title stays plain text', 'A title is a link'))
-
-
-# 01-L763: a built world corrects platform-only content in the build's inputs
-
-def check_built_world_inputs(skill):
-    updating = skill.split('### Which copy counts', 1)[1].split('\n## ', 1)[0]
-    bullet = flat(next(line for line in updating.splitlines()
-                       if line.startswith('- Content that exists only')))
-    for part in ('`build-from-cards.md`', '`authored.json`', '`events.json`',
-                 '`config.json`', 'never in the built `world.json`',
-                 'the next build replaces it'):
-        assert part in bullet, part
-
-
-def test_a_built_world_is_corrected_in_the_build_inputs():
-    check_built_world_inputs(export())
-
-
-def test_an_edit_of_a_built_world_file_is_caught():
+def test_a_fixed_locations_file_is_caught():
     skill = export()
-    start = skill.index('- Content that exists only')
-    end = skill.index('\n', start)
-    assert_rejected(check_built_world_inputs, skill[:start] + (
-        '- Content that exists only for the platform has its home in '
-        '`world.json` and is edited there.') + skill[end:])
+    assert_rejected(check_no_fixed_location_file, mutate(
+        skill, "the locations file that `build-from-cards.md` names for the "
+        "world's layout", '`art.json` for locations'))
+    bullet = build_bullet(skill)
+    assert_rejected(check_no_fixed_location_file, mutate(
+        skill, bullet, bullet + ' Locations are in `locations.json`.'))
 
 
-# 01-L123: removing the sketch does not untag the direction document
+# R3.F30: the arrival follows the foundation document, the arc its note
 
-def check_sketch_removal_keeps_tag(story):
-    assert ('removing the sketch does not take the `complete` tag off '
-            '`project/direction.md`') in flat(section(story,
-                                                      'Opening arc sketch'))
-
-
-def test_removing_the_sketch_keeps_the_tag():
-    check_sketch_removal_keeps_tag(skill_text('story'))
+def check_no_single_owner(skill):
+    assert 'its facts follow the foundation document' not in flat(
+        which_copy_text(skill))
 
 
-def test_a_sketch_removal_that_says_nothing_of_the_tag_is_caught():
-    assert_rejected(check_sketch_removal_keeps_tag, mutate(
-        skill_text('story'), 'does not take the `complete` tag',
-        'takes the `complete` tag'))
+def test_the_opening_arc_has_no_single_owner():
+    check_no_single_owner(export())
+
+
+def test_an_arc_fact_owned_by_the_foundation_alone_is_caught():
+    assert_rejected(check_no_single_owner, mutate(
+        export(), 'A manual expansion', 'Its facts follow the foundation '
+        'document. A manual expansion'))
 
 
 # 01-L763: the diff script names no second rule on which copy wins
@@ -1944,66 +1808,10 @@ def test_a_diff_script_that_calls_the_file_the_truth_is_caught():
         'exports/ainime/world.json.  That file is the source of truth.'))
 
 
-# -- the writer's self-check agrees with the critic's Checks ----------------
-
-SELF_CHECK = 'Self-Check Before Marking Complete'
-
-
-def check_story_self_check(skill):
-    block = flat(section(skill, SELF_CHECK + ' (arc, intention, introduction '
-                                             'notes)'))
-    assert 'preconditions named for arc and intention notes only' in block
-    assert re.search(r'for an introduction note, each of its elements present '
-                     r'and agreement with the character\'s introduction entry '
-                     r'\(`note-format\.md`', block)
-
-
-def check_concept_self_check(skill):
-    assert 'the lore section is written (`note-format.md`, lore)' in flat(
-        section(skill, SELF_CHECK))
-
-
-def check_event_self_check(skill):
-    assert ('the origin is written (`note-format.md`, what happens)'
-            in flat(section(skill, SELF_CHECK)))
-
-
-def test_the_story_self_check_follows_the_note_scope():
-    check_story_self_check(skill_text('story'))
-
-
-def test_preconditions_asked_of_every_story_note_are_caught():
-    skill = skill_text('story')
-    line = next(line for line in skill.splitlines()
-                if 'preconditions named for arc' in line)
-    assert_rejected(check_story_self_check, mutate(
-        skill, line, '- [ ] State of affairs before player involvement '
-        'stated; preconditions named (`note-format.md`, Situation)'))
-
-
-def test_the_concept_self_check_asks_for_lore():
-    check_concept_self_check(skill_text('concept'))
-
-
-def test_a_concept_self_check_without_lore_is_caught():
-    assert_rejected(check_concept_self_check, mutate(
-        skill_text('concept'),
-        '- [ ] The Lore section is written (`note-format.md`, Lore)\n', ''))
-
-
-def test_the_event_self_check_asks_for_the_origin():
-    check_event_self_check(skill_text('event'))
-
-
-def test_an_event_self_check_without_the_origin_is_caught():
-    assert_rejected(check_event_self_check, mutate(
-        skill_text('event'),
-        '- [ ] The Origin is written (`note-format.md`, What Happens)\n', ''))
-
-
 # -- the synthetic world: the parts a script decides ------------------------
 
 TRACE = os.path.join(ROOT, 'tests', 'fixtures', 'instruction_trace')
+SETS = ('valid', 'faulted', 'waived')
 
 
 def script(name, *args):
@@ -2111,58 +1919,46 @@ def test_a_field_name_in_the_trace_ledger_is_caught():
         trace_note(), 'the exported appearance text', '`appearance`'))
 
 
-# -- negative constructions: the check, the two findings, the examples -------
+# F16: the direction document holds its sketch while the arc note is open
 
-def check_background_positive(card):
-    block = flat(card.split('**Background entries:**')[1]
-                 .split('**Body preamble:**')[0])
-    assert ('positive statements (`skills/writing-style.md`, write positive '
-            'statements and four failure modes)') in block
-    assert ('violation: either half of the pair says what is not there or '
-            'does not happen ("not", "never", "without")') in block
+def check_sketch_while_arc_open(direction, *arc_notes):
+    if not any('  - complete' in note for note in arc_notes):
+        assert section(direction, 'Opening arc').strip()
 
 
-def test_the_critic_checks_background_for_negative_constructions():
-    check_background_positive(character('card-format.md'))
+def trace_direction_and_arcs(name):
+    base = os.path.join(TRACE, name)
+    folder = os.path.join(base, 'notes')
+    notes = [read(folder, n) for n in sorted(os.listdir(folder))]
+    return [read(base, 'project', 'direction.md'),
+            *[n for n in notes if '\nscope: arc\n' in n]]
 
 
-def test_a_background_list_without_that_check_is_caught():
-    card = character('card-format.md')
-    start = card.index('- Positive statements (')
-    end = card.index('**Body preamble:**')
-    assert_rejected(check_background_positive,
-                    card[:start] + card[end:])
+@pytest.mark.parametrize('name', SETS)
+def test_an_open_arc_keeps_its_sketch(name):
+    check_sketch_while_arc_open(*trace_direction_and_arcs(name))
 
 
-def check_one_finding_per_rule(review):
-    assert ('an entry that violates two rules gets two findings, one per '
-            'rule, also when one repair would settle both.') in flat(
-                section(review, 'Phase 2: Review'))
+def test_a_sketch_gone_before_the_arc_note_is_complete_is_caught():
+    direction, arc = trace_direction_and_arcs('valid')
+    assert_rejected(check_sketch_while_arc_open,
+                    mutate(direction, '## Opening arc', '## Later arc'), arc)
 
 
-def test_the_critic_reports_each_violated_rule():
-    check_one_finding_per_rule(skill_text('review'))
-
-
-def test_a_review_that_may_merge_two_rules_is_caught():
-    assert_rejected(check_one_finding_per_rule, mutate(
-        skill_text('review'),
-        ' An entry that violates two rules gets two findings, one per rule, '
-        'also when one repair would settle both.', ''))
-
+# -- the right examples of the writing style --------------------------------
 
 def check_right_examples_are_positive(guide):
     """The first quoted text of each line marked Right or Strong."""
-    examples = [re.search(r'"([^"]*)"', line).group(1)
-                for line in guide.splitlines()
-                if re.match(r'- (Right|Strong)\b', line)]
-    assert examples
+    found = [re.search(r'"([^"]*)"', line).group(1)
+             for line in guide.splitlines()
+             if re.match(r'- (Right|Strong)\b', line)]
+    assert found
     negative = re.compile('\\b(not|never|without)\\b|n[\'\u2019]t\\b', re.I)
     spelled = re.compile(r'\b(two|three|four|five|six|seven|eight|nine|ten'
                          r'|eleven|twelve|thirteen|fourteen|fifteen|sixteen'
                          r'|seventeen|eighteen|nineteen|twenty|thirty|forty'
                          r'|fifty|hundred|thousand)\b', re.I)
-    for quote in examples:
+    for quote in found:
         assert not negative.search(quote), quote
         assert not spelled.search(quote), quote
 
@@ -2192,6 +1988,7 @@ def test_a_spelled_number_in_a_right_example_is_caught(new, old):
 
 
 # R3.F21: the documents of a set tagged complete meet their own criteria
+
 def check_complete_foundation(text):
     assert 10 <= len(re.findall(r'^- ', section(text, 'Locations list'), re.M)) <= 14
     assert 8 <= len(re.findall(r'^- ', section(text, 'Key Tropes and Themes'), re.M)) <= 12
@@ -2211,7 +2008,7 @@ def trace_foundation(name):
                 'foundation.md')
 
 
-@pytest.mark.parametrize('name', ['valid', 'faulted', 'waived'])
+@pytest.mark.parametrize('name', SETS)
 def test_a_complete_foundation_holds_its_required_content(name):
     check_complete_foundation(trace_foundation(name))
 

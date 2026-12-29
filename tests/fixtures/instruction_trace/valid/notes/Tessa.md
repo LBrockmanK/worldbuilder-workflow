@@ -26,77 +26,139 @@ sex: female
 
 | Section | Entry | Claim | Source | Derived copies |
 |---|---|---|---|---|
-| Background | 1.a | Bram drowned off the Tide Market steps | sheets/Tessa.md#Facts | |
-| Background | 1.b | the skiff passed to her | sheets/Tessa.md#Facts | |
-| Background | 1.c | 30 silver is owing on the skiff | sheets/Tessa.md#Facts | |
-| Background | 2.a | her mother went to the salt pans | sheets/Tessa.md#Facts | |
-| Background | 2.b | she has run the household since 17 | sheets/Tessa.md#Facts | |
-| Background | 3.a | left the ferry school after 1 winter | sheets/Tessa.md#Facts | |
-| Background | 3.b | rows by Bram's marks | sheets/Tessa.md#Facts | |
-| Background | 3.c | works on the old dock licence | sheets/Tessa.md#Facts | |
-| Background | 4.a | pays each debt inside the week | sheets/Tessa.md#Facts | |
-| Background | 4.b | sold her mother's winter coat | sheets/Tessa.md#Facts | |
-| Background | 4.c | wore 2 jerseys after the flood | sheets/Tessa.md#Facts | |
+| Background | 1.a | Bram is her father | sheets/Tessa.md#Facts |  |
+| Background | 1.b | Bram drowned off the Tide Market steps | sheets/Tessa.md#Facts |  |
+| Background | 1.c | Bram rowed the skiff | sheets/Tessa.md#Facts |  |
+| Background | 1.d | the skiff is hers | sheets/Tessa.md#Facts |  |
+| Background | 1.e | 30 silver is owing on the skiff | sheets/Tessa.md#Facts |  |
+| Background | 2.a | her mother went downriver | sheets/Tessa.md#Facts |  |
+| Background | 2.b | her mother works in the salt pans | sheets/Tessa.md#Facts |  |
+| Background | 2.c | she runs the household | sheets/Tessa.md#Facts |  |
+| Background | 2.d | the household is for her younger brother | sheets/Tessa.md#Facts |  |
+| Background | 2.e | she has run it since 17 | sheets/Tessa.md#Facts |  |
+| Background | 3.a | she left the ferry school | sheets/Tessa.md#Facts |  |
+| Background | 3.b | she left after 1 winter | sheets/Tessa.md#Facts |  |
+| Background | 3.c | she rows by the marks | sheets/Tessa.md#Facts |  |
+| Background | 3.d | Bram taught her the marks | sheets/Tessa.md#Facts |  |
+| Background | 3.e | she works on the old dock licence | sheets/Tessa.md#Facts |  |
+| Background | 3.f | the licence is in Bram's name | sheets/Tessa.md#Facts |  |
+| Background | 4.a | her rule is to pay each debt inside the week | sheets/Tessa.md#Facts |  |
+| Background | 4.b | she sold her mother's winter coat | sheets/Tessa.md#Facts |  |
+| Background | 4.c | she wore 2 jerseys in the weeks after the flood | sheets/Tessa.md#Facts |  |
 | Body | preamble 1.a | brown hair | sheets/Tessa.md#Facts | the exported appearance text |
 | Body | preamble 1.b | hair cut to the jaw | sheets/Tessa.md#Facts | the exported appearance text |
 | Body | preamble 2 | grey eyes | sheets/Tessa.md#Facts | the exported appearance text |
 | Body | preamble 3 | wind-burned nose and cheeks | sheets/Tessa.md#Facts | the exported appearance text |
 | Body | preamble 4.a | short | sheets/Tessa.md#Facts | the exported appearance text |
 | Body | preamble 4.b | broad in the shoulders | sheets/Tessa.md#Facts | the exported appearance text |
-| Body | preamble 5 | rope scar on left palm | sheets/Tessa.md#Facts | the exported appearance text |
+| Body | preamble 5 | white rope scar on the left palm | sheets/Tessa.md#Facts | the exported appearance text |
 | Body | preamble 6.a | tarred wool jersey | sheets/Tessa.md#Facts | the exported appearance text |
 | Body | preamble 6.b | canvas trousers | sheets/Tessa.md#Facts | the exported appearance text |
 | Body | preamble 6.c | sea boots | sheets/Tessa.md#Facts | the exported appearance text |
-| Body | preamble 7 | heron tattoo under the collarbone | sheets/Tessa.md#Facts | the exported appearance text |
-| Body | 1 | palm down on her thigh when money comes up | sheets/Tessa.md#Facts | |
-| Body | 2.a | feet wide on a moving deck | sheets/Tessa.md#Facts | |
-| Body | 2.b | knees loose on a moving deck | sheets/Tessa.md#Facts | |
-| Body | 3.a | wets a finger before a hard answer | sheets/Tessa.md#Facts | |
-| Body | 3.b | does it indoors too | sheets/Tessa.md#Facts | |
-| Soul | 1.a | drops 1 coin in 3 into the tin before food | sheets/Tessa.md#Facts | |
-| Soul | 1.b | wants the skiff paid off in her own name | sheets/Tessa.md#Facts | |
-| Soul | 2.a | rows to the far bank when Hask comes | sheets/Tessa.md#Facts | |
-| Soul | 2.b | is afraid he will take the skiff | sheets/Tessa.md#Facts | |
-| Soul | 3.a | refuses to let a debt stand and pays that week | sheets/Tessa.md#Facts | |
-| Soul | 3.b | believes a waiting lender gains a claim | sheets/Tessa.md#Facts | |
-| Soul | 4.a | declares less salt than she holds | sheets/Tessa.md#Facts | |
-| Soul | 4.b | sends the difference home | sheets/Tessa.md#Facts | |
-| Soul | 4.c | mends other people's nets for free | sheets/Tessa.md#Facts | |
-| Soul | 4.d | ranks her table above the guild's rule | sheets/Tessa.md#Facts | |
-| Soul | 5.a | puts Maud off until the next market day | sheets/Tessa.md#Facts | |
-| Soul | 5.b | walks home the long way past the guild hall | sheets/Tessa.md#Facts | |
-| Soul | 5.c | wants the guild's winter share | sheets/Tessa.md#Facts | |
-| Soul | 5.d | wants her boat free of the guild's rules | sheets/Tessa.md#Facts | |
-| Soul | 6.a | splices and answers in single words | sheets/Tessa.md#Facts | |
-| Soul | 6.b | busy hands kept her out of quarrels | sheets/Tessa.md#Facts | |
-| Relationships | 1.a | takes Corin's cheaper fare as aimed at her | sheets/Tessa.md#Facts | |
-| Relationships | 1.b | drops her fare by a copper | sheets/Tessa.md#Facts | |
-| Relationships | 1.c | counts his crossings against her own | sheets/Tessa.md#Facts | |
-| Relationships | 2.a | is glad of Maud | sheets/Tessa.md#Facts | |
-| Relationships | 2.b | moors beside her stall and mends | sheets/Tessa.md#Facts | |
-| Relationships | 2.c | asks Maud to check the sum | sheets/Tessa.md#Facts | |
-| Relationships | 3.a | takes Hask's book as a threat | sheets/Tessa.md#Facts | |
-| Relationships | 3.b | answers him with his full title | sheets/Tessa.md#Facts | |
-| Relationships | 3.c | keeps the boat between them | sheets/Tessa.md#Facts | |
-| Relationships | 4.a | owes Pell for feeding her brother | sheets/Tessa.md#Facts | |
-| Relationships | 4.b | leaves fish on her step before dawn | sheets/Tessa.md#Facts | |
-| Relationships | 4.c | settles it before Pell can refuse | sheets/Tessa.md#Facts | |
-| Relationships | 5.a | ties a slipped knot 3 more times | sheets/Tessa.md#Facts | |
-| Relationships | 5.b | does it as Bram did | sheets/Tessa.md#Facts | |
-| Story Seeds | 1.a | meets on the first market day | sheets/Tessa.md#Facts | |
-| Story Seeds | 1.b | calls her fare over Corin's | sheets/Tessa.md#Facts | |
-| Story Seeds | 1.c | names a price in coin or work | sheets/Tessa.md#Facts | |
-| Story Seeds | 1.d | keeps the line until agreed | sheets/Tessa.md#Facts | |
-| Story Seeds | 2.a | Hask walks the jetty at payment time | sheets/Tessa.md#Facts | |
-| Story Seeds | 2.b | rows the player to the far bank | sheets/Tessa.md#Facts | |
-| Story Seeds | 2.c | offers fish for silence | sheets/Tessa.md#Facts | |
-| Story Seeds | 3.a | hides salt on tithe day | sheets/Tessa.md#Facts | |
-| Story Seeds | 3.b | asks a price for silence | sheets/Tessa.md#Facts | |
-| Story Seeds | 4.a | a call comes on Lamplight Night | sheets/Tessa.md#Facts | |
-| Story Seeds | 4.b | unties to answer it | sheets/Tessa.md#Facts | |
-| Story Seeds | 5.a | finds Bram's lamp with a heron base | invented | |
-| Story Seeds | 5.b | asks the player to hold it | invented | |
-| Story Seeds | 5.c | talks about his last night | invented | |
+| Body | preamble 7 | heron tattoo under the left collarbone | sheets/Tessa.md#Facts | the exported appearance text |
+| Body | 1.a | turns her left palm down on her thigh when she talks about money | sheets/Tessa.md#Facts |  |
+| Body | 1.b | holds it there | sheets/Tessa.md#Facts |  |
+| Body | 2.a | stands with her feet wide on a moving deck | sheets/Tessa.md#Facts |  |
+| Body | 2.b | keeps both knees loose | sheets/Tessa.md#Facts |  |
+| Body | 3.a | wets a finger before a hard answer | sheets/Tessa.md#Facts |  |
+| Body | 3.b | holds it up to check the wind | sheets/Tessa.md#Facts |  |
+| Body | 3.c | does it indoors as well as out | sheets/Tessa.md#Facts |  |
+| Soul | 1.a | drops 1 coin in 3 into the tin under the stern board | sheets/Tessa.md#Facts |  |
+| Soul | 1.b | does it before she buys food | sheets/Tessa.md#Facts |  |
+| Soul | 1.c | wants the skiff paid off | sheets/Tessa.md#Facts |  |
+| Soul | 1.d | wants to hold it in her own name | sheets/Tessa.md#Facts |  |
+| Soul | 2.a | unties when Hask walks down her jetty | sheets/Tessa.md#Facts |  |
+| Soul | 2.b | rows to the far bank | sheets/Tessa.md#Facts |  |
+| Soul | 2.c | stays there until he leaves | sheets/Tessa.md#Facts |  |
+| Soul | 2.d | is afraid he will take the skiff | sheets/Tessa.md#Facts |  |
+| Soul | 3.a | refuses an offer to let a debt stand | sheets/Tessa.md#Facts |  |
+| Soul | 3.b | pays in rope or fish | sheets/Tessa.md#Facts |  |
+| Soul | 3.c | pays the same week | sheets/Tessa.md#Facts |  |
+| Soul | 3.d | believes a waiting lender gains a claim | sheets/Tessa.md#Facts |  |
+| Soul | 4.a | declares less salt than she holds when the table would be short | sheets/Tessa.md#Facts |  |
+| Soul | 4.b | sends the difference home | sheets/Tessa.md#Facts |  |
+| Soul | 4.c | mends other people's nets afterwards | sheets/Tessa.md#Facts |  |
+| Soul | 4.d | mends them for free | sheets/Tessa.md#Facts |  |
+| Soul | 4.e | ranks her table above the guild's rule | sheets/Tessa.md#Facts |  |
+| Soul | 5.a | puts Maud off until the next market day | sheets/Tessa.md#Facts |  |
+| Soul | 5.b | walks home the long way past the guild hall | sheets/Tessa.md#Facts |  |
+| Soul | 5.c | wants the guild's winter share | sheets/Tessa.md#Facts |  |
+| Soul | 5.d | wants her boat free of the guild's rules | sheets/Tessa.md#Facts |  |
+| Soul | 6.a | picks up a coil of line | sheets/Tessa.md#Facts |  |
+| Soul | 6.b | starts splicing | sheets/Tessa.md#Facts |  |
+| Soul | 6.c | answers in single words | sheets/Tessa.md#Facts |  |
+| Soul | 6.d | goes on until the voice is lowered | sheets/Tessa.md#Facts |  |
+| Soul | 6.e | busy hands kept her out of her father's quarrels | sheets/Tessa.md#Facts |  |
+| Relationships | 1.a | takes Corin's cheaper fare as aimed at her | sheets/Tessa.md#Facts |  |
+| Relationships | 1.b | drops her fare by a copper | sheets/Tessa.md#Facts |  |
+| Relationships | 1.c | drops it before he finishes calling | sheets/Tessa.md#Facts |  |
+| Relationships | 1.d | counts his crossings aloud against her own | sheets/Tessa.md#Facts |  |
+| Relationships | 2.a | is glad of Maud's company | sheets/Tessa.md#Facts |  |
+| Relationships | 2.b | moors beside Maud's stall on slack days | sheets/Tessa.md#Facts |  |
+| Relationships | 2.c | mends there | sheets/Tessa.md#Facts |  |
+| Relationships | 2.d | shows Maud the true sum she owes | sheets/Tessa.md#Facts |  |
+| Relationships | 2.e | asks Maud to check the sum | sheets/Tessa.md#Facts |  |
+| Relationships | 3.a | takes Hask's ledger book as a threat to the skiff | sheets/Tessa.md#Facts |  |
+| Relationships | 3.b | answers him with his full title | sheets/Tessa.md#Facts |  |
+| Relationships | 3.c | keeps the boat between them | sheets/Tessa.md#Facts |  |
+| Relationships | 4.a | Pell fed her brother after the flood | sheets/Tessa.md#Facts |  |
+| Relationships | 4.b | owes Pell for it | sheets/Tessa.md#Facts |  |
+| Relationships | 4.c | leaves fish on Pell's step | sheets/Tessa.md#Facts |  |
+| Relationships | 4.d | leaves it before dawn | sheets/Tessa.md#Facts |  |
+| Relationships | 4.e | settles the debt before Pell can refuse | sheets/Tessa.md#Facts |  |
+| Relationships | 5.a | Bram is her father | sheets/Tessa.md#Facts |  |
+| Relationships | 5.b | Bram is dead | sheets/Tessa.md#Facts |  |
+| Relationships | 5.c | ties a slipped knot 3 more times | sheets/Tessa.md#Facts |  |
+| Relationships | 5.d | ties it as Bram did | sheets/Tessa.md#Facts |  |
+| Relationships | 6.a | Finn is her younger brother | sheets/Tessa.md#Facts |  |
+| Relationships | 6.b | Finn asks to row the skiff | sheets/Tessa.md#Facts |  |
+| Relationships | 6.c | takes the asking as a risk to him | sheets/Tessa.md#Facts |  |
+| Relationships | 6.d | keeps the second oar locked in the shed | sheets/Tessa.md#Facts |  |
+| Relationships | 7.a | Ilse is her mother | sheets/Tessa.md#Facts |  |
+| Relationships | 7.b | is still sore that Ilse left | sheets/Tessa.md#Facts |  |
+| Relationships | 7.c | Ilse left for the salt pans | sheets/Tessa.md#Facts |  |
+| Relationships | 7.d | answers the letters | sheets/Tessa.md#Facts |  |
+| Relationships | 7.e | answers with news of Finn alone | sheets/Tessa.md#Facts |  |
+| Story Seeds | 1.a | meets the player on the morning of the first market day | sheets/Tessa.md#Facts |  |
+| Story Seeds | 1.b | meets at the Tide Market steps | sheets/Tessa.md#Facts |  |
+| Story Seeds | 1.c | meets while the bridge is down | sheets/Tessa.md#Facts |  |
+| Story Seeds | 1.d | holds her skiff against the steps | sheets/Tessa.md#Facts |  |
+| Story Seeds | 1.e | calls her fare over Corin's | sheets/Tessa.md#Facts |  |
+| Story Seeds | 1.f | asks where the player is headed | sheets/Tessa.md#Facts |  |
+| Story Seeds | 1.g | names a price in coin or a day's work | sheets/Tessa.md#Facts |  |
+| Story Seeds | 1.h | Maud shouts the sack count | sheets/Tessa.md#Facts |  |
+| Story Seeds | 1.i | keeps the line until the fare is agreed | sheets/Tessa.md#Facts |  |
+| Story Seeds | 2.a | the harbour payment falls due | sheets/Tessa.md#Facts |  |
+| Story Seeds | 2.b | after several crossings | sheets/Tessa.md#Facts |  |
+| Story Seeds | 2.c | Hask walks down the jetty at dawn | sheets/Tessa.md#Facts |  |
+| Story Seeds | 2.d | Hask carries the ledger book | sheets/Tessa.md#Facts |  |
+| Story Seeds | 2.e | the player sits in the skiff | sheets/Tessa.md#Facts |  |
+| Story Seeds | 2.f | unties | sheets/Tessa.md#Facts |  |
+| Story Seeds | 2.g | rows for the far bank | sheets/Tessa.md#Facts |  |
+| Story Seeds | 2.h | asks the player to keep low | sheets/Tessa.md#Facts |  |
+| Story Seeds | 2.i | offers fish for silence | sheets/Tessa.md#Facts |  |
+| Story Seeds | 2.j | offers it before she asks for help | sheets/Tessa.md#Facts |  |
+| Story Seeds | 3.a | it is salt-tithe day at the guild hall | sheets/Tessa.md#Facts |  |
+| Story Seeds | 3.b | the player is beside her in the queue | sheets/Tessa.md#Facts |  |
+| Story Seeds | 3.c | sets 3 sacks on the scale | sheets/Tessa.md#Facts |  |
+| Story Seeds | 3.d | leaves 1 sack under the thwart | sheets/Tessa.md#Facts |  |
+| Story Seeds | 3.e | says the hidden sack feeds her brother | sheets/Tessa.md#Facts |  |
+| Story Seeds | 3.f | asks a price for silence | sheets/Tessa.md#Facts |  |
+| Story Seeds | 4.a | it is Lamplight Night after dark | sheets/Tessa.md#Facts |  |
+| Story Seeds | 4.b | the ice is thin | sheets/Tessa.md#Facts |  |
+| Story Seeds | 4.c | a call comes from the far bank | sheets/Tessa.md#Facts |  |
+| Story Seeds | 4.d | the other boats are tied up for the meal | sheets/Tessa.md#Facts |  |
+| Story Seeds | 4.e | lights the stern lamp | sheets/Tessa.md#Facts |  |
+| Story Seeds | 4.f | unties | sheets/Tessa.md#Facts |  |
+| Story Seeds | 4.g | hands the player the spare oar | sheets/Tessa.md#Facts |  |
+| Story Seeds | 4.h | goes to answer the call | sheets/Tessa.md#Facts |  |
+| Story Seeds | 5.a | it is a spring evening after the ice goes out | invented |  |
+| Story Seeds | 5.b | finds Bram's old stern lamp under a loose board | invented |  |
+| Story Seeds | 5.c | a heron is cut into its base | invented |  |
+| Story Seeds | 5.d | the heron matches her tattoo | invented |  |
+| Story Seeds | 5.e | asks the player to hold it | invented |  |
+| Story Seeds | 5.f | scrapes the glass clean | invented |  |
+| Story Seeds | 5.g | talks about Bram's last night | invented |  |
 
 ## Background
 
@@ -129,6 +191,8 @@ Her hair is brown and cut to the jaw. Her eyes are grey. Wind has burned the ski
 - **Hask:** She takes his ledger book as a threat to the skiff, and she answers him with his full title while she keeps the boat between them. *(Authority)*
 - **Widow Pell:** She owes Pell for feeding her brother through the weeks after the flood, and she leaves fish on Pell's step before dawn so that the debt is settled before Pell can refuse it. *(Obligation)*
 - **Bram:** When one of her knots slips, she ties it 3 more times the way Bram, her dead father, tied it. *(Ghost)*
+- **Finn:** When Finn, her younger brother, asks to row the skiff, she takes the asking as a risk to him, so she keeps the second oar locked in the shed. *(Kin)*
+- **Ilse:** She is still sore that her mother, Ilse, left for the salt pans, so she answers Ilse's letters with news of Finn alone. *(Kin)*
 
 ## Story Seeds
 

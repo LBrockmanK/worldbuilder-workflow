@@ -88,7 +88,7 @@ Rules the critic enforces, organized by scope. Each check names the rule and its
 - Writing doctrine compliance (`skills/writing-style.md`). Violation: any failure mode listed there.
 
 **Frontmatter:**
-- Description (this document, Note structure — Frontmatter). Violation: more than two sentences, or it says what the event is and not what it does to the community.
+- Description (this document, Note structure — Frontmatter). Violation: more than 2 sentences, or it says what the event is and not what it does to the community.
 - `aliases` covers every realistic phrasing (this document, Note structure — Frontmatter). Violation: a realistic way the event is mentioned in dialogue is missing.
 - Layer classification (this document, Note structure — Frontmatter). Violation: Scene Effects touches the hidden layer and no `layer:` is set.
 
