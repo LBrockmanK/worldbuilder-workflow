@@ -132,7 +132,7 @@ Always include this section. Say that quiet scenes are valid and desirable: a sc
 
 ### Opening arc sketch
 
-The direction document holds a broad sketch of the opening arc until the opening arc note is written. The completion action that completes that note removes the sketch from `project/direction.md` and lists the removal among its changes. That action is the revision step of the entity item, or, for a note written in bulk, the corrections after that item's review of the note (`../creative-step.md`, Closure).
+The direction document holds a broad sketch of the opening arc until the opening arc note is written. The completion action that completes that note removes the sketch from `project/direction.md` and lists the removal among its changes. That action is the revision step of the entity item, or, for a note written in bulk, the corrections after that item's review of the note (`../creative-step.md`, Closure). Removing the sketch does not take the `complete` tag off `project/direction.md`: the arc note that replaces the sketch has been reviewed, and the rest of the document is unchanged.
 
 ---
 

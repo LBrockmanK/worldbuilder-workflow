@@ -1289,3 +1289,65 @@ def test_an_inspiration_title_is_linked_only_where_a_page_exists():
 def test_a_lost_link_rule_is_caught():
     assert_rejected(check_title_links, mutate(
         foundation(), 'A title stays plain text', 'A title is a link'))
+
+
+# 01-L763: a built world corrects platform-only content in the build's inputs
+
+def check_built_world_inputs(skill):
+    updating = skill.split('### Which copy counts', 1)[1].split('\n## ', 1)[0]
+    bullet = flat(next(line for line in updating.splitlines()
+                       if line.startswith('- Content that exists only')))
+    for part in ('`build-from-cards.md`', '`authored.json`', '`events.json`',
+                 '`config.json`', 'never in the built `world.json`',
+                 'the next build replaces it'):
+        assert part in bullet, part
+
+
+def test_a_built_world_is_corrected_in_the_build_inputs():
+    check_built_world_inputs(export())
+
+
+def test_an_edit_of_a_built_world_file_is_caught():
+    skill = export()
+    start = skill.index('- Content that exists only')
+    end = skill.index('\n', start)
+    assert_rejected(check_built_world_inputs, skill[:start] + (
+        '- Content that exists only for the platform has its home in '
+        '`world.json` and is edited there.') + skill[end:])
+
+
+# 01-L123: removing the sketch does not untag the direction document
+
+def check_sketch_removal_keeps_tag(story):
+    assert ('removing the sketch does not take the `complete` tag off '
+            '`project/direction.md`') in flat(section(story,
+                                                      'Opening arc sketch'))
+
+
+def test_removing_the_sketch_keeps_the_tag():
+    check_sketch_removal_keeps_tag(skill_text('story'))
+
+
+def test_a_sketch_removal_that_says_nothing_of_the_tag_is_caught():
+    assert_rejected(check_sketch_removal_keeps_tag, mutate(
+        skill_text('story'), 'does not take the `complete` tag',
+        'takes the `complete` tag'))
+
+
+# 01-L763: the diff script names no second rule on which copy wins
+
+def check_diff_script_cites_the_rule(script):
+    words = flat(ast.get_docstring(ast.parse(script)))
+    assert 'source of truth' not in words
+    assert 'the versioned file the archive is built from' in words
+    assert 'which copy counts' in words
+
+
+def test_the_diff_script_cites_which_copy_counts():
+    check_diff_script_cites_the_rule(read('scripts', 'export_diff.py'))
+
+
+def test_a_diff_script_that_calls_the_file_the_truth_is_caught():
+    assert_rejected(check_diff_script_cites_the_rule, mutate(
+        read('scripts', 'export_diff.py'), 'exports/ainime/world.json.',
+        'exports/ainime/world.json.  That file is the source of truth.'))

@@ -106,7 +106,7 @@ Fields the script does not cover (characters, lore entries, calendar events) are
 One fact can stand in a note and in `world.json`. This rule says which copy a correction goes to first.
 
 - Content that states a fact of the world has its home in the note. Where `../source-extraction-standard.md`, One home for a fact, gives the fact its home in a reference sheet, the sheet is that home. A correction goes to the home first and is then carried to `world.json`.
-- Content that exists only for the platform has its home in `world.json` and is edited there.
+- Content that exists only for the platform has its home in `world.json` and is edited there. A world built from fan settings (`build-from-cards.md`) makes that edit in the build's inputs (`authored.json`, or `events.json` or `config.json` where that file gives the content its place), never in the built `world.json`, because the next build replaces it.
 
 | Source in the Field Map | Corrected at its home first | Edited in `world.json` |
 |---|---|---|
