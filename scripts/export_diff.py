@@ -13,7 +13,7 @@ named fields are updated.
 Usage:
     python export_diff.py <project-root>                     # show diff
     python export_diff.py <project-root> --apply field ...   # apply named fields
-    python export_diff.py <project-root> --apply-all         # apply everything
+    python export_diff.py <project-root> --apply-all         # apply every differing field that clears none
 
 <project-root> is the project root that setup created: project/ sits directly
 under it.  If it does not, the script uses the one subdirectory that has a
@@ -24,6 +24,9 @@ and prints the folder and world file it pairs.
 
 An empty source (a section with nothing under its heading, a direction
 document with no text) would clear the field.  Only --apply <field> does that.
+A list section is compared only when each nonblank line is a list item (-, *,
++, or a number with . or )); otherwise the run says that it is not compared.
+A world file holding a number that a rewrite would change is refused.
 
 A run that applies takes world.json.apply-lock, which keeps two runs of this
 script apart.  A lock left by a killed run is removed by hand.  Just before
@@ -36,11 +39,13 @@ lost.
 import argparse
 import difflib
 import json
+import math
 import os
 import re
 import sys
 import tempfile
 import textwrap
+from decimal import Decimal
 
 # -- field map (source document -> world.json) -------------------------
 
@@ -83,6 +88,19 @@ def unique_keys(pairs):
     return obj
 
 
+def exact_float(text):
+    """JSON number hook: refuse a number that writing it back would change."""
+    value = float(text)
+    if math.isinf(value) or Decimal(text) != Decimal(repr(value)):
+        raise WorldError(f"the number {text} would change when written back")
+    return value
+
+
+def no_constant(text):
+    """JSON hook for NaN and the infinities, which are not JSON."""
+    raise WorldError(f"{text} is not a JSON number")
+
+
 def load_world(world_path, raw=None):
     """Read the versioned world.json.  Returns (world, eol, trailing_newline)
     so a write can keep the file's line endings and final newline."""
@@ -90,7 +108,8 @@ def load_world(world_path, raw=None):
         raw = read_bytes(world_path)
     eol = "\r\n" if b"\r\n" in raw else "\n"
     trailing = raw.endswith(b"\n")
-    world = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys)
+    world = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_keys,
+                       parse_float=exact_float, parse_constant=no_constant)
     if not isinstance(world, dict):
         raise WorldError("the top level is not an object")
     return world, eol, trailing
@@ -128,21 +147,48 @@ def save_world(world_path, world, eol, trailing, loaded=None):
 def extract_section(content, heading):
     """Text between a ## heading and the next ## heading or EOF.  None when the
     heading is absent, empty text when nothing stands under it."""
-    m = re.search(rf"^## {re.escape(heading)}(?:\n|\Z)", content, re.MULTILINE)
-    if not m:
-        return None
-    rest = content[m.end():]
-    following = re.search(r"^## ", rest, re.MULTILINE)
-    return (rest[:following.start()] if following else rest).strip()
+    wanted = re.compile(rf" {{0,3}}##[ \t]+{re.escape(heading)}(?:[ \t]+#+)?[ \t]*$")
+    fence, found = None, None
+    for line in content.split("\n"):
+        if fence:
+            # closed by the same mark, at least as long, with nothing after it
+            closing = re.match(r" {0,3}(`{3,}|~{3,})[ \t]*$", line)
+            if closing and closing.group(1).startswith(fence):
+                fence = None
+        else:
+            if found is not None and re.match(r" {0,3}##[ \t]", line):
+                break
+            opening = re.match(r" {0,3}(`{3,}(?!.*`)|~{3,})", line)
+            if opening:
+                fence = opening.group(1)
+            elif found is None and wanted.match(line):
+                found = []
+                continue
+        if found is not None:
+            found.append(line)
+    return None if found is None else "\n".join(found).strip()
+
+
+LIST_ITEM = re.compile(r"\s*(?:[-*+]|\d+[.)])(?:[ \t]+(.*))?$")
 
 
 def extract_list_items(content, heading):
-    """Markdown list items under a ## heading, as a string array."""
+    """Markdown list items under a ## heading.  Returns (items, None), or
+    (None, line) for the first nonblank line that is no list item.  Both are
+    None when the heading is absent."""
     section = extract_section(content, heading)
     if section is None:
-        return None
-    return [line.strip()[2:] for line in section.split("\n")
-            if line.strip().startswith("- ")]
+        return None, None
+    items = []
+    for line in section.split("\n"):
+        if not line.strip():
+            continue
+        m = LIST_ITEM.match(line)
+        if not m:
+            return None, line.strip()
+        if m.group(1) and m.group(1).strip():
+            items.append(m.group(1).strip())
+    return items, None
 
 
 def resolve_nested(obj, dotted_key):
@@ -265,7 +311,7 @@ def main():
             examples:
               export_diff.py ./repo                                # show diff
               export_diff.py ./repo --apply communityDescription   # one field
-              export_diff.py ./repo --apply-all                    # everything
+              export_diff.py ./repo --apply-all                    # all that clear no field
         """),
     )
     parser.add_argument("project_root")
@@ -276,7 +322,7 @@ def main():
     )
     group.add_argument(
         "--apply-all", action="store_true",
-        help="apply every differing field",
+        help="apply every differing field except one that the source would clear",
     )
     args = parser.parse_args()
 
@@ -335,9 +381,13 @@ def run(args, foundation_path, direction_path, world_path):
         if val is not None:
             candidates[field] = val
 
+    not_compared = {}
     for heading, field in FOUNDATION_LIST_FIELDS:
-        val = extract_list_items(foundation, heading)
-        if val is not None:
+        val, bad = extract_list_items(foundation, heading)
+        if bad is not None:
+            not_compared[field] = (f'{field} is not compared: the section "{heading}" '
+                                   f"holds a line that is no list item: {bad!r}")
+        elif val is not None:
             candidates[field] = val
 
     if direction is not None:
@@ -349,6 +399,19 @@ def run(args, foundation_path, direction_path, world_path):
         world, eol, trailing = load_world(world_path, loaded)
     except (OSError, ValueError) as error:
         sys.exit(f"ERROR cannot use {world_path}: {error}")
+
+    # a parent that is present and no object: nothing under it can be compared
+    for field in candidates:
+        obj = world
+        for part in field.split(".")[:-1]:
+            if part not in obj:
+                break
+            obj = obj[part]
+            if not isinstance(obj, dict):
+                sys.exit(f"ERROR cannot use {world_path}: '{part}' is not an object")
+
+    for line in not_compared.values():
+        print(line)
 
     # diff
     diffs = {}
@@ -362,7 +425,11 @@ def run(args, foundation_path, direction_path, world_path):
             diffs[field] = (old_val, new_val, diff_text)
 
     if not diffs:
-        print("No differences between source documents and world.json.")
+        if not_compared:
+            print("No differences in the compared fields; "
+                  f"not compared: {', '.join(not_compared)}.")
+        else:
+            print("No differences between source documents and world.json.")
         return
 
     # display
@@ -388,7 +455,9 @@ def run(args, foundation_path, direction_path, world_path):
                 fields_to_apply.add(field)
     elif args.apply:
         for f in args.apply:
-            if f not in diffs:
+            if f in not_compared:
+                print(f"  Skipping {f} -- it was not compared.")
+            elif f not in diffs:
                 print(f"  Skipping {f} -- no difference found.")
             else:
                 fields_to_apply.add(f)

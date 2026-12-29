@@ -80,7 +80,7 @@ An exported world accumulates manual tweaks: expanded opening arcs, rewritten lo
 
 **An archive made elsewhere.** `sbworld_tool.py extract` unpacks an archive so that its world file and pictures can be read or taken (`export-procedure.md`, section 2). It leads to no build: a world is built from its own world file and picture files, never from an unpacked archive.
 
-**Use the diff workflow.** `export_diff.py` (in the plugin's `scripts/`; `export-procedure.md` says how to resolve `<worldbuilder>`) generates candidate field values from the source documents (foundation.md, direction.md) and diffs them against the versioned `world.json`. Only the fields you name are updated. It never reads or writes an archive. An empty section, or a direction document with no text, shows as clearing its field; only `--apply <field>` does that, and `--apply-all` skips it. A missing direction.md is reported, and its field is not compared. With no `project/` under the root, the script uses the one subfolder that has one and no world file of its own, prints the pair, and otherwise stops. A lock keeps two applying runs apart and a comparison before the write catches an edit saved during the run, but a program that saves `world.json` between that comparison and the write loses its edit.
+**Use the diff workflow.** `export_diff.py` (in the plugin's `scripts/`; `export-procedure.md` says how to resolve `<worldbuilder>`) generates candidate field values from the source documents (foundation.md, direction.md) and diffs them against the versioned `world.json`. Only the fields you name are updated. It never reads or writes an archive. An empty section, or a direction document with no text, shows as clearing its field; only `--apply <field>` does that, and `--apply-all` skips it. A list section holding a line that is no list item is reported, and its field is not compared. A missing direction.md is reported, and its field is not compared. With no `project/` under the root, the script uses the one subfolder that has one and no world file of its own, prints the pair, and otherwise stops. A lock keeps two applying runs apart and a comparison before the write catches an edit saved during the run, but a program that saves `world.json` between that comparison and the write loses its edit.
 
 ```bash
 # show what differs between source docs and the current world.json
@@ -89,7 +89,7 @@ python "<worldbuilder>/scripts/export_diff.py" "<project-root>"
 # apply specific fields
 python "<worldbuilder>/scripts/export_diff.py" "<project-root>" --apply communityDescription arcManagerGuidance
 
-# apply everything (use only when the diff has been reviewed)
+# apply every differing field that clears none (only after reviewing the diff)
 python "<worldbuilder>/scripts/export_diff.py" "<project-root>" --apply-all
 ```
 

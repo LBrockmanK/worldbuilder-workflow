@@ -557,5 +557,115 @@ class TwoRunTests(_Project):
         self.assertEqual(os.listdir(self.exports), ['world.json'])
 
 
+class UnrecognisedListTests(_Project):
+    """A list section is compared only when each nonblank line is a list item."""
+
+    def section(self, body, old=('Alder', 'Birch')):
+        self.write(self.foundation, '# F\n\n## Inspirations\n\n' + body)
+        self.world({'inspirations': list(old)})
+
+    def test_every_list_marker_is_read(self):
+        self.section('- One\n*   Two\n  + Three\n1. Four\n12) Five\n')
+        self.ok('--apply', 'inspirations')
+        self.assertEqual(self.value()['inspirations'], ['One', 'Two', 'Three', 'Four', 'Five'])
+
+    def test_a_section_with_other_text_is_not_compared(self):
+        for body, first in (('- One\n  wrapped on\n- Two\n', 'wrapped on'),
+                            ('Some prose.\n', 'Some prose.'),
+                            ('- One\n-Two\n', '-Two')):
+            with self.subTest(body=body):
+                self.section(body)
+                before = self.read()
+                out = self.ok('--apply-all')
+                line = [x for x in out.splitlines() if 'Inspirations' in x and 'not compared' in x]
+                self.assertEqual(len(line), 1, out)
+                self.assertIn(first, line[0])
+                self.assertNotIn('-- inspirations --', out)
+                self.assertNotIn('No differences between source documents and world.json', out)
+                out = self.ok('--apply', 'inspirations')
+                self.assertNotIn('no difference found', out)
+                self.assertEqual(self.read(), before)
+
+    def test_control_an_empty_section_is_still_a_clearing(self):
+        self.section('')
+        self.ok('--apply', 'inspirations')
+        self.assertEqual(self.value()['inspirations'], [])
+
+
+class HeadingFormTests(_Project):
+
+    def setUp(self):
+        super().setUp()
+        self.world({'settingSummary': 'old', 'communityDescription': 'old'})
+
+    def summary(self, text):
+        self.write(self.foundation, text)
+        self.ok('--apply', 'settingSummary')
+        return self.value()['settingSummary']
+
+    def test_a_following_heading_ends_the_section(self):
+        for heading in ('##\tCommunity', '##  Community', '   ## Community ##'):
+            with self.subTest(heading=heading):
+                self.world({'settingSummary': 'old'})
+                self.assertEqual(self.summary(f'## Setting Summary\n\n{heading}\n\nBlurb.\n'), '')
+
+    def test_the_requested_heading_is_found(self):
+        for heading in ('## Setting Summary  ', '##\tSetting Summary', '  ## Setting Summary ##  '):
+            with self.subTest(heading=heading):
+                self.world({'settingSummary': 'old'})
+                self.assertEqual(self.summary(f'{heading}\n\nText.\n'), 'Text.')
+
+    def test_a_heading_in_a_fenced_block_is_text(self):
+        for fence in ('```', '~~~~'):
+            with self.subTest(fence=fence):
+                body = f'{fence}md\n## Community\n{fence}\n\nAfter.'
+                text = f'{fence}\n## Setting Summary\nNot this.\n{fence}\n\n## Setting Summary\n\n{body}\n'
+                self.assertEqual(self.summary(text), body)
+
+    def test_control_a_deeper_heading_stays_in_the_section(self):
+        self.assertEqual(self.summary('## Setting Summary\n\n### Part\n\nText.\n'), '### Part\n\nText.')
+
+
+class NumberTests(_Project):
+
+    def test_a_number_the_rewrite_would_change_is_refused(self):
+        for number in ('0.1000000000000000000001', '1e400', '1e-400', 'NaN', 'Infinity', '-Infinity'):
+            for args in ((), ('--apply', 'communityDescription')):
+                with self.subTest(number=number, args=args):
+                    self.write(self.world_path, '{"communityDescription": "Old.", "n": %s}' % number)
+                    r = self.refused([number], *args)
+                    self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)
+
+    def test_control_a_number_that_only_changes_its_spelling_passes(self):
+        self.write(self.world_path, '{"communityDescription": "Old.", "n": [1.0, 1.00, 1e2, 0.1, -0.0]}')
+        self.ok('--apply', 'communityDescription')
+        self.assertEqual(self.value()['n'], [1.0, 1.0, 100.0, 0.1, -0.0])
+
+
+class ParentShapeTests(_Project):
+
+    def test_a_parent_that_is_no_object_stops_every_run(self):
+        for parent in (False, None, [], 'text'):
+            for era, args in (('Sail.', ()), ('', ('--apply-all',)), ('Sail.', ('--apply', 'communityDescription'))):
+                with self.subTest(parent=parent, args=args):
+                    self.write(self.foundation, f'# F\n\n## Era\n\n{era}\n\n## Community\n\nNew.\n')
+                    self.world({'calendarConfig': parent, 'communityDescription': 'Old.'})
+                    r = self.refused(['calendarConfig'], *args)
+                    self.assertNotIn('differ', r.stdout)
+
+    def test_control_no_candidate_under_the_parent_is_no_stop(self):
+        self.world({'calendarConfig': None, 'communityDescription': 'Old.'})
+        self.ok('--apply', 'communityDescription')
+
+
+class ApplyAllWordingTests(_Project):
+
+    def test_the_help_names_the_exception(self):
+        help_text = ' '.join(subprocess.run([sys.executable, SCRIPT, '--help'],
+                                            capture_output=True, text=True).stdout.split())
+        self.assertNotIn('# everything', help_text)
+        self.assertIn('except one that the source would clear', help_text)
+
+
 if __name__ == '__main__':
     unittest.main()

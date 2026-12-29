@@ -883,6 +883,87 @@ class UnreadableFrontmatterTests(CheckerCase):
         self.assertEqual(result.returncode, 0, result.stdout)
 
 
+class FrontmatterShapeTests(CheckerCase):
+    def note_with(self, front):
+        self.put('notes/Alice.md', alice_note().replace(
+            'type: character\ntitle: Alice\ntags: []', front))
+        return self.world()
+
+    def test_a_repeated_key_fails_and_is_named(self):
+        for front, key in (('type: character\ntype: event', 'type'),
+                           ('type: character\nextra:\n  - mood: a\n    mood: b', 'mood'),
+                           ('base: &b {x: 1, x: 2}\n<<: *b\ntype: character', 'x')):
+            with self.subTest(front=front):
+                result = self.note_with(front)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertTrue(any('notes/Alice.md' in l and 'not valid YAML' in l
+                                    and f'"{key}"' in l for l in self.fails(result)), result.stdout)
+
+    def test_a_value_that_is_no_mapping_fails(self):
+        for front in ('null', '~', '[a]', 'text'):
+            with self.subTest(front=front):
+                result = self.note_with(front)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertTrue(any('notes/Alice.md' in l and 'not a list of properties' in l
+                                    for l in self.fails(result)), result.stdout)
+
+    def test_control_an_empty_block_is_an_empty_mapping(self):
+        for front in ('', '# only a comment'):
+            with self.subTest(front=front):
+                result = self.note_with(front)
+                self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_control_merge_keys_keep_working(self):
+        result = self.note_with('a: &a {type: event, k: 1}\nb: &b\n  <<: *a\n  k: 2\n<<: *b\ntype: character')
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+
+class UnreadSheetTests(CheckerCase):
+    """A sheet with unreadable frontmatter supplies no fact, and what cannot
+    be settled without it is not reported."""
+
+    ALICE = {'name': 'Alice', 'appearance': 'Red hair. Green eyes.', 'role': 'none of them'}
+
+    def break_sheet(self, rel, text):
+        self.put(rel, text.replace('type: reference', 'type: reference\nbad: [', 1))
+
+    def only_the_sheet_fails(self, result, file):
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(len(self.fails(result)), 1, result.stdout)
+        self.assertIn(file, self.fails(result)[0])
+
+    def test_its_occupations_are_not_used(self):
+        self.break_sheet('reference/sheets/1001 Alice.md', ALICE_SHEET)
+        self.only_the_sheet_fails(self.export([self.ALICE]), '1001 Alice.md')
+
+    def test_a_name_it_may_hold_is_not_called_unknown(self):
+        self.break_sheet('reference/sheets/1001 Alice.md', ALICE_SHEET)
+        self.only_the_sheet_fails(self.export([{'name': 'Ally'}]), '1001 Alice.md')
+
+    def test_an_owner_it_may_list_is_not_reported(self):
+        self.break_sheet('reference/sheets/1002 Bob.md', BOB_SHEET)
+        rex = {'name': 'Rex', 'spriteSets': [{'name': 's', 'description': 'A dog owned by Bob.'}]}
+        self.put('notes/Rex.md', bob_note().replace('title: Bob', 'title: Rex'))
+        self.only_the_sheet_fails(self.export([rex]), '1002 Bob.md')
+
+    def test_its_name_claim_is_not_counted(self):
+        self.break_sheet('reference/sheets/Rex.md',
+                         char_sheet('Rex', aliases=['Bob']))
+        result = self.world()
+        self.only_the_sheet_fails(result, 'Rex.md')
+
+    def test_control_readable_sheets_still_report_the_role(self):
+        self.break_sheet('reference/sheets/Rex.md', REX_SHEET)
+        result = self.export([self.ALICE])
+        self.assertTrue(any('occupation "gardener"' in l for l in self.fails(result)), result.stdout)
+
+    def test_control_an_unread_world_file_hides_no_unknown_name(self):
+        self.break_sheet('reference/sheets/world 1 town.md', WORLD_SHEET)
+        result = self.export([{'name': 'Nobody'}])
+        self.assertTrue(any('Nobody' in l and 'no character note' in l
+                            for l in self.fails(result)), result.stdout)
+
+
 class SemicolonPreambleTests(CheckerCase):
     PREAMBLE = 'Red hair; long. Green eyes.'
 

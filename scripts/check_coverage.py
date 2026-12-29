@@ -21,7 +21,10 @@ fields of an exported world.json (`role`, `appearance`, `spriteSets[].descriptio
 reference sheets and the cards.
 
 Report lines start with FAIL, FLAGGED or PENDING. FAIL lines make the exit
-code 1. FLAGGED lists ledger rows for claims left unwritten for want of a
+code 1. A sheet whose frontmatter cannot be read fails and supplies no fact;
+in `export` mode, while one is unread, an owner is not judged, and while a
+character sheet is unread, a name without a sheet is not reported.
+FLAGGED lists ledger rows for claims left unwritten for want of a
 source; PENDING lists each owner's name in a sprite set description that can
 be read in two ways, for the human to confirm. Neither fails. Standard
 library only, plus pyyaml for the note frontmatter.
@@ -62,6 +65,45 @@ def read(path):
         return f.read().replace('\r\n', '\n')
 
 
+class RepeatedKey(yaml.YAMLError):
+    """A key that stands twice in one mapping; PyYAML keeps only the last."""
+
+
+class UniqueKeyLoader(yaml.SafeLoader):
+    def __init__(self, stream):
+        super().__init__(stream)
+        self.checked = set()
+
+    def flatten_mapping(self, node):
+        # Checked before merge keys are expanded, so only written keys count;
+        # a node seen again already holds its merged pairs.
+        if node not in self.checked:
+            self.checked.add(node)
+            keys = set()
+            for key_node, _ in node.value:
+                if key_node.tag == 'tag:yaml.org,2002:merge':
+                    continue
+                key = self.construct_object(key_node, deep=True)
+                try:
+                    if key in keys:
+                        raise RepeatedKey(key)
+                    keys.add(key)
+                except TypeError:  # unhashable: the constructor refuses it
+                    pass
+        super().flatten_mapping(node)
+
+
+def load_properties(block):
+    """The value of a frontmatter block; an empty mapping for a block that
+    holds nothing but comments."""
+    loader = UniqueKeyLoader(block)
+    try:
+        node = loader.get_single_node()
+        return {} if node is None else loader.construct_document(node)
+    finally:
+        loader.dispose()
+
+
 def split_front_matter(text):
     """Return (properties, body, problem). `problem` says why a block that
     is opened cannot be read, and is None otherwise."""
@@ -76,11 +118,12 @@ def split_front_matter(text):
         return {}, text, 'the frontmatter block is opened and never closed'
     body = '\n'.join(lines[end + 1:]).lstrip('\n')
     try:
-        front = yaml.safe_load('\n'.join(lines[1:end]))
+        front = load_properties('\n'.join(lines[1:end]))
+    except RepeatedKey as error:
+        return {}, body, ('the frontmatter is not valid YAML: the key '
+                          f'"{error.args[0]}" stands twice')
     except (yaml.YAMLError, ValueError):  # ValueError: an impossible date
         return {}, body, 'the frontmatter is not valid YAML'
-    if front is None:
-        front = {}
     if not isinstance(front, dict):
         return {}, body, 'the frontmatter is not a list of properties'
     return front, body, None
@@ -233,6 +276,9 @@ class SheetFile:
         self.assets = table_rows(top.get('Asset inventory', []))[1]
         if self.is_world:
             self.occupations, self.assets = [], []
+        if self.problem:  # an unread sheet supplies no fact
+            self.aliases, self.occupations, self.assets = [], [], []
+            self.connections, self.contradictions = [], []
 
 
 class Sheets:
@@ -249,7 +295,7 @@ class Sheets:
         self.problems = []
         claimed = {}         # casefolded name -> SheetFile that claims it
         for sf in self.files:
-            if sf.name is None:
+            if sf.name is None or sf.problem:
                 continue
             key = sf.name.casefold()
             for name in [sf.name] + sf.aliases:
@@ -557,6 +603,10 @@ def check_export(root, world_json):
         report.fail(f'{problem}; a name belongs to one cast member')
     with open(world_json, encoding='utf-8') as f:
         data = json.load(f)
+    # An unread sheet may hold an ownership row; an unread character sheet may
+    # also hold an alias. What depends on that is not reported.
+    unread_sheets = [sf for sf in sheets.files if sf.problem]
+    unread_cast = any(not sf.is_world for sf in unread_sheets)
     for char in data.get('characters', []):
         name = full_name(char)
         member = sheets.key(name)
@@ -564,12 +614,16 @@ def check_export(root, world_json):
         if note is None:
             if member in unread:  # already reported
                 continue
+            if unread_cast and member not in sheets.members:
+                continue
             report.fail(f'{name}: exported character has no character note')
             continue
         if normalize(char.get('appearance') or '') != note.preamble:
             report.fail(f'{name}: appearance differs from the note\'s '
                         'Body preamble')
         if member not in sheets.members:
+            if unread_cast:
+                continue
             report.fail(f'{name}: exported character has a card but no '
                         f'character sheet under {SHEETS_DIR}/')
             continue
@@ -603,9 +657,10 @@ def check_export(root, world_json):
                     report.pending.append(
                         f'{where}, and {other} is a known name too; confirm '
                         f'that "{owner.split()[0]}" is part of the name')
-                if not any(owner.casefold() == a
-                           or a.startswith(owner.casefold() + ' ')
-                           for a in allowed):
+                if not unread_sheets and not any(
+                        owner.casefold() == a
+                        or a.startswith(owner.casefold() + ' ')
+                        for a in allowed):
                     listed = ', '.join(sorted(owners)) or 'no owner'
                     report.fail(f'{name}: sprite set "{sset.get("name", "")}" '
                                 f'description names {owner} as owner; the '
