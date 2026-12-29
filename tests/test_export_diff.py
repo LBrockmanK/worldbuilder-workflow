@@ -796,5 +796,171 @@ class CodePageOutputTests(_Project):
         self.assertEqual(self.value()['communityDescription'], 'A \u2192 B \u6751.')
 
 
+def load_script(name):
+    import importlib.util
+    path = os.path.join(ROOT, 'scripts', name + '.py')
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# name -> Markdown; every reader of headings must give what check_notes.scan gives
+HEADING_SAMPLES = {
+    'comment after a title': '## Soul\n\na\n\n## Soul <!-- revision -->\n\nb\n',
+    'comment over lines': 'a\n<!--\n## Community\n-->\n## Soul\n',
+    'comment closed before a heading': '<!-- a\nb --> ## Not\n## Yes\n',
+    'comment mark in code span': 'Use `<!--` here.\n\n## Community\n',
+    'underline after removed comment': 'Title <!-- x -->\n---\n\n## Soul\n',
+    'fence on a list line': '- ```\n  ## Not\n  ```\n\n## Soul\n',
+    'fence under a list item': '- item\n\n  ```\n  x\n    ```\n\n## Soul\n',
+    'fence four in under a list item': '1. item\n\n    ~~~\n    ## Not\n    ~~~\n## Soul\n',
+    'backtick run that is inline code': '``` a ` b\n## Soul\n',
+    'closing hashes': '## Soul ##\n\n# T #\n\n##\n',
+    'both heading forms': 'One\n===\n\nTwo\nmore\n---\n\n### Three\n',
+    'title with a bar': '| Blue Skies\n===\n',
+    'title with other marks': '"Quoted"\n===\n\n*Stars*\n---\n\n<b>Tag</b>\n---\n',
+    'list, quote and table': '- item\n---\n\n> quote\n---\n\n| a |\n|---|\n---\n',
+    'numbers that interrupt': 'text\n2. not a list\n---\n\ntext\n1. a list\n---\n',
+    'indented code': '    ## Not\n    code\n---\n\n## Soul\n',
+    'thematic breaks': 'a\n\n***\n---\n- - -\n___\n## Soul\n',
+}
+
+
+class SharedHeadingReaderTests(unittest.TestCase):
+
+    def test_both_readers_give_the_headings_of_check_notes(self):
+        sys.path.insert(0, os.path.join(ROOT, 'scripts'))
+        self.addCleanup(sys.path.remove, os.path.join(ROOT, 'scripts'))
+        notes = load_script('check_notes')
+        readers = {name: load_script(name) for name in ('export_diff', 'check_coverage')}
+        for sample, text in HEADING_SAMPLES.items():
+            lines = text.split('\n')
+            wanted = [(first, level, title, last + 1)
+                      for first, level, title, last in notes.scan(lines, 0)[2]]
+            for name, mod in readers.items():
+                with self.subTest(sample=sample, reader=name):
+                    self.assertEqual(mod.headings(lines), wanted)
+
+
+class CommentAndListTests(_Project):
+
+    def setUp(self):
+        super().setUp()
+        self.world({'inspirations': ['old']})
+
+    def not_applied(self, text):
+        self.write(self.foundation, text)
+        before = self.read()
+        out = self.ok('--apply', 'inspirations')
+        self.assertIn('inspirations is not compared', out)
+        self.assertEqual(self.read(), before)
+
+    def test_a_repeated_heading_with_a_comment_is_not_compared(self):
+        self.not_applied('## Inspirations\n\n- One\n\n## Inspirations <!-- more -->\n\n- Two\n')
+
+    def test_a_heading_in_a_comment_is_no_boundary(self):
+        self.world({'settingSummary': 'old'})
+        text = '## Setting Summary\n\nOne.\n<!--\n## Community\n-->\nTwo.'
+        self.write(self.foundation, text + '\n')
+        self.ok('--apply', 'settingSummary')
+        self.assertEqual(self.value()['settingSummary'], text.split('\n\n', 1)[1])
+
+    def test_a_fence_under_a_list_item_hides_no_later_heading(self):
+        self.world({'settingSummary': 'old'})
+        body = '- item\n\n  ```\n  x\n    ```'
+        self.write(self.foundation, f'## Setting Summary\n\n{body}\n\n## Community\n\nBlurb.\n')
+        self.ok('--apply', 'settingSummary')
+        self.assertEqual(self.value()['settingSummary'], body)
+
+    def test_a_byte_order_mark_hides_no_first_heading(self):
+        self.not_applied('\ufeff## Inspirations\n\n- One\n\n## Inspirations\n\n- Two\n')
+
+    def test_a_bar_title_is_a_first_level_title(self):
+        self.write(self.direction, '| Blue Skies\n===\n')
+        self.world({'arcManagerGuidance': 'By hand.'})
+        self.ok('--apply-all')
+        self.assertEqual(self.value()['arcManagerGuidance'], 'By hand.')
+
+    def test_a_list_section_with_anything_but_plain_items_is_not_compared(self):
+        for body in ('    - code\n', '\n    - code\n', '12345678901. Year\n', '- One\n+ ***\n- Two\n',
+                     '- One\n- * * *\n', '- One\n\n      - code\n', '-     code\n', '\t- code\n'):
+            with self.subTest(body=body):
+                self.not_applied('## Inspirations\n\n' + body)
+
+    def test_control_nested_and_indented_items_are_read(self):
+        self.write(self.foundation, '## Inspirations\n\n  - One\n      - Two\n\n  - Three\n'
+                                    '123456789. Four\n')
+        self.ok('--apply', 'inspirations')
+        self.assertEqual(self.value()['inspirations'], ['One', 'Two', 'Three', 'Four'])
+
+    def test_a_short_hyphen_underline_withholds_nothing(self):
+        for under in ('-', '--'):
+            with self.subTest(under=under):
+                self.world({'settingSummary': 'old'})
+                self.write(self.foundation, f'## Setting Summary\n\nOne.\n\nCommunity\n{under}\n\nBlurb.\n')
+                self.ok('--apply', 'settingSummary')
+                self.assertEqual(self.value()['settingSummary'], 'One.')
+
+
+class TempAndLockTests(_Project):
+
+    def setUp(self):
+        super().setUp()
+        self.world({'settingSummary': 'old'})
+        self.lock = self.world_path + '.apply-lock'
+
+    def apply_in_process(self, mod):
+        from unittest import mock
+        argv = ['export_diff.py', self.root, '--apply', 'settingSummary']
+        with mock.patch.object(mod.sys, 'argv', argv):
+            mod.main()
+
+    def test_a_changed_temporary_file_is_not_published(self):
+        from unittest import mock
+        mod = self.load_module()
+        real = mod.read_bytes
+        before = self.read()
+        reached = []
+
+        def change_temp(path):
+            data = real(path)
+            temps = [n for n in os.listdir(self.exports) if n.endswith('.tmp')]
+            if path == self.world_path and temps:  # the final comparison
+                self.write(os.path.join(self.exports, temps[0]), 'not json')
+                reached.append(True)
+            return data
+
+        with mock.patch.object(mod, 'read_bytes', change_temp):
+            with self.assertRaises(SystemExit) as stop:
+                self.apply_in_process(mod)
+        self.assertTrue(reached)
+        self.assertIn('temporary file changed', str(stop.exception.code))
+        self.assertEqual(self.read(), before)
+        self.assertEqual(os.listdir(self.exports), ['world.json'])
+
+    def test_a_lock_of_another_run_is_left(self):
+        import contextlib
+        import io
+        from unittest import mock
+        mod = self.load_module()
+        real = mod.set_nested
+        reached = []
+
+        def replace_lock(*args):
+            os.remove(self.lock)
+            self.write(self.lock, '')
+            os.utime(self.lock, ns=(1, 1))  # tell it apart where a file number is reused
+            reached.append(True)
+            return real(*args)
+
+        errors = io.StringIO()
+        with mock.patch.object(mod, 'set_nested', replace_lock), contextlib.redirect_stderr(errors):
+            self.apply_in_process(mod)
+        self.assertTrue(reached)
+        self.assertTrue(os.path.exists(self.lock))
+        self.assertIn('left in place', errors.getvalue())
+
+
 if __name__ == '__main__':
     unittest.main()

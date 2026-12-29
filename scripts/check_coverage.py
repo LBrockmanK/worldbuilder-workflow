@@ -21,7 +21,9 @@ fields of an exported world.json (`role`, `appearance`, `spriteSets[].descriptio
 reference sheets and the cards.
 
 Report lines start with FAIL, FLAGGED or PENDING. FAIL lines make the exit
-code 1. A sheet whose frontmatter cannot be read fails and supplies no fact;
+code 1. A note or sheet that cannot be read or decoded, or whose frontmatter cannot be
+read, gives a FAIL line and the other files are still checked. An unread sheet
+supplies no fact;
 in `export` mode, while one is unread, no owner is read or judged, and while a
 character sheet is unread, a name without a sheet is not reported. Two
 character notes of one cast member fail.
@@ -66,6 +68,18 @@ def read(path):
         return f.read().replace('\r\n', '\n')
 
 
+def load_front_matter(path):
+    """split_front_matter of the file; a file that cannot be read or decoded is
+    a problem of that file."""
+    try:
+        text = read(path)
+    except UnicodeDecodeError:
+        return {}, '', 'the file is not valid UTF-8'
+    except OSError as error:
+        return {}, '', f'the file cannot be read ({error.strerror})'
+    return split_front_matter(text)
+
+
 class RepeatedKey(yaml.YAMLError):
     """A key that stands twice in one mapping; PyYAML keeps only the last."""
 
@@ -88,6 +102,8 @@ class UniqueKeyLoader(yaml.SafeLoader):
                         raise RepeatedKey('<<')
                     merged = True
                     continue
+                if key_node.tag == 'tag:yaml.org,2002:value':  # the key `=`
+                    key_node.tag = 'tag:yaml.org,2002:str'
                 key = self.construct_object(key_node, deep=True)
                 try:
                     if key in keys:
@@ -134,54 +150,222 @@ def split_front_matter(text):
     return front, body, None
 
 
-ATX = re.compile(r' {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$')
-SETEXT = re.compile(r' {0,3}(=+|-+)[ \t]*$')
-BREAK = re.compile(r' {0,3}([-*_])([ \t]*\1){2,}[ \t]*$')
-# a list item, a quote, a table row or a comment: no paragraph to underline
-OTHER_BLOCK = re.compile(r' {0,3}([-*+]([ \t]|$)|\d{1,9}[.)]([ \t]|$)|>|\||<!--)')
-LIST_MARK = re.compile(r' {0,3}([-*+]|\d{1,9}[.)])([ \t]|$)')
-FENCE = re.compile(r' {0,3}((?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}(?!.*`)|~{3,})')
-FENCE_END = re.compile(r'( *)(`{3,}|~{3,})[ \t]*$')
+# -- headings: a copy of the rules of the scanner in check_notes.py ------
+
+HEADING = re.compile(r'^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$')
+SETEXT = re.compile(r'^ {0,3}(=+|-+)[ \t]*$')
+THEMATIC = re.compile(r'^ {0,3}([-*_])([ \t]*\1){2,}[ \t]*$')
+LIST_START = re.compile(r'^ {0,3}([-*+]|\d{1,9}[.)])([ \t]|$)')
+LIST_ITEM_FENCE = re.compile(
+    r'^( *)(?:([-*+]|\d{1,9}[.)])([ \t]+))?(`{3,}|~{3,})')
 
 
-def headings(lines):
-    """(first line, level, title, line after) of each heading outside fenced
-    blocks, written with hashes or underlined."""
-    out, fence = [], None
-    para = None  # None: no open block; False: a block no line can underline
-    in_list = False  # an indented line under a list item belongs to the item
-    for i, line in enumerate(lines):
-        if fence:
-            end = FENCE_END.match(line)
-            if (end and end.group(2).startswith(fence[0])
-                    and len(end.group(1)) <= fence[1]):
-                fence = None
+def fence_open(line, in_list=False):
+    """(marker, widest closing indent) of the fence that `line` opens, or
+    None. A fence may follow a list marker, and inside a list item it may be
+    indented further; its closing line may then be indented to match. A
+    backtick fence whose info text holds a backtick is an inline code span,
+    not a fence."""
+    m = LIST_ITEM_FENCE.match(line)
+    if not m:
+        return None
+    lead = len(m.group(1))
+    if lead > 3 and not in_list:
+        return None
+    if m.group(4)[0] == '`' and '`' in line[m.end():]:
+        return None
+    if m.group(2) or lead > 3:
+        return m.group(4), len(line[:m.start(4)].expandtabs(4)) + 3
+    if in_list:
+        return m.group(4), lead + 3
+    return m.group(4), 3
+
+
+def comment_open(text):
+    """The index of the first `<!--` in `text` outside an inline code span,
+    or -1."""
+    runs = []
+    for m in re.finditer(r'`+', text):
+        a = m.start()
+        slashes = len(text[:a]) - len(text[:a].rstrip('\\'))
+        if slashes % 2:
+            a += 1  # an escaped backtick is a literal one, no delimiter
+        if a < m.end():
+            runs.append((a, m.end()))
+    spans, k = [], 0
+    while k < len(runs):
+        length = runs[k][1] - runs[k][0]
+        close = next((c for c in range(k + 1, len(runs))
+                      if runs[c][1] - runs[c][0] == length), None)
+        if close is None:
+            k += 1
             continue
-        opening, atx = FENCE.match(line), ATX.match(line)
-        if LIST_MARK.match(line):
-            in_list = True
-        elif line.strip() and not line.startswith(' '):
-            in_list = False
-        if opening:  # a fence in a list item may close further in
-            widest = opening.start(2) + 3 if opening.group(1) else 3
-            fence, para = (opening.group(2), widest), None
-        elif atx:
-            title = re.sub(r'(^|[ \t]+)#+$', '', atx.group(2) or '').strip()
-            out.append((i, len(atx.group(1)), title, i + 1))
+        spans.append((runs[k][0], runs[close][1]))
+        k = close + 1
+    pos = text.find('<!--')
+    while pos >= 0:
+        if not any(a <= pos < b for a, b in spans):
+            return pos
+        pos = text.find('<!--', pos + 1)
+    return -1
+
+
+def fence_closes(line, fence):
+    """Whether `line` closes the open fence (marker, widest indent)."""
+    marker, widest = fence
+    stripped = line.lstrip(' \t')
+    indent = len(line[:len(line) - len(stripped)].expandtabs(4))
+    return (indent <= widest
+            and stripped.startswith(marker[0] * len(marker))
+            and not stripped.strip().strip(marker[0]))
+
+
+def indent_cols(line):
+    """The columns of leading white space, tabs counted to stops of four."""
+    return len(line[:len(line) - len(line.lstrip(' \t'))].expandtabs(4))
+
+
+def in_list_after(line, in_list, prev_blank):
+    """Whether the list item context goes on after non-blank `line`: a list
+    line starts or continues it; a heading, a thematic break or a text line
+    at column zero after a blank line ends it."""
+    if THEMATIC.match(line) or HEADING.match(line):
+        return False
+    if LIST_START.match(line):
+        return True
+    if prev_blank and not line.startswith((' ', '\t')):
+        return False
+    return in_list
+
+
+def scan(lines, start):
+    """Classify the lines from `start` on. Returns (kind, vis, heads): per
+    line its kind ('front', 'text', 'code', 'fence', 'comment' or 'head'),
+    its visible text (the line without HTML comments; None for lines that are
+    not text or code), and the headings as (first line, level, title, last
+    line), ATX and setext, outside fences and comments."""
+    n = len(lines)
+    kind, vis = ['front'] * n, [None] * n
+    fence, comment = None, False
+    in_list, prev_blank = False, False
+    for i in range(start, n):
+        line = lines[i]
+        if fence is not None:
+            if fence_closes(line, fence):
+                fence = None
+                kind[i] = 'fence'
+            else:
+                kind[i], vis[i] = 'code', line
+            continue
+        if comment:
+            kind[i] = 'comment'
+            end = line.find('-->')
+            if end < 0:
+                continue
+            comment = False
+            line = line[end + 3:]
+            if not line.strip():
+                continue
+        opened = fence_open(line, in_list)
+        if opened:
+            fence, kind[i] = opened, 'fence'
+            in_list = in_list_after(line, in_list, prev_blank)
+            prev_blank = False
+            continue
+        if line.strip():
+            in_list = in_list_after(line, in_list, prev_blank)
+            prev_blank = False
+        else:
+            prev_blank = True
+        text = line
+        while True:
+            s = comment_open(text)
+            if s < 0:
+                break
+            e = text.find('-->', s + 4)
+            if e < 0:
+                text, comment = text[:s], True
+                break
+            text = text[:s] + text[e + 3:]
+        if text != line and not text.strip():
+            kind[i] = 'comment'
+        else:
+            kind[i], vis[i] = 'text', text
+    heads, para, para_ok = [], None, False
+    for i in range(start, n):
+        if kind[i] in ('fence', 'code', 'comment'):
             para = None
-        elif type(para) is int and SETEXT.match(line):
-            title = ' '.join(l.strip() for l in lines[para:i])
-            out.append((para, 1 if '=' in line else 2, title, i + 1))
+            continue
+        if kind[i] != 'text':
+            continue
+        text = vis[i]
+        if not text.strip():
             para = None
-        elif not line.strip() or BREAK.match(line):
+            continue
+        # a block starts only where the original line itself starts it:
+        # removing a comment never makes a heading or an underline
+        h = HEADING.match(text) if HEADING.match(lines[i]) else None
+        if h:
+            title = re.sub(r'(^|[ \t]+)#+[ \t]*$', '', h.group(2) or '').strip()
+            heads.append((i, len(h.group(1)), title, i))
+            kind[i] = 'head'
             para = None
-        elif OTHER_BLOCK.match(line):
-            para = False
-        elif para is None and in_list and line.startswith(' '):
-            para = False
-        elif para is None and not line.startswith(('    ', '\t')):
+            continue
+        # a setext title is never text left by removing a comment
+        if (para is not None and para_ok and SETEXT.match(text)
+                and SETEXT.match(lines[i])
+                and all(vis[j] == lines[j] for j in range(para, i)
+                        if kind[j] == 'text')):
+            title = ' '.join(vis[j].strip() for j in range(para, i)
+                             if kind[j] == 'text')
+            level = 1 if text.strip()[0] == '=' else 2
+            heads.append((para, level, title, i))
+            for j in range(para, i + 1):
+                if kind[j] == 'text':
+                    kind[j] = 'head'
+            para = None
+            continue
+        if THEMATIC.match(text):
+            para = None
+            continue
+        listed = LIST_START.match(text)
+        interrupts = listed and re.match(r' *([-*+]|1[.)])', text)
+        if para is None or interrupts:
+            # a list line interrupts a paragraph; an indented line outside a
+            # paragraph is code and starts none
+            if (para is None and not listed
+                    and indent_cols(lines[i]) >= 4):
+                continue
             para = i
-    return out
+            para_ok = not (listed or text.startswith('>'))
+    return kind, vis, heads
+
+
+def headings(lines, start=0):
+    """(first line, level, title, line after) of each heading from `start`
+    on, outside fences and comments, written with hashes or underlined."""
+    return [(first, level, title, last + 1)
+            for first, level, title, last in scan(lines, start)[2]]
+
+
+# the line of hyphens under the first row of a table
+TABLE_RULE = re.compile(r'^(?=.*\|)(?=.*-)[ \t|:-]+$')
+
+
+def ends_section(lines, head):
+    """False for a heading that the scanner makes of lines Markdown does not
+    underline: a table, or the further text of a list item. Such a heading
+    ends no section, so the lines under it stay read."""
+    first, _, _, after = head
+    if after - first == 1:
+        return True
+    if any(TABLE_RULE.match(line) for line in lines[first:after - 1]):
+        return False
+    if not lines[first].startswith('  '):
+        return True
+    above = next((line for line in reversed(lines[:first])
+                  if line.strip() and not line.startswith(' ')), '')
+    return not LIST_START.match(above)
 
 
 def sections(lines, level, repeated=None):
@@ -191,7 +375,8 @@ def sections(lines, level, repeated=None):
     if isinstance(lines, str):
         lines = lines.split('\n')
     out = {}
-    heads = [h for h in headings(lines) if h[1] <= level]
+    heads = [h for h in headings(lines)
+             if h[1] <= level and ends_section(lines, h)]
     ends = [h[0] for h in heads[1:]] + [len(lines)]
     for (_, depth, title, after), end in zip(heads, ends):
         if depth != level:
@@ -238,7 +423,7 @@ def split_entries(title, lines):
 class Note:
     def __init__(self, path):
         self.name = os.path.splitext(os.path.basename(path))[0]
-        front, body, self.problem = split_front_matter(read(path))
+        front, body, self.problem = load_front_matter(path)
         self.front = front
         twice = []
         self.sections = sections(body, 2, twice)
@@ -312,7 +497,7 @@ class SheetFile:
         self.file = os.path.basename(path)
         stem = os.path.splitext(self.file)[0]
         self.is_world = bool(WORLD_FILE.match(self.file))
-        front, body, self.problem = split_front_matter(read(path))
+        front, body, self.problem = load_front_matter(path)
         twice = []
         top = sections(body, 2, twice)
         self.repeated = [f'## {t}' for t in twice

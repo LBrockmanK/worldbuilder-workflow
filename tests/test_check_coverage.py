@@ -1204,5 +1204,65 @@ class MissingPyYAMLTests(unittest.TestCase):
             'python -m pip install --user pyyaml'])
 
 
+class HeadingRuleTests(CheckerCase):
+    def assert_second_soul_fails(self, between):
+        note = alice_note().replace(
+            '## Design Notes', between + '\n\n- Uncovered.\n\n## Design Notes')
+        self.put('notes/Alice.md', note)
+        result = self.world()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertTrue(any('"## Soul" stands twice' in l
+                            for l in self.fails(result)), result.stdout)
+
+    def test_a_repeated_heading_with_a_comment_fails(self):
+        self.assert_second_soul_fails('## Soul <!-- revision -->')
+
+    def test_a_fence_under_a_list_item_hides_no_later_heading(self):
+        self.assert_second_soul_fails('- item\n\n  ```\n  x\n    ```\n\n## Soul')
+
+
+class TableThenRuleTests(CheckerCase):
+    def test_control_a_rule_right_under_a_table_drops_no_row(self):
+        self.put('notes/Alice.md', alice_note().rstrip('\n') + '\n---\n')
+        result = self.world()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+
+class UndecodableFileTests(CheckerCase):
+    def spoil(self, rel):
+        with open(os.path.join(self.root, *rel.split('/')), 'wb') as f:
+            f.write(b'---\ntype: character\ntitle: \xff\n---\n')
+
+    def assert_one_line(self, result, rel, reason):
+        self.assertNotIn('Traceback', result.stderr)
+        lines = [l for l in self.fails(result) if rel in l]
+        self.assertEqual(len(lines), 1, result.stdout + result.stderr)
+        self.assertIn(reason, lines[0])
+
+    def test_a_note_or_sheet_that_is_not_utf8_is_one_line_in_both_modes(self):
+        self.spoil('notes/Alice.md')
+        self.spoil('reference/sheets/Rex.md')
+        self.put('notes/Bob.md', bob_note(ledger=''))
+        world = self.world()
+        for result in (world, self.export([{'name': 'Alice', 'role': 'x'}])):
+            self.assert_one_line(result, 'notes/Alice.md', 'not valid UTF-8')
+            self.assert_one_line(result, 'reference/sheets/Rex.md', 'not valid UTF-8')
+        self.assertIn('Bob:', world.stdout)  # the other files are still checked
+
+    def test_a_note_that_cannot_be_read_is_one_line(self):
+        os.makedirs(os.path.join(self.root, 'notes', 'Folder.md'))
+        self.assert_one_line(self.world(), 'notes/Folder.md', 'cannot be read')
+
+
+class ValueKeyTests(CheckerCase):
+    def test_the_value_key_is_read_as_safe_load_reads_it(self):
+        for front in ('type: character\n=: foo', 'type: character\nx:\n  =: foo'):
+            with self.subTest(front=front):
+                self.put('notes/Alice.md', alice_note().replace(
+                    'type: character\ntitle: Alice\ntags: []', front))
+                result = self.world()
+                self.assertEqual(result.returncode, 0, result.stdout)
+
+
 if __name__ == '__main__':
     unittest.main()

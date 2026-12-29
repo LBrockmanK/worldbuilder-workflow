@@ -24,12 +24,14 @@ and prints the folder and world file it pairs.
 
 An empty source (a section with nothing under its heading, a direction
 document with no text) would clear the field.  Only --apply <field> does that.
-A list section is compared only when each nonblank line is a list item (-, *,
-+, or a number with . or )) and none is a thematic break, a fence or a heading;
-otherwise the run says that it is not compared.  A section ends at the next
+A list section is compared only when each nonblank line is a plain list item
+(-, *, +, or a number of up to nine digits with . or )): no indented code, and no
+thematic break, fence or heading, on the line or inside the item. Otherwise the
+run says that it is not compared.  Headings are read as check_notes.py reads
+them, outside comments and fences.  A section ends at the next
 first- or second-level heading.  A heading that stands twice is not compared.
-A line of hyphens directly under text makes that text a heading, where a
-horizontal rule may have been meant: a section that ends at one is not
+A line of three or more hyphens directly under text makes that text a heading,
+where a horizontal rule may have been meant (under a table or the further text of a list item it makes none): a section that ends at one is not
 compared, unless its own heading is written that way.
 A world file holding a number that a rewrite would change, or text that cannot
 be written as UTF-8, is refused.
@@ -37,7 +39,8 @@ be written as UTF-8, is refused.
 A run that applies takes world.json.apply-lock, which keeps two runs of this
 script apart.  A lock left by a killed run is removed by hand.  Just before
 the replace the run compares world.json with the bytes it loaded, so an edit
-saved before that comparison is kept.  A program that saves the file in the
+saved before that comparison is kept; it then compares its temporary file with
+the bytes it wrote.  A run removes only the lock it created.  A program that saves the file in the
 instant between the comparison and the replace is not seen, and its edit is
 lost.
 """
@@ -150,6 +153,8 @@ def save_world(world_path, world, eol, trailing, loaded=None):
                 current = None
             if current != loaded:
                 raise WorldError("the file changed during the run")
+        if read_bytes(tmp) != data:
+            raise WorldError("the temporary file changed during the run")
         os.replace(tmp, world_path)
     except BaseException:
         if os.path.exists(tmp):
@@ -157,77 +162,267 @@ def save_world(world_path, world, eol, trailing, loaded=None):
         raise
 
 
-ATX = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
-SETEXT = re.compile(r" {0,3}(=+|-+)[ \t]*$")
-BREAK = re.compile(r"\s*([-*_])([ \t]*\1){2,}[ \t]*$")
-# a list item, a quote, a table row or a comment: no paragraph to underline
-OTHER_BLOCK = re.compile(r" {0,3}([-*+]([ \t]|$)|\d{1,9}[.)]([ \t]|$)|>|\||<!--)")
-LIST_MARK = re.compile(r" {0,3}([-*+]|\d{1,9}[.)])([ \t]|$)")
-FENCE = re.compile(r" {0,3}((?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}(?!.*`)|~{3,})")
-FENCE_END = re.compile(r"( *)(`{3,}|~{3,})[ \t]*$")
+# -- headings: a copy of the rules of the scanner in check_notes.py ------
+
+HEADING = re.compile(r'^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$')
+SETEXT = re.compile(r'^ {0,3}(=+|-+)[ \t]*$')
+THEMATIC = re.compile(r'^ {0,3}([-*_])([ \t]*\1){2,}[ \t]*$')
+LIST_START = re.compile(r'^ {0,3}([-*+]|\d{1,9}[.)])([ \t]|$)')
+LIST_ITEM_FENCE = re.compile(
+    r'^( *)(?:([-*+]|\d{1,9}[.)])([ \t]+))?(`{3,}|~{3,})')
 
 
-def headings(lines):
-    """(first line, level, title, line after) of each heading outside fenced
-    blocks, written with hashes or underlined."""
-    out, fence = [], None
-    para = None  # None: no open block; False: a block no line can underline
-    in_list = False  # an indented line under a list item belongs to the item
-    for i, line in enumerate(lines):
-        if fence:
-            end = FENCE_END.match(line)
-            if end and end.group(2).startswith(fence[0]) and len(end.group(1)) <= fence[1]:
-                fence = None
+def fence_open(line, in_list=False):
+    """(marker, widest closing indent) of the fence that `line` opens, or
+    None. A fence may follow a list marker, and inside a list item it may be
+    indented further; its closing line may then be indented to match. A
+    backtick fence whose info text holds a backtick is an inline code span,
+    not a fence."""
+    m = LIST_ITEM_FENCE.match(line)
+    if not m:
+        return None
+    lead = len(m.group(1))
+    if lead > 3 and not in_list:
+        return None
+    if m.group(4)[0] == '`' and '`' in line[m.end():]:
+        return None
+    if m.group(2) or lead > 3:
+        return m.group(4), len(line[:m.start(4)].expandtabs(4)) + 3
+    if in_list:
+        return m.group(4), lead + 3
+    return m.group(4), 3
+
+
+def comment_open(text):
+    """The index of the first `<!--` in `text` outside an inline code span,
+    or -1."""
+    runs = []
+    for m in re.finditer(r'`+', text):
+        a = m.start()
+        slashes = len(text[:a]) - len(text[:a].rstrip('\\'))
+        if slashes % 2:
+            a += 1  # an escaped backtick is a literal one, no delimiter
+        if a < m.end():
+            runs.append((a, m.end()))
+    spans, k = [], 0
+    while k < len(runs):
+        length = runs[k][1] - runs[k][0]
+        close = next((c for c in range(k + 1, len(runs))
+                      if runs[c][1] - runs[c][0] == length), None)
+        if close is None:
+            k += 1
             continue
-        opening, atx = FENCE.match(line), ATX.match(line)
-        if LIST_MARK.match(line):
-            in_list = True
-        elif line.strip() and not line.startswith(" "):
-            in_list = False
-        if opening:  # a fence in a list item may close further in
-            widest = opening.start(2) + 3 if opening.group(1) else 3
-            fence, para = (opening.group(2), widest), None
-        elif atx:
-            title = re.sub(r"(^|[ \t]+)#+$", "", atx.group(2) or "").strip()
-            out.append((i, len(atx.group(1)), title, i + 1))
+        spans.append((runs[k][0], runs[close][1]))
+        k = close + 1
+    pos = text.find('<!--')
+    while pos >= 0:
+        if not any(a <= pos < b for a, b in spans):
+            return pos
+        pos = text.find('<!--', pos + 1)
+    return -1
+
+
+def fence_closes(line, fence):
+    """Whether `line` closes the open fence (marker, widest indent)."""
+    marker, widest = fence
+    stripped = line.lstrip(' \t')
+    indent = len(line[:len(line) - len(stripped)].expandtabs(4))
+    return (indent <= widest
+            and stripped.startswith(marker[0] * len(marker))
+            and not stripped.strip().strip(marker[0]))
+
+
+def indent_cols(line):
+    """The columns of leading white space, tabs counted to stops of four."""
+    return len(line[:len(line) - len(line.lstrip(' \t'))].expandtabs(4))
+
+
+def in_list_after(line, in_list, prev_blank):
+    """Whether the list item context goes on after non-blank `line`: a list
+    line starts or continues it; a heading, a thematic break or a text line
+    at column zero after a blank line ends it."""
+    if THEMATIC.match(line) or HEADING.match(line):
+        return False
+    if LIST_START.match(line):
+        return True
+    if prev_blank and not line.startswith((' ', '\t')):
+        return False
+    return in_list
+
+
+def scan(lines, start):
+    """Classify the lines from `start` on. Returns (kind, vis, heads): per
+    line its kind ('front', 'text', 'code', 'fence', 'comment' or 'head'),
+    its visible text (the line without HTML comments; None for lines that are
+    not text or code), and the headings as (first line, level, title, last
+    line), ATX and setext, outside fences and comments."""
+    n = len(lines)
+    kind, vis = ['front'] * n, [None] * n
+    fence, comment = None, False
+    in_list, prev_blank = False, False
+    for i in range(start, n):
+        line = lines[i]
+        if fence is not None:
+            if fence_closes(line, fence):
+                fence = None
+                kind[i] = 'fence'
+            else:
+                kind[i], vis[i] = 'code', line
+            continue
+        if comment:
+            kind[i] = 'comment'
+            end = line.find('-->')
+            if end < 0:
+                continue
+            comment = False
+            line = line[end + 3:]
+            if not line.strip():
+                continue
+        opened = fence_open(line, in_list)
+        if opened:
+            fence, kind[i] = opened, 'fence'
+            in_list = in_list_after(line, in_list, prev_blank)
+            prev_blank = False
+            continue
+        if line.strip():
+            in_list = in_list_after(line, in_list, prev_blank)
+            prev_blank = False
+        else:
+            prev_blank = True
+        text = line
+        while True:
+            s = comment_open(text)
+            if s < 0:
+                break
+            e = text.find('-->', s + 4)
+            if e < 0:
+                text, comment = text[:s], True
+                break
+            text = text[:s] + text[e + 3:]
+        if text != line and not text.strip():
+            kind[i] = 'comment'
+        else:
+            kind[i], vis[i] = 'text', text
+    heads, para, para_ok = [], None, False
+    for i in range(start, n):
+        if kind[i] in ('fence', 'code', 'comment'):
             para = None
-        elif type(para) is int and SETEXT.match(line):
-            title = " ".join(x.strip() for x in lines[para:i])
-            out.append((para, 1 if "=" in line else 2, title, i + 1))
+            continue
+        if kind[i] != 'text':
+            continue
+        text = vis[i]
+        if not text.strip():
             para = None
-        elif not line.strip() or BREAK.match(line):
+            continue
+        # a block starts only where the original line itself starts it:
+        # removing a comment never makes a heading or an underline
+        h = HEADING.match(text) if HEADING.match(lines[i]) else None
+        if h:
+            title = re.sub(r'(^|[ \t]+)#+[ \t]*$', '', h.group(2) or '').strip()
+            heads.append((i, len(h.group(1)), title, i))
+            kind[i] = 'head'
             para = None
-        elif OTHER_BLOCK.match(line):
-            para = False
-        elif para is None and in_list and line.startswith(" "):
-            para = False
-        elif para is None and not line.startswith(("    ", "\t")):
+            continue
+        # a setext title is never text left by removing a comment
+        if (para is not None and para_ok and SETEXT.match(text)
+                and SETEXT.match(lines[i])
+                and all(vis[j] == lines[j] for j in range(para, i)
+                        if kind[j] == 'text')):
+            title = ' '.join(vis[j].strip() for j in range(para, i)
+                             if kind[j] == 'text')
+            level = 1 if text.strip()[0] == '=' else 2
+            heads.append((para, level, title, i))
+            for j in range(para, i + 1):
+                if kind[j] == 'text':
+                    kind[j] = 'head'
+            para = None
+            continue
+        if THEMATIC.match(text):
+            para = None
+            continue
+        listed = LIST_START.match(text)
+        interrupts = listed and re.match(r' *([-*+]|1[.)])', text)
+        if para is None or interrupts:
+            # a list line interrupts a paragraph; an indented line outside a
+            # paragraph is code and starts none
+            if (para is None and not listed
+                    and indent_cols(lines[i]) >= 4):
+                continue
             para = i
-    return out
+            para_ok = not (listed or text.startswith('>'))
+    return kind, vis, heads
 
 
-def find_sections(content, heading):
-    """The text under each second-level heading of that title, up to the next
+def headings(lines, start=0):
+    """(first line, level, title, line after) of each heading from `start`
+    on, outside fences and comments, written with hashes or underlined."""
+    return [(first, level, title, last + 1)
+            for first, level, title, last in scan(lines, start)[2]]
+
+
+def body_start(lines):
+    """The index of the first line after a closed frontmatter block, else 0."""
+    if lines[0].rstrip() == "---":
+        for end in range(1, len(lines)):
+            if lines[end].rstrip() == "---":
+                return end + 1
+    return 0
+
+
+# the line of hyphens under the first row of a table
+TABLE_RULE = re.compile(r"^(?=.*\|)(?=.*-)[ \t|:-]+$")
+
+
+def ends_section(lines, head):
+    """False for a heading that the scanner makes of lines Markdown does not
+    underline: a table, or the further text of a list item. Such a heading
+    ends no section, so the lines under it stay read."""
+    first, _, _, after = head
+    if after - first == 1:
+        return True
+    if any(TABLE_RULE.match(line) for line in lines[first:after - 1]):
+        return False
+    if not lines[first].startswith('  '):
+        return True
+    above = next((line for line in reversed(lines[:first])
+                  if line.strip() and not line.startswith(' ')), '')
+    return not LIST_START.match(above)
+
+
+def boundaries(lines):
+    """The headings that begin and end the sections of a document."""
+    return [h for h in headings(lines, body_start(lines))
+            if h[1] <= 2 and ends_section(lines, h)]
+
+
+def section_lines(content, heading):
+    """The lines under each second-level heading of that title, up to the next
     first- or second-level heading or EOF."""
     lines = content.split("\n")
-    heads = [h for h in headings(lines) if h[1] <= 2]
+    heads = boundaries(lines)
     ends = [h[0] for h in heads[1:]] + [len(lines)]
-    return ["\n".join(lines[after:end]).strip()
+    return [lines[after:end]
             for (_, level, title, after), end in zip(heads, ends)
             if level == 2 and title == heading]
 
 
+def find_sections(content, heading):
+    """The text of each section of that title."""
+    return ["\n".join(lines).strip() for lines in section_lines(content, heading)]
+
+
 def hyphen_end(content, heading):
     """The text above the hyphens, when the section ends at a heading
-    underlined with hyphens: its author may have meant a horizontal rule, and
-    then the section is longer than it reads. None otherwise, and when the
-    requested heading is underlined itself."""
-    heads = [h for h in headings(content.split("\n")) if h[1] <= 2]
+    underlined with three or more hyphens: its author may have meant a
+    horizontal rule, and then the section is longer than it reads. None
+    otherwise, and when the requested heading is underlined itself."""
+    lines = content.split("\n")
+    heads = boundaries(lines)
     for (first, level, title, after), following in zip(heads, heads[1:]):
         if level == 2 and title == heading:
             start, end_level, above, end = following
             # an underlined heading takes at least two lines
-            underlined = end - start > 1
+            underlined = end - start > 1 and len(lines[end - 1].strip()) >= 3
             return above if after - first == 1 and underlined and end_level == 2 else None
     return None
 
@@ -239,26 +434,46 @@ def extract_section(content, heading):
     return found[0] if found else None
 
 
-LIST_ITEM = re.compile(r"\s*(?:[-*+]|\d+[.)])(?:[ \t]+(.*))?$")
+# marker indent, marker, the space after it, the item's text
+LIST_ITEM = re.compile(r"( *)([-*+]|\d{1,9}[.)])(?:([ \t]+)(\S.*?)?)?[ \t]*$")
+# at any indent, unlike THEMATIC
+BREAK = re.compile(r"\s*([-*_])([ \t]*\1){2,}[ \t]*$")
+
+
+def opens_other_block(text):
+    """Whether a line, or the text of an item at any depth of markers, is a
+    thematic break, a heading, a fence or indented code."""
+    while text:
+        if BREAK.match(text) or HEADING.match(text) or fence_open(text):
+            return True
+        m = LIST_ITEM.match(text)
+        if not m:
+            return False
+        if m.group(4) and len(m.group(3)) > 4:
+            return True
+        text = m.group(4)
+    return False
 
 
 def extract_list_items(content, heading):
     """Markdown list items under a ## heading.  Returns (items, None), or
-    (None, line) for the first nonblank line that is no list item.  Both are
-    None when the heading is absent."""
-    section = extract_section(content, heading)
-    if section is None:
+    (None, line) for the first nonblank line that is no plain list item.  Both
+    are None when the heading is absent."""
+    found = section_lines(content, heading)
+    if not found:
         return None, None
     items = []
-    for line in section.split("\n"):
+    column = 0  # where the text of the item above starts; 0 before the first
+    for line in found[0]:
         if not line.strip():
             continue
-        m = LIST_ITEM.match(line)
-        # a break looks like an item; a fence or a heading may sit inside one
-        if not m or BREAK.match(line) or FENCE.match(line.lstrip()) or ATX.match(m.group(1) or ""):
+        m = LIST_ITEM.match(line.expandtabs(4))
+        # further in than three columns past the item above, it is code
+        if not m or len(m.group(1)) > column + 3 or opens_other_block(line.lstrip()):
             return None, line.strip()
-        if m.group(1) and m.group(1).strip():
-            items.append(m.group(1).strip())
+        column = len(m.group(1)) + len(m.group(2)) + len(m.group(3) or " ")
+        if m.group(4):
+            items.append(m.group(4).strip())
     return items, None
 
 
@@ -429,16 +644,30 @@ def main():
     except FileExistsError:
         sys.exit(f"ERROR {lock} exists: another run is applying. If no run is active, "
                  "remove the file by hand.")
+    created = identity(lock)
     try:
         run(args, foundation_path, direction_path, world_path)
     finally:
-        os.remove(lock)
+        if identity(lock) == created:
+            os.remove(lock)
+        else:
+            print(f"NOTE {lock} is no longer the lock this run created; "
+                  "anything now at that name is left in place.", file=sys.stderr)
+
+
+def identity(path):
+    """What tells one file at a path from another; None when it cannot be read."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino, st.st_mtime_ns
 
 
 def run(args, foundation_path, direction_path, world_path):
     """Compare the sources with the world file and apply the chosen fields."""
     # read sources
-    with open(foundation_path, encoding="utf-8") as f:
+    with open(foundation_path, encoding="utf-8-sig") as f:
         foundation = f.read()
 
     direction = None
