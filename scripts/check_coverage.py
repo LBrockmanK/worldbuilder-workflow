@@ -22,8 +22,9 @@ reference sheets and the cards.
 
 Report lines start with FAIL, FLAGGED or PENDING. FAIL lines make the exit
 code 1. A sheet whose frontmatter cannot be read fails and supplies no fact;
-in `export` mode, while one is unread, an owner is not judged, and while a
-character sheet is unread, a name without a sheet is not reported.
+in `export` mode, while one is unread, no owner is read or judged, and while a
+character sheet is unread, a name without a sheet is not reported. Two
+character notes of one cast member fail.
 FLAGGED lists ledger rows for claims left unwritten for want of a
 source; PENDING lists each owner's name in a sprite set description that can
 be read in two ways, for the human to confirm. Neither fails. Standard
@@ -80,8 +81,12 @@ class UniqueKeyLoader(yaml.SafeLoader):
         if node not in self.checked:
             self.checked.add(node)
             keys = set()
+            merged = False
             for key_node, _ in node.value:
                 if key_node.tag == 'tag:yaml.org,2002:merge':
+                    if merged:
+                        raise RepeatedKey('<<')
+                    merged = True
                     continue
                 key = self.construct_object(key_node, deep=True)
                 try:
@@ -122,11 +127,61 @@ def split_front_matter(text):
     except RepeatedKey as error:
         return {}, body, ('the frontmatter is not valid YAML: the key '
                           f'"{error.args[0]}" stands twice')
-    except (yaml.YAMLError, ValueError):  # ValueError: an impossible date
+    except Exception:  # building a value raises many kinds, not only YAMLError
         return {}, body, 'the frontmatter is not valid YAML'
     if not isinstance(front, dict):
         return {}, body, 'the frontmatter is not a list of properties'
     return front, body, None
+
+
+ATX = re.compile(r' {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$')
+SETEXT = re.compile(r' {0,3}(=+|-+)[ \t]*$')
+BREAK = re.compile(r' {0,3}([-*_])([ \t]*\1){2,}[ \t]*$')
+# a list item, a quote, a table row or a comment: no paragraph to underline
+OTHER_BLOCK = re.compile(r' {0,3}([-*+]([ \t]|$)|\d{1,9}[.)]([ \t]|$)|>|\||<!--)')
+LIST_MARK = re.compile(r' {0,3}([-*+]|\d{1,9}[.)])([ \t]|$)')
+FENCE = re.compile(r' {0,3}((?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}(?!.*`)|~{3,})')
+FENCE_END = re.compile(r'( *)(`{3,}|~{3,})[ \t]*$')
+
+
+def headings(lines):
+    """(first line, level, title, line after) of each heading outside fenced
+    blocks, written with hashes or underlined."""
+    out, fence = [], None
+    para = None  # None: no open block; False: a block no line can underline
+    in_list = False  # an indented line under a list item belongs to the item
+    for i, line in enumerate(lines):
+        if fence:
+            end = FENCE_END.match(line)
+            if (end and end.group(2).startswith(fence[0])
+                    and len(end.group(1)) <= fence[1]):
+                fence = None
+            continue
+        opening, atx = FENCE.match(line), ATX.match(line)
+        if LIST_MARK.match(line):
+            in_list = True
+        elif line.strip() and not line.startswith(' '):
+            in_list = False
+        if opening:  # a fence in a list item may close further in
+            widest = opening.start(2) + 3 if opening.group(1) else 3
+            fence, para = (opening.group(2), widest), None
+        elif atx:
+            title = re.sub(r'(^|[ \t]+)#+$', '', atx.group(2) or '').strip()
+            out.append((i, len(atx.group(1)), title, i + 1))
+            para = None
+        elif type(para) is int and SETEXT.match(line):
+            title = ' '.join(l.strip() for l in lines[para:i])
+            out.append((para, 1 if '=' in line else 2, title, i + 1))
+            para = None
+        elif not line.strip() or BREAK.match(line):
+            para = None
+        elif OTHER_BLOCK.match(line):
+            para = False
+        elif para is None and in_list and line.startswith(' '):
+            para = False
+        elif para is None and not line.startswith(('    ', '\t')):
+            para = i
+    return out
 
 
 def sections(lines, level, repeated=None):
@@ -135,20 +190,15 @@ def sections(lines, level, repeated=None):
     twice is added to `repeated`, when that list is given."""
     if isinstance(lines, str):
         lines = lines.split('\n')
-    out, title, buf = {}, None, []
-    for line in lines:
-        m = re.match(r'(#+) (.*)', line)
-        if m and len(m.group(1)) <= level:
-            if title is not None:
-                out[title] = buf
-            title = m.group(2).strip() if len(m.group(1)) == level else None
-            if repeated is not None and title in out:
-                repeated.append(title)
-            buf = []
-        elif title is not None:
-            buf.append(line)
-    if title is not None:
-        out[title] = buf
+    out = {}
+    heads = [h for h in headings(lines) if h[1] <= level]
+    ends = [h[0] for h in heads[1:]] + [len(lines)]
+    for (_, depth, title, after), end in zip(heads, ends):
+        if depth != level:
+            continue
+        if repeated is not None and title in out:
+            repeated.append(title)
+        out[title] = lines[after:end]
     return out
 
 
@@ -265,7 +315,8 @@ class SheetFile:
         front, body, self.problem = split_front_matter(read(path))
         twice = []
         top = sections(body, 2, twice)
-        self.repeated = [f'## {t}' for t in twice if t in SHEET_SECTIONS]
+        self.repeated = [f'## {t}' for t in twice
+                         if t in SHEET_SECTIONS and not self.problem]
         self.name = None if self.is_world else re.sub(r'^\d+ ', '', stem)
         self.aliases = [] if self.is_world else name_list(front.get('aliases'))
         self.occupations = [r['Occupation'] for r in table_rows(
@@ -350,9 +401,10 @@ class Report:
 
 
 def load_world(root):
-    """Return (notes, sheets, problems, unread). `problems` are the files
-    and headings that cannot be read; `unread` are the keys of the notes
-    whose frontmatter cannot be read."""
+    """Return (notes, sheets, problems, unread). `notes` maps a cast member to
+    every character note that resolves to it; `problems` are the files and
+    headings that cannot be read, and each member with two notes; `unread` are
+    the keys of the notes whose frontmatter cannot be read."""
     problems, unread = [], set()
     folder = os.path.join(root, *SHEETS_DIR.split('/'))
     sheets = Sheets(folder) if os.path.isdir(folder) else None
@@ -379,7 +431,12 @@ def load_world(root):
                                  'the ledger of this note is not checked until '
                                  'the two sections are merged'
                                  for h in note.repeated]
-                    notes[key] = note
+                    notes.setdefault(key, []).append(note)
+    for same in notes.values():
+        if len(same) > 1:
+            files = ' and '.join(f'notes/{n.name}.md' for n in same)
+            problems.append(f'{files} are character notes of one cast member; '
+                            'keep one')
     return notes, sheets, problems, unread
 
 
@@ -502,8 +559,9 @@ def check_world(root):
     notes, sheets, problems, _ = load_world(root)
     for problem in problems:
         report.fail(problem)
-    for note in notes.values():
-        check_ledger(root, note, report)
+    for same in notes.values():
+        for note in same:
+            check_ledger(root, note, report)
     if sheets is None:
         missing_sheets(report)
     else:
@@ -610,15 +668,17 @@ def check_export(root, world_json):
     for char in data.get('characters', []):
         name = full_name(char)
         member = sheets.key(name)
-        note = notes.get(member)
-        if note is None:
+        same = notes.get(member)
+        if same is None:
             if member in unread:  # already reported
                 continue
             if unread_cast and member not in sheets.members:
                 continue
             report.fail(f'{name}: exported character has no character note')
             continue
-        if normalize(char.get('appearance') or '') != note.preamble:
+        # with two notes, already reported, no one preamble is the right one
+        if (len(same) == 1
+                and normalize(char.get('appearance') or '') != same[0].preamble):
             report.fail(f'{name}: appearance differs from the note\'s '
                         'Body preamble')
         if member not in sheets.members:
@@ -643,7 +703,8 @@ def check_export(root, world_json):
         known = (set(sheets.names)
                  | {r.get(k, '').casefold() for r in sheets.connections()
                     for k in ('From', 'To')})
-        for sset in char.get('spriteSets', []):
+        # an unread sheet may hold an owner or the whole of a name
+        for sset in [] if unread_sheets else char.get('spriteSets', []):
             for owner, left_out, other in named_owners(
                     sset.get('description', ''), name, known):
                 where = (f'{name}: sprite set "{sset.get("name", "")}": '
@@ -657,7 +718,7 @@ def check_export(root, world_json):
                     report.pending.append(
                         f'{where}, and {other} is a known name too; confirm '
                         f'that "{owner.split()[0]}" is part of the name')
-                if not unread_sheets and not any(
+                if not any(
                         owner.casefold() == a
                         or a.startswith(owner.casefold() + ' ')
                         for a in allowed):

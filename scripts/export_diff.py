@@ -25,8 +25,14 @@ and prints the folder and world file it pairs.
 An empty source (a section with nothing under its heading, a direction
 document with no text) would clear the field.  Only --apply <field> does that.
 A list section is compared only when each nonblank line is a list item (-, *,
-+, or a number with . or )); otherwise the run says that it is not compared.
-A world file holding a number that a rewrite would change is refused.
++, or a number with . or )) and none is a thematic break, a fence or a heading;
+otherwise the run says that it is not compared.  A section ends at the next
+first- or second-level heading.  A heading that stands twice is not compared.
+A line of hyphens directly under text makes that text a heading, where a
+horizontal rule may have been meant: a section that ends at one is not
+compared, unless its own heading is written that way.
+A world file holding a number that a rewrite would change, or text that cannot
+be written as UTF-8, is refused.
 
 A run that applies takes world.json.apply-lock, which keeps two runs of this
 script apart.  A lock left by a killed run is removed by hand.  Just before
@@ -45,7 +51,7 @@ import re
 import sys
 import tempfile
 import textwrap
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 # -- field map (source document -> world.json) -------------------------
 
@@ -91,7 +97,11 @@ def unique_keys(pairs):
 def exact_float(text):
     """JSON number hook: refuse a number that writing it back would change."""
     value = float(text)
-    if math.isinf(value) or Decimal(text) != Decimal(repr(value)):
+    try:
+        same = not math.isinf(value) and Decimal(text) == Decimal(repr(value))
+    except InvalidOperation:  # an exponent beyond what Decimal holds
+        same = False
+    if not same:
         raise WorldError(f"the number {text} would change when written back")
     return value
 
@@ -121,7 +131,10 @@ def save_world(world_path, world, eol, trailing, loaded=None):
     text = json.dumps(world, indent=2, ensure_ascii=False)
     if trailing:
         text += "\n"
-    data = text.replace("\n", eol).encode("utf-8")
+    try:
+        data = text.replace("\n", eol).encode("utf-8")
+    except UnicodeEncodeError as error:  # a lone surrogate
+        raise WorldError(f"it holds text that cannot be written as UTF-8 ({error.reason})")
     # a unique temp file created exclusively by this call; only it is removed
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(world_path)),
                                prefix="world.json.", suffix=".tmp")
@@ -144,29 +157,86 @@ def save_world(world_path, world, eol, trailing, loaded=None):
         raise
 
 
-def extract_section(content, heading):
-    """Text between a ## heading and the next ## heading or EOF.  None when the
-    heading is absent, empty text when nothing stands under it."""
-    wanted = re.compile(rf" {{0,3}}##[ \t]+{re.escape(heading)}(?:[ \t]+#+)?[ \t]*$")
-    fence, found = None, None
-    for line in content.split("\n"):
+ATX = re.compile(r" {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
+SETEXT = re.compile(r" {0,3}(=+|-+)[ \t]*$")
+BREAK = re.compile(r"\s*([-*_])([ \t]*\1){2,}[ \t]*$")
+# a list item, a quote, a table row or a comment: no paragraph to underline
+OTHER_BLOCK = re.compile(r" {0,3}([-*+]([ \t]|$)|\d{1,9}[.)]([ \t]|$)|>|\||<!--)")
+LIST_MARK = re.compile(r" {0,3}([-*+]|\d{1,9}[.)])([ \t]|$)")
+FENCE = re.compile(r" {0,3}((?:[-*+]|\d{1,9}[.)])[ \t]+)?(`{3,}(?!.*`)|~{3,})")
+FENCE_END = re.compile(r"( *)(`{3,}|~{3,})[ \t]*$")
+
+
+def headings(lines):
+    """(first line, level, title, line after) of each heading outside fenced
+    blocks, written with hashes or underlined."""
+    out, fence = [], None
+    para = None  # None: no open block; False: a block no line can underline
+    in_list = False  # an indented line under a list item belongs to the item
+    for i, line in enumerate(lines):
         if fence:
-            # closed by the same mark, at least as long, with nothing after it
-            closing = re.match(r" {0,3}(`{3,}|~{3,})[ \t]*$", line)
-            if closing and closing.group(1).startswith(fence):
+            end = FENCE_END.match(line)
+            if end and end.group(2).startswith(fence[0]) and len(end.group(1)) <= fence[1]:
                 fence = None
-        else:
-            if found is not None and re.match(r" {0,3}##[ \t]", line):
-                break
-            opening = re.match(r" {0,3}(`{3,}(?!.*`)|~{3,})", line)
-            if opening:
-                fence = opening.group(1)
-            elif found is None and wanted.match(line):
-                found = []
-                continue
-        if found is not None:
-            found.append(line)
-    return None if found is None else "\n".join(found).strip()
+            continue
+        opening, atx = FENCE.match(line), ATX.match(line)
+        if LIST_MARK.match(line):
+            in_list = True
+        elif line.strip() and not line.startswith(" "):
+            in_list = False
+        if opening:  # a fence in a list item may close further in
+            widest = opening.start(2) + 3 if opening.group(1) else 3
+            fence, para = (opening.group(2), widest), None
+        elif atx:
+            title = re.sub(r"(^|[ \t]+)#+$", "", atx.group(2) or "").strip()
+            out.append((i, len(atx.group(1)), title, i + 1))
+            para = None
+        elif type(para) is int and SETEXT.match(line):
+            title = " ".join(x.strip() for x in lines[para:i])
+            out.append((para, 1 if "=" in line else 2, title, i + 1))
+            para = None
+        elif not line.strip() or BREAK.match(line):
+            para = None
+        elif OTHER_BLOCK.match(line):
+            para = False
+        elif para is None and in_list and line.startswith(" "):
+            para = False
+        elif para is None and not line.startswith(("    ", "\t")):
+            para = i
+    return out
+
+
+def find_sections(content, heading):
+    """The text under each second-level heading of that title, up to the next
+    first- or second-level heading or EOF."""
+    lines = content.split("\n")
+    heads = [h for h in headings(lines) if h[1] <= 2]
+    ends = [h[0] for h in heads[1:]] + [len(lines)]
+    return ["\n".join(lines[after:end]).strip()
+            for (_, level, title, after), end in zip(heads, ends)
+            if level == 2 and title == heading]
+
+
+def hyphen_end(content, heading):
+    """The text above the hyphens, when the section ends at a heading
+    underlined with hyphens: its author may have meant a horizontal rule, and
+    then the section is longer than it reads. None otherwise, and when the
+    requested heading is underlined itself."""
+    heads = [h for h in headings(content.split("\n")) if h[1] <= 2]
+    for (first, level, title, after), following in zip(heads, heads[1:]):
+        if level == 2 and title == heading:
+            start, end_level, above, end = following
+            # an underlined heading takes at least two lines
+            underlined = end - start > 1
+            return above if after - first == 1 and underlined and end_level == 2 else None
+    return None
+
+
+def extract_section(content, heading):
+    """None when the heading is absent, empty text when nothing stands under it.
+    A heading that stands twice is the caller's to refuse."""
+    found = find_sections(content, heading)
+    return found[0] if found else None
 
 
 LIST_ITEM = re.compile(r"\s*(?:[-*+]|\d+[.)])(?:[ \t]+(.*))?$")
@@ -184,7 +254,8 @@ def extract_list_items(content, heading):
         if not line.strip():
             continue
         m = LIST_ITEM.match(line)
-        if not m:
+        # a break looks like an item; a fence or a heading may sit inside one
+        if not m or BREAK.match(line) or FENCE.match(line.lstrip()) or ATX.match(m.group(1) or ""):
             return None, line.strip()
         if m.group(1) and m.group(1).strip():
             items.append(m.group(1).strip())
@@ -273,12 +344,13 @@ def direction_candidate(content):
         del lines[0]
     if not lines:
         return ""
-    heading = re.match(r" {0,3}#(?:[ \t]+|$)", lines[0])
-    if heading:
-        if not any(line.strip() for line in lines[1:]):
+    first = next((h for h in headings(lines) if h[:2] == (0, 1)), None)
+    if first:
+        _, _, text, after = first
+        if not any(line.strip() for line in lines[after:]):
             return ""
-        if title is not None and lines[0][heading.end():].strip() == title:
-            del lines[0]
+        if title is not None and text == title:
+            del lines[:after]
             while lines and not lines[0].strip():
                 del lines[0]
     return "\n".join(lines).rstrip()
@@ -325,6 +397,10 @@ def main():
         help="apply every differing field except one that the source would clear",
     )
     args = parser.parse_args()
+    # authored text may hold characters the output's code page lacks
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
 
     root = args.project_root
 
@@ -376,13 +452,23 @@ def run(args, foundation_path, direction_path, world_path):
 
     # build candidates from source documents
     candidates = {}
+    not_compared = {}
+    for heading, field in FOUNDATION_TEXT_FIELDS + FOUNDATION_LIST_FIELDS:
+        above = hyphen_end(foundation, heading)
+        if len(find_sections(foundation, heading)) > 1:
+            not_compared[field] = (f'{field} is not compared: the section "{heading}" '
+                                   "stands twice")
+        elif above is not None:
+            not_compared[field] = (f'{field} is not compared: the section "{heading}" '
+                                   f"ends at a line of hyphens that makes a heading of: {above!r}")
     for heading, field in FOUNDATION_TEXT_FIELDS:
         val = extract_section(foundation, heading)
-        if val is not None:
+        if val is not None and field not in not_compared:
             candidates[field] = val
 
-    not_compared = {}
     for heading, field in FOUNDATION_LIST_FIELDS:
+        if field in not_compared:
+            continue
         val, bad = extract_list_items(foundation, heading)
         if bad is not None:
             not_compared[field] = (f'{field} is not compared: the section "{heading}" '

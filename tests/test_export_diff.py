@@ -667,5 +667,134 @@ class ApplyAllWordingTests(_Project):
         self.assertIn('except one that the source would clear', help_text)
 
 
+class SectionBoundaryTests(_Project):
+
+    def setUp(self):
+        super().setUp()
+        self.world({'settingSummary': 'old'})
+
+    def test_any_first_or_second_level_heading_ends_the_section(self):
+        for after in ('# Appendix\n\nA.', '##\n\nA.', '#\n\nA.', 'Appendix\n===\n\nA.', 'Appendix\n---\n\nA.'):
+            with self.subTest(after=after):
+                self.write(self.foundation, f'## Setting Summary\n\n{after}\n')
+                before = self.read()
+                self.ok('--apply-all')
+                self.assertEqual(self.read(), before)
+
+    def test_control_a_thematic_break_stays_in_a_text_section(self):
+        self.write(self.foundation, '## Setting Summary\n\nOne.\n\n---\n\nTwo.\n')
+        self.ok('--apply', 'settingSummary')
+        self.assertEqual(self.value()['settingSummary'], 'One.\n\n---\n\nTwo.')
+
+    def test_control_a_rule_under_list_quote_or_table_text_underlines_nothing(self):
+        for body in ('- item\n\n  more\n---', '- item\nlazy\n---', '> quote\n---', '| a |\n|---|\n---'):
+            with self.subTest(body=body):
+                self.world({'settingSummary': 'old'})
+                self.write(self.foundation, f'## Setting Summary\n\n{body}\n\nEnd.\n')
+                self.ok('--apply', 'settingSummary')
+                self.assertEqual(self.value()['settingSummary'], f'{body}\n\nEnd.')
+
+    def test_a_section_that_reaches_a_hyphen_underlined_heading_is_not_compared(self):
+        for heading, field, old, body, above in (
+                ('Setting Summary', 'settingSummary', 'old', 'One.\n\nLast paragraph.\n---', 'Last paragraph.'),
+                ('Setting Summary', 'settingSummary', 'old', 'Only paragraph.\n---\n\nAfter.', 'Only paragraph.'),
+                ('Inspirations', 'inspirations', ['old'], '- One\n\nLast words\n---\n\n- Two', 'Last words')):
+            with self.subTest(body=body):
+                self.write(self.foundation, f'## {heading}\n\n{body}\n')
+                self.world({field: old})
+                before = self.read()
+                out = self.ok('--apply-all')
+                [line] = [x for x in out.splitlines() if 'not compared' in x and field in x
+                          and 'No differences' not in x]
+                self.assertIn(f'"{heading}"', line)
+                self.assertIn(repr(above), line)
+                self.assertEqual(self.read(), before)
+                self.ok('--apply', field)
+                self.assertEqual(self.read(), before)
+
+    def test_control_an_underlined_requested_heading_keeps_its_section(self):
+        self.write(self.foundation, 'Setting Summary\n---\n\nText.\n\nCommunity\n---\n\nBlurb.\n')
+        self.ok('--apply', 'settingSummary')
+        self.assertEqual(self.value()['settingSummary'], 'Text.')
+
+    def test_control_an_equals_underlined_heading_still_ends_the_section(self):
+        self.write(self.foundation, '## Setting Summary\n\nText.\n\nAppendix\n===\n\nA.\n')
+        self.ok('--apply', 'settingSummary')
+        self.assertEqual(self.value()['settingSummary'], 'Text.')
+
+    def test_a_section_that_stands_twice_is_not_compared(self):
+        for heading, field, old in (('Setting Summary', 'settingSummary', 'old'),
+                                    ('Inspirations', 'inspirations', ['old'])):
+            for second in (f'## {heading}', f'## {heading} ##', f'{heading}\n---'):
+                with self.subTest(second=second):
+                    self.write(self.foundation, f'## {heading}\n\n- One\n\n{second}\n\n- Two\n')
+                    self.world({field: old})
+                    before = self.read()
+                    out = self.ok('--apply-all')
+                    line = [x for x in out.splitlines() if 'not compared' in x and heading in x]
+                    self.assertEqual(len(line), 1, out)
+                    self.assertIn(field, line[0])
+                    self.ok('--apply', field)
+                    self.assertEqual(self.read(), before)
+
+    def test_a_list_section_with_a_break_fence_or_heading_is_not_compared(self):
+        for middle in ('* * *', '- - -', '___', '  ***', '```\n- x\n```', '- ```\n- x\n- ```',
+                       '### Part', '- ## Part'):
+            with self.subTest(middle=middle):
+                self.write(self.foundation, f'## Inspirations\n\n- One\n{middle}\n- Two\n')
+                self.world({'inspirations': ['old']})
+                before = self.read()
+                out = self.ok('--apply-all')
+                self.assertIn('inspirations is not compared', out)
+                self.assertEqual(self.read(), before)
+
+
+class SetextDirectionTests(_Project):
+
+    def apply_direction(self, text):
+        self.write(self.direction, text)
+        self.world({'arcManagerGuidance': 'By hand.', 'settingSummary': 'A new summary of the world.',
+                    'communityDescription': 'A new community blurb.'})
+        self.ok('--apply-all')
+        return self.value()['arcManagerGuidance']
+
+    def test_one_first_level_setext_heading_is_no_text(self):
+        for text in ('Direction\n===\n', ' Direction\n =\n\n', '# Direction #\n'):
+            with self.subTest(text=text):
+                self.assertEqual(self.apply_direction(text), 'By hand.')
+
+    def test_a_setext_title_line_is_left_out(self):
+        for head in ('Direction\n===', '# Direction #'):
+            with self.subTest(head=head):
+                self.assertEqual(self.apply_direction(f'---\ntitle: Direction\n---\n{head}\n\nGo.\n'), 'Go.')
+
+    def test_control_a_second_level_heading_is_text(self):
+        self.assertEqual(self.apply_direction('Direction\n---\n'), 'Direction\n---')
+
+
+class UnwritableWorldTests(_Project):
+
+    def test_a_number_decimal_refuses_is_refused(self):
+        self.write(self.world_path, '{"communityDescription": "Old.", "n": 1e-999999999999999999999999}')
+        r = self.refused(['1e-999999999999999999999999'], '--apply', 'communityDescription')
+        self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)
+
+    def test_text_that_cannot_be_written_is_refused(self):
+        self.write(self.world_path, '{"communityDescription": "Old.", "n": "\\ud800"}')
+        r = self.refused(['nothing was written'], '--apply', 'communityDescription')
+        self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)
+        self.assertEqual(os.listdir(self.exports), ['world.json'])
+
+
+class CodePageOutputTests(_Project):
+
+    def test_authored_text_outside_the_code_page_prints(self):
+        self.write(self.foundation, '# F\n\n## Community\n\nA \u2192 B \u6751.\n')
+        r = subprocess.run([sys.executable, SCRIPT, self.root, '--apply', 'communityDescription'],
+                           capture_output=True, env=dict(os.environ, PYTHONIOENCODING='cp1252'))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.value()['communityDescription'], 'A \u2192 B \u6751.')
+
+
 if __name__ == '__main__':
     unittest.main()

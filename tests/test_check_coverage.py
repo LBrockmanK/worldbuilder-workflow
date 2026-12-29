@@ -964,6 +964,60 @@ class UnreadSheetTests(CheckerCase):
                             for l in self.fails(result)), result.stdout)
 
 
+class MarkdownFormTests(CheckerCase):
+    def test_a_repeated_merge_key_fails(self):
+        self.put('notes/Alice.md', alice_note().replace(
+            'type: character', '<<: {type: character}\n<<: {type: event}'))
+        result = self.world()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('"<<" stands twice', self.fails(result)[0])
+
+    def test_every_spelling_of_a_heading_is_the_same_heading(self):
+        for again in ('## Soul ##', '##  Soul', '##\tSoul', '  ## Soul  ', 'Soul\n---'):
+            with self.subTest(again=again):
+                self.put('notes/Alice.md', alice_note() + f'\n{again}\n\n- Other.\n')
+                result = self.world()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertTrue(any('"## Soul" stands twice' in l for l in self.fails(result)),
+                                result.stdout)
+
+    def test_control_a_heading_in_a_fenced_block_is_text(self):
+        for block in ('```\n## Soul\n```', '~~~~md\n## Soul\n~~~~', '- ```\n  ## Soul\n  ```'):
+            with self.subTest(block=block):
+                self.put('notes/Alice.md', alice_note() + f'\n## Extra\n\n{block}\n')
+                result = self.world()
+                self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_two_notes_of_one_cast_member_fail_in_both_modes(self):
+        self.put('reference/sheets/1001 Alice.md',
+                 ALICE_SHEET.replace('title: Alice\n', 'title: Alice\naliases: [Al]\n'))
+        self.put('notes/Al.md', alice_note(ledger=''))
+        for result in (self.world(), self.export([])):
+            lines = [l for l in self.fails(result) if 'notes/Al.md' in l and 'notes/Alice.md' in l]
+            self.assertEqual(len(lines), 1, result.stdout)
+        self.assertIn('Al: Soul 1 has no ledger row', self.world().stdout)
+
+    def test_a_value_that_cannot_be_constructed_fails(self):
+        for value in ('!!bool xyz', '!!timestamp no', '!!int ""', '!!float ""', '!!int x'):
+            with self.subTest(value=value):
+                self.put('notes/Alice.md', alice_note().replace(
+                    'type: character', f'type: character\nbad: {value}'))
+                result = self.world()
+                self.assertNotIn('Traceback', result.stderr)
+                self.assertEqual(len(self.fails(result)), 1, result.stdout)
+                self.assertIn('not valid YAML', self.fails(result)[0])
+
+    def test_an_unread_sheet_gives_one_line_and_no_owner_reading(self):
+        self.put('reference/sheets/1002 Bob.md', BOB_SHEET.replace(
+            'type: reference', 'type: reference\nbad: [', 1) + '\n## Connections\n')
+        self.put('reference/sheets/Little.md', char_sheet('Little'))
+        self.put('notes/Rex.md', bob_note().replace('title: Bob', 'title: Rex'))
+        result = self.export([{'name': 'Rex', 'spriteSets': [
+            {'name': 's', 'description': "Little Rose's dog."}]}])
+        self.assertEqual(len(self.fails(result)), 1, result.stdout)
+        self.assertNotIn('PENDING', result.stdout)
+
+
 class SemicolonPreambleTests(CheckerCase):
     PREAMBLE = 'Red hair; long. Green eyes.'
 
