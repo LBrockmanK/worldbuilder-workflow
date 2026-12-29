@@ -41,6 +41,13 @@ PY = 'python "<worldbuilder>/scripts/'
 ISOLATED = 'python -I "<worldbuilder>/scripts/'
 UTF8 = 'python -X utf8 "<worldbuilder>/scripts/'
 
+# The three writing commands of setup steps 4 to 6; each also stands with `--check`.
+INSTALL = PY + 'install_chrome.py" --project-root "<project>" --name "<Name>" --scraibe "<scraibe>"'
+DOCS = PY + 'create_project_docs.py" --project-root "<project>" --name "<Name>"'
+TEMPLATES_RUN = (PY + 'generate_templates.py" --out "<project>" '
+                 '--dir "notes/=character,location,faction,event,concept,story" '
+                 '--dir "project/=foundation,plan,direction" --dir "reference/=reference" --obsidian')
+
 # Every command that names a script of the plugin, as its document writes it.
 COMMANDS = [
     (STEP, UTF8 + 'check_notes.py" --world-root <world root> [--type <type>] [--waive <check>]... NOTE...'),
@@ -73,10 +80,12 @@ COMMANDS = [
     (RELEASE, PY + 'world_release.py" readme --world <world>'),
     (RELEASE, PY + 'world_release.py" pictures --world <world>'),
     (SETUP, PY + 'check_enablement.py" --session-root "<session-root>" scraibe worldbuilder-workflow'),
-    (SETUP, 'python <worldbuilder>/scripts/create_project_docs.py --project-root . --name "<Name>"'),
-    (SETUP, 'python <worldbuilder>/scripts/generate_templates.py --out . '
-            '--dir "notes/=character,location,faction,event,concept,story" '
-            '--dir "project/=foundation,plan,direction" --dir "reference/=reference" --obsidian'),
+    (SETUP, INSTALL + ' --check'),
+    (SETUP, DOCS + ' --check'),
+    (SETUP, TEMPLATES_RUN + ' --check'),
+    (SETUP, INSTALL),
+    (SETUP, DOCS),
+    (SETUP, TEMPLATES_RUN),
 ]
 # The one command that names a script and no full argument list, and the sub-commands its sentence names.
 GENERIC = (PROCEDURE, ISOLATED + 'audit_world.py" ...')
@@ -89,7 +98,7 @@ TEMPLATES = [
 # `python` lines of other programs.
 OTHER_PYTHON = [
     (RELEASE, 'python -m pip install --user huggingface_hub Pillow'),
-    (SETUP, 'python <scraibe>/scripts/validate.py project --root . --format human'),
+    (SETUP, 'python "<scraibe>/scripts/validate.py" project --root "<project>" --format human'),
 ]
 # Every command of another program, `python` or not, that a document hands on.
 OTHER_PROGRAMS = [
@@ -99,10 +108,22 @@ OTHER_PROGRAMS = [
     (RELEASE, 'python -m pip install'),
 ]
 # Shortened forms and forms named only in prose: the document, the words it holds, the script, and the arguments those
-# words stand for. No arguments: only the sub-command is checked.
+# words stand for.
 PROSE = [
     (SKILL, '`sbworld_tool.py extract`', 'sbworld_tool', 'extract <archive>'),
-    (PROCEDURE, '`sbworld_tool.py prune`', 'sbworld_tool', None),
+    (PROCEDURE, '`sbworld_tool.py prune --apply`', 'sbworld_tool',
+     'prune --world <world.json> --manifest <manifest.json> --assets <folder> --apply'),
+    (PROCEDURE, 'with `--in-place` it replaces the manifest', 'sbworld_tool',
+     'prune --world <world.json> --manifest <manifest.json> --assets <folder> --apply --in-place'),
+    (SKILL, 'only `--apply <field>` does that', 'export_diff', '"<project-root>" --apply <field>'),
+    (SETUP, 'with `--keep-existing` added to each', 'install_chrome',
+     '--project-root "<project>" --name "<Name>" --scraibe "<scraibe>" --keep-existing'),
+    (SETUP, 'with `--keep-existing` added to each', 'create_project_docs',
+     '--project-root "<project>" --name "<Name>" --keep-existing'),
+    (SETUP, 'with `--keep-existing` added to each', 'generate_templates',
+     '--out "<project>" --dir "notes/=character" --obsidian --keep-existing'),
+    (SETUP, 'add `--replace-existing` to this command', 'generate_templates',
+     '--out "<project>" --dir "notes/=character" --obsidian --replace-existing'),
     (CARDS, 'compare_packages.py pictures --world "<world folder>" --game <game>', 'compare_packages',
      'pictures --world "<world folder>" --game <game>'),
     (CARDS, 'build_world.py --check', 'build_world', '--world "<world folder>" --check'),
@@ -230,12 +251,12 @@ class Commands(unittest.TestCase):
             self.assertTrue(parse(script, argv)[1], f'{script} refuses {argv}')
 
     def test_every_python_line_of_the_skills_is_listed_once(self):
-        self.assertEqual((len(COMMANDS), len(TEMPLATES)), (27, 2))
+        self.assertEqual((len(COMMANDS), len(TEMPLATES)), (31, 2))
         self.check_listed(skill_documents(), COMMANDS + TEMPLATES + OTHER_PYTHON)
 
     def test_every_full_command_is_accepted_by_its_script(self):
         full = [command for document, command in COMMANDS if (document, command) != GENERIC]
-        self.assertEqual(len(full), 26)
+        self.assertEqual(len(full), 30)
         for command in full:
             with self.subTest(command=command):
                 self.check_accepted(command)
@@ -257,11 +278,8 @@ class Commands(unittest.TestCase):
         for document, words, script, arguments in PROSE:
             with self.subTest(document=document, words=words):
                 self.assertIn(words, flat(read(SKILLS, document)))
-                if arguments is None:
-                    self.assertIn(words.strip('`').split()[-1], sub_commands(script))
-                else:
-                    for argv in forms(arguments):
-                        self.assertTrue(parse(script, argv)[1], f'{script} refuses {argv}')
+                for argv in forms(arguments):
+                    self.assertTrue(parse(script, argv)[1], f'{script} refuses {argv}')
 
     def test_a_command_with_an_unknown_option_fails(self):
         with self.assertRaises(AssertionError):
@@ -279,7 +297,7 @@ class Commands(unittest.TestCase):
 
     def test_a_document_with_a_changed_command_fails_the_list(self):
         documents = skill_documents()
-        documents[SKILL] = changed(documents[SKILL], '--apply-all', '--apply-every')
+        documents[SKILL] = changed(documents[SKILL], '"<project-root>" --apply-all', '"<project-root>" --apply-every')
         with self.assertRaises(AssertionError):
             self.check_listed(documents, COMMANDS + TEMPLATES + OTHER_PYTHON)
 

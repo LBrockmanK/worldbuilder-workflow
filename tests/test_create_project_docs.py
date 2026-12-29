@@ -97,24 +97,24 @@ class ProjectRootTests(unittest.TestCase):
         self.check_sentinels(paths)
 
     def test_the_second_run_check_fails_on_a_script_that_overwrites(self):
-        # The stand-in raises only after the last document, so that the
-        # script reaches all three before it refuses.
+        # The script renders each document before it looks whether the file
+        # exists, so a stand-in that overwrites there leaves the script's
+        # own refusal, and its exit code 1, in place.
+        real_render = create_project_docs.render_doc
         for overwritten in (DOCUMENTS, ('foundation',), ('plan',),
                             ('direction',)):
             reached = []
 
-            def create_doc(project_dir, doc_type, *rest):
+            def render_doc(doc_type, *rest):
                 reached.append(doc_type)
-                path = os.path.join(project_dir, f'{doc_type}.md')
                 if doc_type in overwritten:
+                    path = os.path.join(self.root, 'project', f'{doc_type}.md')
                     with open(path, 'w', encoding='utf-8') as f:
                         f.write('overwritten')
-                if doc_type == DOCUMENTS[-1]:
-                    raise FileExistsError(path)
-                return path
+                return real_render(doc_type, *rest)
 
             with self.subTest(overwritten=overwritten), mock.patch.object(
-                    create_project_docs, 'create_doc', create_doc):
+                    create_project_docs, 'render_doc', render_doc):
                 paths = self.write_sentinels()
                 code = run_main(create_project_docs, '--project-root',
                                 self.root, '--name', 'Test World')[0]

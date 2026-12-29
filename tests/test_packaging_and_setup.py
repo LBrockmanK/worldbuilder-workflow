@@ -13,8 +13,9 @@ from test_export_field_agreement import ROOT, changed, read, section
 
 SETUP = ('skills', 'worldbuilder-setup')
 VAULT = os.path.join(ROOT, *SETUP, 'worldvault')
-# What setup step 4 names under worldvault/.
-STEP_4_NAMES = ['worldvault/.obsidian/', 'worldvault/Home.md', 'worldvault/_bases/']
+# What the shipped worldvault/ folder must hold, and what setup step 4 names of it.
+SHIPPED = ['worldvault/.obsidian/', 'worldvault/Home.md', 'worldvault/_bases/']
+STEP_4_NAMES = ['worldvault/.obsidian/']
 VENDORED_PLUGINS = ['templater-obsidian']
 PROJECT_DOCUMENTS =['direction.md', 'foundation.md', 'plan.md']
 TYPE_TEMPLATES = sorted(f'type-{name}.md' for name in (
@@ -34,18 +35,21 @@ def named_vault_paths(skill):
     return sorted(set(re.findall(r'`(worldvault/[^`]+)`', step)))
 
 
-def missing_vault_paths(skill):
-    return [name for name in named_vault_paths(skill)
+def missing_vault_paths(names):
+    return [name for name in names
             if not os.path.exists(os.path.join(ROOT, *SETUP, *name.rstrip('/').split('/')))]
 
 
-def documented_command(step, project):
-    """The command of one setup step, as it runs: the plugin's folder and the world's name filled in."""
+def documented_command(step, project, scraibe):
+    """The writing command of one setup step, as it runs: the placeholders filled in."""
     text = re.sub(r'[ \t]*\\\n[ \t]*', ' ', section(skill_text(), step))
-    lines = [line.strip() for line in text.splitlines() if line.strip().startswith('python ')]
+    lines = [line.strip() for line in text.splitlines()
+             if line.strip().startswith('python ') and ' --check' not in line]
     assert len(lines) == 1, f'{step}: {lines}'
-    words = [word.replace('<worldbuilder>', ROOT).replace('<Name>', 'Test World')
-             for word in shlex.split(lines[0])]
+    words = shlex.split(lines[0])
+    for placeholder, value in (('<worldbuilder>', ROOT), ('<Name>', 'Test World'),
+                               ('<project>', project), ('<scraibe>', scraibe)):
+        words = [word.replace(placeholder, value) for word in words]
     return subprocess.run([sys.executable, *words[1:]], cwd=project, capture_output=True, text=True)
 
 
@@ -76,37 +80,52 @@ class Packaging(unittest.TestCase):
         frontmatter-modified-date, comes from scraibe's chrome: this test does not check that it is there or works."""
         registered = json.loads(read(VAULT, '.obsidian', 'community-plugins.json'))
         self.assertEqual(registered, ['frontmatter-modified-date', 'templater-obsidian'])
-        # step 4 copies scraibe's chrome first
-        self.assertIn('`<scraibe>/defaults/obsidian/`', section(skill_text(), '### Step 4: Install the chrome'))
+        # step 4 installs scraibe's chrome
+        self.check_step_4_installs_scraibe_chrome(skill_text())
         for plugin in VENDORED_PLUGINS:
             self.assertIn(plugin, registered)
             folder = os.path.join(VAULT, '.obsidian', 'plugins', plugin)
             self.assertEqual(json.loads(read(folder, 'manifest.json'))['id'], plugin)
             self.assertTrue(os.path.isfile(os.path.join(folder, 'main.js')))
 
+    def check_step_4_installs_scraibe_chrome(self, skill):
+        step = section(skill, '### Step 4: Install the chrome')
+        self.assertIn('--scraibe "<scraibe>"', step)
+        self.assertIn("installs scraibe's default Obsidian settings", step)
+
+    def test_a_step_that_no_longer_takes_scraibe_fails(self):
+        copy = skill_text().replace(' --scraibe "<scraibe>"', '')
+        self.assertNotEqual(copy, skill_text())
+        with self.assertRaises(AssertionError):
+            self.check_step_4_installs_scraibe_chrome(copy)
+
     def test_the_home_note_holds_the_placeholder_step_4_replaces(self):
+        # that the script replaces it: test_a_first_run_installs_everything in test_install_chrome.py
         self.assertIn('{{PROJECT_NAME}}', read(VAULT, 'Home.md'))
-        self.assertIn('{{PROJECT_NAME}}', section(skill_text(), '### Step 4: Install the chrome'))
 
     def test_every_path_step_4_names_exists(self):
         self.assertEqual(named_vault_paths(skill_text()), STEP_4_NAMES)
-        self.assertEqual(missing_vault_paths(skill_text()), [])
+        self.assertEqual(missing_vault_paths(SHIPPED), [])
 
     def test_a_step_that_names_a_missing_file_fails(self):
-        copy = changed(skill_text(), '`worldvault/Home.md`', '`worldvault/Missing.md`')
-        self.assertEqual(missing_vault_paths(copy), ['worldvault/Missing.md'])
+        copy = changed(skill_text(), '`worldvault/.obsidian/`', '`worldvault/.missing/`')
+        self.assertEqual(missing_vault_paths(named_vault_paths(copy)), ['worldvault/.missing/'])
 
 
 class Setup(unittest.TestCase):
-    """Steps 5 and 6 on an empty project root."""
+    """Steps 4 to 6 on an empty project root, with an invented folder for the scraibe plugin. That a second run of
+    all three changes nothing is held by test_setup_commands.py."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.project = tmp.name
+        self.project = os.path.join(tmp.name, 'project root')
+        self.scraibe = os.path.join(tmp.name, 'scraibe')
+        os.makedirs(self.project)
+        os.makedirs(os.path.join(self.scraibe, 'defaults', 'obsidian'))
 
     def run_step(self, step, code=0):
-        result = documented_command(step, self.project)
+        result = documented_command(step, self.project, self.scraibe)
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
 
     def documents(self):
@@ -117,6 +136,7 @@ class Setup(unittest.TestCase):
         return found
 
     def test_the_two_steps_write_the_documents_and_the_templates(self):
+        self.run_step('### Step 4: Install the chrome')
         self.run_step('### Step 5: Create the project documents')
         self.run_step('### Step 6: Generate the creation templates')
         self.assertEqual(sorted(os.listdir(os.path.join(self.project, 'project'))), PROJECT_DOCUMENTS)
