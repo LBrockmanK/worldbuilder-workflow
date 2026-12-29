@@ -34,7 +34,7 @@ Write entries covering:
 
 *Example entries:*
 
-- When a partner moves slowly and waits for her, she relaxes and stops managing how she comes across, because only being met this way lets her do that.
+- When a partner moves slowly and waits for her, she relaxes and stops managing how she comes across, because pursuit keeps her performing and being met is the one thing that lets her rest.
 - When an encounter starts to feel scripted, she disengages and gets quiet, because she needs it to be real, and performance from the other person collapses the thing she came for.
 
 ---
