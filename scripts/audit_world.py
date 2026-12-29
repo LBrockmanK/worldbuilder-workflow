@@ -58,9 +58,14 @@ Usage (run from anywhere; a world folder is given by path):
 
 Model-read pass condition: the newest *-model.txt in the audit folder that carries the digest of the current world file
 (none: the read is stale), and every numbered finding in it has a disposition in <audit folder>/dispositions.json, a JSON
-object keyed by the finding's first quoted text with one full sentence (at least six words, ending in a full
-stop) saying why the text stands. A finding the file was
-changed to fix needs no disposition: the change makes the report stale and a fresh read follows.
+object keyed by the finding's quote key with one full sentence (at least six words, ending in a full stop) saying why
+the text stands. The quote key is the first text between straight or curly double quotation marks; for a finding that
+quotes nothing it is the finding's text up to the first full stop that a space follows, with the spaces at its ends
+removed, or the whole text when there is no such full stop. When two or more findings of the report share a quote key,
+the value under that key is a JSON object with one sentence per finding under the sub-key "<place>: <text>": the
+finding's position among those that share the key, counted from 1 in report order, and the finding's text without its
+number, its lines joined by one space. A sentence stored under the key itself then clears none of them. A finding the
+file was changed to fix needs no disposition: the change makes the report stale and a fresh read follows.
 build_world.py --check runs the script checks (printing, writing no file); the release command's build runs both parts first.
 """
 import argparse, functools, hashlib, json, re, secrets, shutil, subprocess, sys, tempfile, unicodedata
@@ -729,7 +734,7 @@ QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”')
 
 def parse_report(text: str):
     """(header digest or None, findings, said_none): a finding is (number, full text, key), the key being its first
-    quoted text, else its first line."""
+    quoted text, else its text up to the first full stop that a space follows."""
     digest = None
     m = re.match(r"world-file-sha256:\s*([0-9a-f]{64})\s*$", text.split("\n", 1)[0])
     if m:
@@ -811,6 +816,36 @@ def is_disposition(value) -> bool:
     return len(text.split()) >= MIN_DISPOSITION_WORDS and text.endswith((".", ".”", ".\""))
 
 
+def disposition_keys(findings) -> list:
+    """Where dispositions.json holds each finding's sentence: (key, sub-key). The sub-key is None for a finding that
+    alone has its quote key, else "<place among the findings with that key, from 1>: <text>"."""
+    keys = [key for _, _, key in findings]
+    return [(key, f"{keys[:i].count(key) + 1}: {text}" if keys.count(key) > 1 else None)
+            for i, (_, text, key) in enumerate(findings)]
+
+
+def disposition_problem(report: str, n: int, key: str, sub, others, disp: dict):
+    """The problem line of one finding, or None when dispositions.json holds its sentence."""
+    value = disp.get(key)
+    form = f"a disposition is one full sentence of at least {MIN_DISPOSITION_WORDS} words, ending in a full stop"
+    if sub is not None:
+        if isinstance(value, dict) and is_disposition(value.get(sub)):
+            return None
+        return (f"{report} finding {n} has no fix and no disposition of its own in dispositions.json: it shares its "
+                f"quote with finding {', '.join(map(str, others))}; under the key {json.dumps(key)} put an object, and "
+                f"in it the sub-key {json.dumps(sub)} ({form}, saying why the text stands)")
+    if is_disposition(value):
+        return None
+    if isinstance(value, dict):
+        return (f'{report} finding {n}: the value under "{key}" is an object, not a sentence; only one finding quotes '
+                f"this text, so put its sentence directly under the key ({form})")
+    if key not in disp:
+        return (f'{report} finding {n} has no fix and no disposition in dispositions.json: "{key}" '
+                f"({form}, saying why the text stands)")
+    return (f'{report} finding {n}: the disposition of "{key}" is not one full sentence of at least '
+            f"{MIN_DISPOSITION_WORDS} words ending in a full stop")
+
+
 def model_read_problems(game_dir: Path, world_bytes: bytes):
     """(problems, accepted report path or None) for the model-read pass condition."""
     audit = game_dir / "audit"
@@ -831,12 +866,12 @@ def model_read_problems(game_dir: Path, world_bytes: bytes):
         return [f"{latest.name} lists no numbered finding and does not say NO FINDINGS"], None
     disp_path = audit / "dispositions.json"
     disp = json.loads(disp_path.read_text(encoding="utf-8")) if disp_path.exists() else {}
-    problems = [f'{latest.name} finding {n} has no fix and no disposition in dispositions.json: "{key}" '
-                f"(a disposition is one full sentence of at least {MIN_DISPOSITION_WORDS} words, ending in a full stop, saying why the text stands)"
-                if key not in disp else
-                f'{latest.name} finding {n}: the disposition of "{key}" is not one full sentence of at least '
-                f"{MIN_DISPOSITION_WORDS} words ending in a full stop"
-                for n, _, key in findings if not is_disposition(disp.get(key))]
+    problems = []
+    for i, ((n, _, key), (_, sub)) in enumerate(zip(findings, disposition_keys(findings))):
+        others = [m for j, (m, _, other) in enumerate(findings) if other == key and j != i]
+        line = disposition_problem(latest.name, n, key, sub, others, disp)
+        if line:
+            problems.append(line)
     return problems, (None if problems else latest)
 
 
