@@ -423,6 +423,31 @@ class WorldModeTests(CheckerCase):
         self.assertTrue(any('Story Seeds 2 has no ledger row' in l
                             for l in self.fails(result)), result.stdout)
 
+    def three_seed_world(self, seeds, rows):
+        """Alice's note with `seeds` and one ledger row per key in `rows`."""
+        ledger = ALICE_LEDGER
+        for key in rows:
+            ledger += f"\n| Story Seeds | {key} | claim | alice-source.md | |"
+        base = ALICE_LEDGER.count('| Story Seeds |')
+        self.assertEqual(base, 1, 'the base ledger holds the first seed only')
+        self.put('notes/Alice.md', alice_note(ledger=ledger, seeds=seeds))
+        return self.world()
+
+    def test_striking_a_seed_with_several_rows(self):
+        first = "**Introduction**\n\nCondition: arrival. She waves."
+        struck = "**The well**\n\nCondition: drought. She draws water."
+        third = "**The fair**\n\nCondition: autumn. She sells cheese."
+        before = self.three_seed_world(
+            "\n\n".join((first, struck, third)), ('2.a', '2.b', '3'))
+        self.assertEqual(before.returncode, 0, before.stdout)
+        kept = "\n\n".join((first, third))
+        renumbered = self.three_seed_world(kept, ('2',))
+        self.assertEqual(renumbered.returncode, 0, renumbered.stdout)
+        stale = self.three_seed_world(kept, ('3',))
+        self.assertEqual(stale.returncode, 1)
+        self.assertTrue(any('Story Seeds 2 has no ledger row' in line
+                            for line in self.fails(stale)), stale.stdout)
+
     def test_a_clean_world_with_a_one_sided_relationship_has_a_zero_summary(self):
         self.put('notes/Bob.md', bob_note(
             ledger="| Background | 1 | claim | bob-source.md | |\n"

@@ -36,7 +36,7 @@ Every worker that writes or checks card content must read the governing document
 
 | File | Purpose |
 |------|---------|
-| Character card | Frontmatter and the Relationships section, for what the note already holds. The Core sections are not read when reference material exists (`SKILL.md`, Source isolation) |
+| Character card | Frontmatter and the Relationships section, for what the note already holds. The Core sections are not read while drafting when reference material exists; the verification pass reads the whole card (`SKILL.md`, Source isolation) |
 | Character reference/ directory | Evidence base: dialogue, behavioral observations, data profile |
 | Other cast cards | Pronouns, existing relationship entries for cross-reference |
 
@@ -70,11 +70,12 @@ One worker per character. Each worker:
 
 1. Reads ALL files from the Required Reading Set
 2. Reads 2-3 exemplar relationship sections from completed cast members
-3. Reads the reference material, and from the character's own card only what `SKILL.md`, Source isolation, allows (the Core sections are not read)
+3. Reads the reference material, and from the character's own card only what `SKILL.md`, Source isolation, allows while drafting (the Core sections are not read)
 4. Writes entries following `relationships.md` — behavioral engines, not anecdote lists; dual archetypes where the relationship carries competing dynamics; perspective-focus with the card owner as grammatical subject
 5. Runs the self-review from `relationships.md` (perspective focus, archetype distribution, coverage validation)
 6. Edits the character card
-7. Reports: entries written, distribution, uncertainties, displaced content (`relationships.md`, Displaced content) and any count over an archetype limit with a proposed change
+7. Runs the verification pass of `SKILL.md`, Source isolation
+8. Reports: entries written, distribution, uncertainties, displaced content (`relationships.md`, Displaced content) and any count over an archetype limit with a proposed change
 
 ### Critic step
 

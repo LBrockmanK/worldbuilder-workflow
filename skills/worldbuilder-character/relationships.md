@@ -66,7 +66,7 @@ Counts are per-character. A relationship in A's list does not require a matching
 
 **The ideal is no repeats.** No archetype should appear twice across a character's full relationship list, counting every tag on every entry. With 12 archetypes and 8 named relationships for a major character, one tag per entry leaves room to spare. Two tags on every entry does not: 16 tags against a pool that Community Thread's single-use cap already narrows will force repeats. Give an entry a second archetype only where the second one earns its place. Treat every repeat as a signal to check the framing: is it too loose, or is this relationship doing the same work as another one in the set?
 
-**Limits.** No archetype more than twice for one character, and Community Thread once. A count over a limit flags the likeness for the human's decision: return it as a question with a proposed change. It does not fail the card, and neither the writer nor the session repairs it without that decision. A likeness the human keeps is recorded in the item with the answer and passes the check from then on. The critic reports a count over a limit with no recorded answer as `escalate`.
+**Limits.** No archetype more than twice for one character, and Community Thread once. A count over a limit flags the likeness for the human's decision: return it as a question with a proposed change. It does not fail the card, and neither the writer nor the session repairs it without that decision. A likeness the human keeps is recorded in the item with the answer and passes the check from then on.
 
 **Community Thread is a last resort.** It is the lowest-generativity archetype and the easiest one to over-apply because it fits almost any low-intensity relationship. Use it only for relationships where no higher-generativity archetype is even partially applicable. If you find yourself reaching for Community Thread more than once on a single character, stop — the relationship likely has a more specific texture worth naming.
 
@@ -144,7 +144,7 @@ Each entry describes only what *this* character experiences. The other character
 
 ### Displaced content
 
-Anything you remove is not simply deleted. Return it with your step's results as a Blueprint note that names the other character. A worker writes nothing outside its own notes. The session that dispatched the workers writes the returned items into that character's entry of the cast plan once, after all workers of the batch have returned.
+Anything you remove is not simply deleted. Return it with your step's results as a Blueprint note that names the other character. A worker writes nothing outside its own notes. The session that dispatched the workers writes the returned items into that character's entry of the cast plan once, after all workers of the batch have returned. A person with no entry in the cast plan gets none made: the session keeps the note in the item's record and lists it for the human.
 
 ---
 

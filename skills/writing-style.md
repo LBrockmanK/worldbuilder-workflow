@@ -19,7 +19,7 @@ Write behavioral descriptions the way a screenplay writes action lines: present 
 - Fails: "She carries grief she has never articulated."
 - Passes: "She changes the subject and starts wiping down the counter."
 
-**Relationship entries are the one exception.** An entry may state the character's own feelings about the other person and readings of them. It still says what the feeling makes the character do, and it never states what the other person thinks or feels.
+**Relationship entries.** An entry may state the character's own feelings about the other person and readings of them. It still says what the feeling makes the character do, and it never states what the other person thinks or feels.
 
 For vocabulary, apply Orwell's rule from "Politics and the English Language": shortest Anglo-Saxon word that does the job, active voice, cut every word that can go.
 
@@ -55,7 +55,7 @@ Use "is" and "has" directly. Don't substitute elaborate constructions.
 - Wrong: "The settlement serves as a waypoint for traders."
 - Right: "The settlement is a waypoint for traders."
 - Wrong: "The building boasts three floors and a cellar."
-- Right: "The building has three floors and a cellar."
+- Right: "The building has 3 floors and a cellar."
 
 "Serves as," "stands as," "functions as," "boasts," "features" are circumlocutions. The simple verb is clearer.
 
@@ -64,7 +64,7 @@ Use "is" and "has" directly. Don't substitute elaborate constructions.
 Don't add statements about importance, legacy, or meaning. If something matters, the facts make that clear without announcement.
 
 - Wrong: "The founding betrayal is a pivotal moment that underscores the community's enduring wound."
-- Right: "Three families left after the betrayal. The ones who stayed discuss it only in private."
+- Right: "3 families left after the betrayal. The ones who stayed discuss it only in private."
 
 "Pivotal," "enduring," "testament," "underscores," "highlights," "reflects broader": cut them. They add length without adding information.
 
@@ -123,7 +123,7 @@ Em-dashes are not used in spec documents. Use periods instead. When two thoughts
 **Mid-sentence interruption pattern:**
 
 - Wrong: "He runs the market — has for twenty years — and knows every trader by name."
-- Right: "He has run the market for twenty years. He knows every trader by name."
+- Right: "He has run the market for 20 years. He knows every trader by name."
 
 ### Numbers as numerals
 
@@ -149,7 +149,7 @@ Labels give the AI a category to file under. Behaviors give it something to enac
 A spec claim should be something that can be checked against the world or enacted in a scene. Abstract claims are weak. Concrete claims are strong.
 
 - Weak: "The region has a troubled history."
-- Strong: "Three of the four founding families lost someone in the flood of Year 12."
+- Strong: "3 of the 4 founding families lost someone in the flood of year 12."
 
 Ask: what would the AI do differently in a scene because of this statement? If the answer is "nothing specific," the statement is probably too abstract.
 

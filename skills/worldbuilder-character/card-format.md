@@ -17,8 +17,8 @@ Facts and formative events. What is true about the character. No behavioral fram
 **Target range:** 4-8 entries.
 
 **Example entries:**
-- Grew up working-class in a trade city, left at 18 → has stayed away from the old neighborhood since, and keeps the reason private
-- Trained as a scribe for 6 years → reads legal documents and writes them only for friends, free of charge
+- Grew up working-class in a trade city, left at 18 → her last visit to the old neighborhood was the day she left
+- Trained as a scribe for 6 years → holds a scribe's licence and reads legal documents in 2 languages
 
 ### Body
 
@@ -44,7 +44,7 @@ physical behavior that can be observed.
 
 **Example entries:**
 - When she enters an unfamiliar room, she finds a wall or corner and watches before anyone watches her.
-- He talks with his hands when he is confident and folds his arms when he doubts himself.
+- He talks with his hands when he explains his trade and folds his arms when someone questions his work.
 
 ### Soul
 
@@ -188,15 +188,18 @@ with no source and no answer behind it
 - In a note with a coverage ledger, the seed's row reads `invented` in
   the Source cell.
 - The creative step returns every invented seed as one list, as a
-  question to keep or strike each. The human answers before the note
-  takes `complete`.
+  question to keep or strike each. The human answers in the revision
+  step, before the note takes `complete`.
 - A struck seed is removed with all its ledger rows; a seed with several
   claims has several rows. The ledger numbers entries by position, so
-  renumber the rows of every later seed to the new positions, then run
-  both check scripts again (`check_notes.py` and `check_coverage.py`).
+  renumber the rows of every later seed to the new positions.
 - When the struck seed is an invented Introduction entry, replace the
   entry, or have the item's Specification waive `introduction` with a
   recorded reason, before the note takes `complete`.
+- After a strike, run the check scripts on the final state, with the
+  replacement or the waiver in place: `check_notes.py` always (with
+  `--waive introduction` where it is waived), and `check_coverage.py`
+  when the note has a coverage ledger.
 
 **Writing for freeform play:** The target platform is freeform —
 events can diverge from any scripted path. Write Story Seeds as
@@ -396,6 +399,9 @@ violation pattern — it does not reproduce the full rule text.
 - Coverage requirements (`relationships.md`, Coverage Requirements
   section). Violation: count below the minimum for the character's
   role.
+- Archetype limits (`relationships.md`, Archetype Distribution, Limits).
+  Violation: a count over a limit with no recorded answer of the human;
+  always `escalate`.
 
 **Intimate Dynamics entries (when included):**
 - When/Behavior/Because format, same as Soul (this document, Addon
@@ -423,7 +429,7 @@ violation pattern — it does not reproduce the full rule text.
 - Block form, a trigger/condition note (same section). Violation: a seed
   with no trigger or condition.
 - Block form, 2-4 sentences of scenario prose (same section). Violation:
-  one sentence, or more than four.
+  no scenario prose, one sentence, or more than four.
 - Mark of an invented seed (same section, Invented seeds), read against
   the `invented` rows of the ledger where the note has one. Violation: a
   row reads `invented` and the seed has no `*(invented)*` mark, or a

@@ -22,7 +22,7 @@ Source material: the character note in `notes/`.
 
 ## Sections
 
-Each section from the character note ships as-is, apart from the markdown markers the export strips, opening with its plain-text heading line. Preserve the content — every fact, every behavioral detail, every "because" clause, every dialogue line. The one removal of content is the relationship archetype labels (see Relationships). Do not summarize, merge, drop entries, or reword.
+Each section from the character note ships as-is, apart from the markdown markers the export strips, opening with its plain-text heading line. Preserve the content — every fact, every behavioral detail, every "because" clause, every dialogue line. Two things are removed from the content: the relationship archetype labels (see Relationships) and the working mark `*(invented)*` after a Story Seeds title, which is removed whole, words and parentheses with it. Do not summarize, merge, drop entries, or reword.
 
 **Preamble** — the opening text before the first heading. Ships without a heading.
 
@@ -76,6 +76,7 @@ These apply to the one section that is rewritten (Future Storylines) and to any 
 - [ ] Voice / Dialogue section present — every dialogue situation with all lines
 - [ ] `futureStorySeeds` present — every Story Seed accounted for, phrased as possibility, no lines dropped
 - [ ] Introduction storyline present in `futureStorySeeds`
+- [ ] No `(invented)` mark in any storyline label: `*(invented)*` is removed whole
 - [ ] `baseProfile` ends with Voice / Dialogue and holds no Future Storylines
 - [ ] Intimate Dynamics and Design Notes excluded
 - [ ] Each `baseProfile` section after the preamble opens with a plain-text heading line; no markdown heading marks, no `---` dividers

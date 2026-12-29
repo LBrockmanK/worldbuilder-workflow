@@ -32,7 +32,9 @@ Process:
 2. Form your understanding of the character from the raw evidence.
 3. Work through the questions section by section, translating your answers into entries.
 4. For Relationships specifically: write entries as 1-3 sentence behavioral specifications per `relationships.md`.
-5. Complete the Completion Checklist and hand on to the critic.
+5. Run the verification pass, then hand on to the critic.
+
+Isolation binds the drafting of entries. After the entries are drafted, a verification pass reads the whole card for the Completion Checklist and the evidence readback, and does not rewrite the Core sections.
 
 ---
 
@@ -180,7 +182,7 @@ A note that passes every item below is ready for the critic. It takes `complete`
 - [ ] Reference documents from a prior ingestion run read when working from source material
 - [ ] When working from source material: the coverage ledger, the evidence readback and the checker run are done as `../source-extraction-standard.md` sets out in The coverage ledger, The evidence readback and The checker
 - [ ] Story Seeds section present with its Introduction entry, both unless `introduction` is waived; the waiver does not reach the export (`card-format.md`, Story Seeds; target range there)
-- [ ] Every invented seed marked, listed for the human and answered (`card-format.md`, Story Seeds)
+- [ ] Every invented seed marked and listed in the step's return; the answer comes in the revision step, before `complete` (`card-format.md`, Story Seeds)
 - [ ] Other selected addon blocks completed (Relationships, Intimate Dynamics, Voice / Dialogue as determined in the Specification)
 - [ ] Entries follow section-appropriate writing rules per `card-format.md`, including the rules it takes from `../writing-style.md`
 - [ ] Design Notes present with both subsections (`../creative-step.md`, Design Notes)

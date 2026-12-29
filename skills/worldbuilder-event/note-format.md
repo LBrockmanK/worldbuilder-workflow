@@ -22,7 +22,7 @@
 
 Some events carry layer classification like concept notes. A surface festival is well known and openly celebrated. A mid-layer observance has old stories behind it. A deep-layer ritual touches the hidden layer. Apply a `layer:` frontmatter field when the event has a hidden dimension. An event without one needs no layer classification.
 
-**Description.** 1–2 sentences on what this event does to the community, not what it is. Written last (`../../CONTEXT.md`, Properties). Example: "The Spring Harvest Festival: the one day the town's usual distances relax — introductions that normally take weeks happen naturally, and the player meets the community as a whole for the first time."
+**Description.** 1–2 sentences on what this event does to the community, not what it is. Written last (`../../CONTEXT.md`, Properties). Example: "The Spring Harvest Festival relaxes the town's usual distances. Introductions that normally take weeks happen in an afternoon, and the player meets the whole community for the first time."
 
 ---
 

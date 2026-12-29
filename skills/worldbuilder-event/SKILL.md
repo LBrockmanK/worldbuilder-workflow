@@ -56,7 +56,7 @@ Frontmatter and filename follow `../creative-step.md` (the example name here is 
 
 ## Lifecycle
 
-Event notes can be written at any phase. When work outside an event item names an event, propose it as a spin-off (see `../creative-step.md`); a sentence or two of What Happens is enough to anchor the idea. Flesh out What Happens and Scene Effects once the cast is established; seasonal scenes are richer when you know who is in them.
+An event may be proposed as a spin-off in any phase; the note is written once `project/direction.md` is `complete`. When work outside an event item names an event, propose it as a spin-off (see `../creative-step.md`); a sentence or two of What Happens is enough to anchor the idea. Flesh out What Happens and Scene Effects once the cast is established; seasonal scenes are richer when you know who is in them.
 
 ---
 

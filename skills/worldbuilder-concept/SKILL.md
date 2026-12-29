@@ -62,7 +62,7 @@ World knowledge is a living collection, not a phase that opens and closes. Any s
 **During active development:** When any working session produces a fact or implication that belongs in the lorebook, propose the concept note as a spin-off, with the fact as the idea and the working session as its context — a sentence or two of Lore is enough to anchor the thought. Flesh it out in a concept item when you have more context.
 
 **At project completion:** Run a validation pass across all concept notes:
-- Verify every note has `aliases` and `description` filled in (`layer` is optional)
+- Verify every note has `aliases` and `description` filled or waived (`layer` is optional)
 - Check for contradictions across layers — surface notes should not imply what deep notes are supposed to reveal
 - Cross-reference with completed character notes: any implied lore in those notes that has no concept note?
 - Check that each note's Implications section includes specific activation context

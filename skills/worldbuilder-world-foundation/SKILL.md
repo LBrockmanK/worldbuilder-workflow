@@ -86,13 +86,14 @@ Design the setting as 6–8 household clusters before naming any individuals. Ch
 
 The foundation document also holds content that the six questions do not supply. Ask for each of these, and record the answers in the Specification:
 
+- For each household: what is its function, its internal tension, its trajectory, its narrative hook, and its named connection to another household?
 - Which source games and media inspire the world, and what is drawn from each?
 - Which films, books, music or anime give the tonal inspirations, and what tone is borrowed from each?
 - Which 8–12 tropes and themes recur in this world?
 - Which locations does the world need, 10–14 of them, and what is each for?
 - What art style should the world have?
 - What music should the world have?
-- Does the world take after cozy farm games, so that the archetype lists under Cast Architecture apply?
+- Does the world take after cozy farm games, so that the archetype lists under Cast Architecture apply, and does it weigh in on romance?
 
 The builder writes Setting Summary, Genre and Tone, Community, World Introduction and Opening Situation from the answers to all the questions.
 
@@ -126,7 +127,7 @@ Characters who exist in isolation from every other household are underwritten. T
 
 Design the cast structure before naming individuals.
 
-The romance slots, the other archetypes and the count of characters with hostile content below apply to a world that takes after cozy farm games. The definer records in the Foundation item's Specification whether they apply. Another world may use the lists as prompts when its human asks for them, never as a gate.
+The other archetypes and the count of characters with hostile content below apply to a world that takes after cozy farm games. The romance slots and the anti-redundancy check apply when such a world also weighs in on romance. The definer records in the Foundation item's Specification whether they apply. Another world may use the lists as prompts when its human asks for them, never as a gate.
 
 ### Romance candidate archetypes
 
@@ -192,10 +193,9 @@ Coverage check before declaring the cast plan complete — verify against the fo
 - The setting's wound from the foundation document is visible in at least two or three unrelated characters' motivations
 
 For a world that takes after cozy farm games (Cast Architecture), verify also:
-- All 6 romance archetype slots filled across gender presentations
+- When that world also weighs in on romance: all 6 romance archetype slots filled across gender presentations, with no two romance candidates filling the same slot with the same execution
 - Non-romance archetypes placed: authority figure, mentor/elder, elderly anchor, child or teen, outcast/philosopher, practitioner, the one who left (or didn't), the secret-carrier
 - 2–3 characters with meaningful negative-track content
-- Anti-redundancy check: no two romance candidates filling the same slot with the same execution
 
 ### Phase completion criteria
 
@@ -205,19 +205,19 @@ Per-phase "done" definitions. If any item is unresolved, surface it to the user 
 
 **Direction complete** — `project/direction.md` has the sections the story skill's Ongoing Story Direction names, each present when it applies to the world (romance pacing only when the world weighs in on romance; the hidden layer only when the world has one; quiet scenes always), and the opening arc sketched at a broad level (the story skill's Opening arc sketch). A brief but complete document beats a detailed stub.
 
-**Concept and event notes complete** — all three layers present (surface, mid, deep); background NPC guidelines concept note written; event notes written for all named recurring events; each note passes its skill's self-check.
+**Concept and event notes complete** — all three layers present (surface, mid, deep); background NPC guidelines concept note written; event notes written for all named recurring events; each note is `complete` (`../creative-step.md`, Closure).
 
-**Story notes complete** — opening arc note written (evocative, not scripted); key intention notes written for major story possibilities.
+**Story notes complete** — opening arc note written (evocative, not scripted); key intention notes written for major story possibilities; each note is `complete` (`../creative-step.md`, Closure).
 
-**Location notes complete** — every named location from the foundation document has a note; each passes the `worldbuilder-location` self-check.
+**Location notes complete** — every named location from the foundation document has a note; each note is `complete` (`../creative-step.md`, Closure).
 
-**Faction notes complete** — every household cluster from the foundation document has a faction note; each passes the `worldbuilder-faction` self-check.
+**Faction notes complete** — every household cluster from the foundation document has a faction note; each note is `complete` (`../creative-step.md`, Closure).
 
 **Planning record, then entity notes.** The foundation document's locations list and household list are the Foundation phase's planning record. Once a location note or a faction note exists, that note is the home of those facts. A later correction goes to the note and never to the foundation document.
 
 **Cast plan complete** — the coverage check above passes; every entry has household, type, species/age, role, archetype (where the lists apply), key relationships, summary.
 
-**Character notes complete** — per character, the self-check in `worldbuilder-character` is the authoritative gate.
+**Character notes complete** — every character of the cast plan has a note; each note is `complete` (`../creative-step.md`, Closure).
 
 **Relationship review complete** — after all character notes: every character's Relationships section read against the full current cast; entries that no longer reflect the most interesting dynamic updated; this is not a symmetry check — asymmetry is often the most interesting thing.
 

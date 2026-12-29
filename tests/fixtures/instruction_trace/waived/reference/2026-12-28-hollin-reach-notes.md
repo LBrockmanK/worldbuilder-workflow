@@ -17,7 +17,7 @@ Invented notes, written for this fixture world.
 - Tessa's father, Bram, drowned off the Tide Market steps, and the skiff he rowed passed to her with 30 silver still owing on it.
 - Her mother went downriver to work in the salt pans, and Tessa has run the household for her younger brother since she was 17.
 - Tessa left the ferry school after 1 winter. She rows by the marks Bram taught her and works on the old dock licence in his name.
-- Tessa's rule is to pay each debt inside the week. To keep it she sold her mother's winter coat and spent the flood winter in 2 jerseys.
+- Tessa's rule is to pay each debt inside the week. To keep it she sold her mother's winter coat and spent the weeks after the flood in 2 jerseys.
 - Her hair is brown and cut to the jaw.
 - Her eyes are grey.
 - Wind has burned the skin across her nose and cheeks.
@@ -37,7 +37,7 @@ Invented notes, written for this fixture world.
 - Corin rows the ferry at the next ring. Tessa takes his cheaper fare as aimed at her and drops hers by a copper before he finishes calling it. She counts his crossings aloud against her own.
 - Tessa is glad of Maud's company. On slack days she moors beside Maud's stall and mends there. She shows Maud the true sum she owes and asks her to check it.
 - Tessa takes Hask's ledger book as a threat to the skiff. She answers him with his full title and keeps the boat between them.
-- Widow Pell fed Tessa's brother through the flood winter. Tessa leaves fish on Pell's step before dawn so that the debt is settled before Pell can refuse it.
+- Widow Pell fed Tessa's brother through the weeks after the flood. Tessa leaves fish on Pell's step before dawn so that the debt is settled before Pell can refuse it.
 - When one of her knots slips, she ties it 3 more times the way Bram, her dead father, tied it.
 - On market mornings she holds the skiff against the steps and calls her fare. She takes coin or a day's work, and she keeps the line in her fist until the fare is agreed.
 - She pays for favours in fish or rope.

@@ -19,6 +19,7 @@ The critic runs read-only on Sol through the codex CLI: `codex exec --sandbox re
 - **Governing format document** (required) — path to the format doc (e.g., `card-format.md`).
 - **Declared starting point** (when the project has one) — path to the project's starting-world-state document. When there is none, the starting point is the boundary the item's Specification records.
 - **Reference material** (required when the document was produced from Q&A or source ingestion; omitted only when no source material exists) — paths to source documents (behavioral evidence, data profiles, Q&A transcripts, or equivalent), or the item's Specification when it holds the interview answers.
+- **Kept likeness** (when the item records one) — the item's record of a relationship likeness the human kept (`card-format.md`, Checks, Relationship entries). It is an input also when source material replaces the interview.
 
 ---
 
@@ -55,6 +56,8 @@ The report has one section named `## Critic report`. It is a numbered list of fi
 - **Quoted text** — the entry text, copied word for word. When the finding is that a required entry or section is absent, there is no text to copy: write `ABSENT: ` followed by the name of the missing entry or section and the heading it belongs under.
 - **Class** — `auto-fix` or `escalate`.
 - **Repair text** — for an `auto-fix`: the exact replacement text for the quoted text, ready to paste. An absent-content finding normally escalates, because adding content is not mechanical. For an `escalate`: the reason the finding failed the two-part test (which part), and a proposed repair when one can be offered without a characterization choice.
+
+Findings on the same text carry the same **Quoted text**, and when each is `auto-fix`, the same **Repair text**, which settles them all. If one of them is `escalate`, they all are.
 
 After the `## Critic report` section, a `## Scoped out` section lists, for each exempt item, the rule name and the exemption cited. A report with no findings says so under `## Critic report`.
 

@@ -23,3 +23,7 @@ After the first full year, let strong friendships between townspeople become mor
 ## Quiet scenes
 
 Quiet scenes are valid and wanted. A scene can be a crossing, a meal or an hour of net mending.
+
+## Opening arc
+
+The opening arc is the arc note `notes/Long-Winter.md`, which is still open.
