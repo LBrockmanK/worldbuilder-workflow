@@ -10,7 +10,7 @@ The no-inference principle in `worldbuilder-source-ingestion` binds stage one: t
 
 **Stage one, the sweep.** One run of `worldbuilder-source-ingestion` over the whole corpus, for every character at once. Never one pass per character. The sweep writes source-organized reference documents with per-piece provenance, source absences and recorded discrepancies. It also writes the source map and the asset inventory below.
 
-**The sweep is complete.** For a character corpus, the extraction depth levels of `worldbuilder-source-ingestion` (selective, structural, broad strokes) do not apply. The sweep covers every file in the corpus at full depth, so the reference sheets can offer every fact. Only the human can narrow a corpus, and a narrowed corpus is recorded in the source map.
+**The sweep is complete.** For a character corpus, the reduced extraction depth levels of `worldbuilder-source-ingestion`, Structural and Broad strokes, do not apply. The sweep covers every file in the corpus at full depth, so the reference sheets can offer every fact. Only the human can narrow a corpus, and a narrowed corpus is recorded in the source map.
 
 **Stage two, distillation.** Its own step, run by one worker at the builder role, separate from the sweep workers. It reads only the sweep's documents and writes the reference sheets. It is permitted to settle contradictions, as the reference sheets section sets out. The no-inference principle of the ingestion skill covers the sweep only; distillation is not ingestion, and nothing in the sweep settles anything.
 
@@ -22,7 +22,7 @@ A world holds all extracted material in `reference/` at the world root, never un
 
 - Sweep documents: any name the ingestion skill's naming rule gives, directly in `reference/`.
 - The source map: `reference/Source map.md`.
-- The reference sheets: `reference/sheets/`, described in the reference sheets section below. The names there are fixed, because the checker finds the sheets by folder and name, so they are the one exception to the ingestion skill's date-prefixed default.
+- The reference sheets: `reference/sheets/`, described in the reference sheets section below. The names there are fixed, because the checker finds the sheets by folder and name. These names do not follow the ingestion skill's naming rule.
 - A character's coverage ledger: the `### Coverage ledger` subsection under `## Design Notes` in the character's note. The export excludes Design Notes, so the ledger never ships.
 
 ## The source map

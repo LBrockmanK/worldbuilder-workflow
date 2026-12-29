@@ -379,3 +379,300 @@ def test_a_change_of_tone_counts_only_with_an_effect():
     rejects(check_tone_needs_an_effect, text.replace(
         'change in tone that changes what people there do',
         'change in tone'))
+
+
+# -- 01-L822: the target-system document names real sources -----------------
+
+def skill_names(text):
+    return set(re.findall(r'\bworldbuilder-[a-z]+(?:-[a-z]+)*', text))
+
+
+def table_row(text, heading, field):
+    return the_line(section(text, heading), f'| `{field}` |')
+
+
+def phase_block(target):
+    """The entries of the phase map block: a source line and what follows it."""
+    mapping = section(target, '## Phase → Field Mapping')
+    block = mapping.split('\n```\n', 2)
+    assert len(block) >= 2, 'the phase map has no block'
+    entries = []
+    for line in block[1].splitlines():
+        if not line.strip():
+            continue
+        if line[0].isspace():
+            assert entries, line
+            entries[-1] += '\n' + line
+        else:
+            entries.append(line)
+    assert entries
+    return entries
+
+
+def check_target_sources(target, calendar_reference):
+    named = skill_names(target)
+    assert named
+    missing = sorted(n for n in named
+                     if not os.path.isfile(os.path.join(ROOT, 'skills', n,
+                                                        'SKILL.md')))
+    assert not missing, missing
+    rows = [table_row(target, heading, 'storyTriggers')
+            for heading in ('## Adventure Tab', '## Calendar Tab')]
+    for row in rows:
+        assert skill_names(row) == {'worldbuilder-story',
+                                    'worldbuilder-event'}, row
+    assert ('Derive weather descriptions from `project/foundation.md`'
+            in calendar_reference)
+    pools = table_row(target, '## Calendar Tab', 'calendarConfig.weatherPools')
+    assert 'foundation.md' in pools and 'event' not in pools.lower(), pools
+    assert 'worldbuilder-ainime-export/calendar.md' in pools, pools
+    holders = [e for e in phase_block(target) if 'weatherPools' in e]
+    assert len(holders) == 1, holders
+    assert holders[0].startswith('project/foundation.md'), holders
+
+
+def test_the_target_system_names_real_sources():
+    texts = (read('docs', 'target-system.md'),
+             read('skills', 'worldbuilder-ainime-export', 'calendar.md'))
+    check_target_sources(*texts)
+    target, calendar = texts
+    rejects(check_target_sources, target.replace(
+        'worldbuilder-event', 'worldbuilder-calendar'), calendar)
+    rejects(check_target_sources, target.replace(
+        '`worldbuilder-event` (event notes)',
+        '`worldbuilder-concept` (event notes)', 1), calendar)
+    rejects(check_target_sources, target.replace(
+        'notes/ (event)         → ',
+        'notes/ (event)         → calendarConfig.weatherPools, '), calendar)
+
+
+# -- 01-L823 and 01-L827: the extraction standard and the ingestion skill ---
+
+def check_sheet_names(standard, ingestion):
+    assert 'with no date prefix' in ingestion
+    bullet = flat(the_line(standard, '- The reference sheets:'))
+    assert "do not follow the ingestion skill's naming rule" in bullet
+    assert not re.search(r'date[- ]prefix|dated (default|name)',
+                         flat(standard))
+
+
+def depth_levels(ingestion):
+    levels = {name.lower() for name in re.findall(
+        r'^- \*\*([^*]+)\*\*', section(ingestion, '### Extraction depth'),
+        re.M)}
+    assert 'full' in levels and len(levels) > 1, levels
+    return levels
+
+
+def check_reduced_depth_levels(standard, ingestion):
+    paragraph = flat(the_line(standard, '**The sweep is complete.**'))
+    found = re.search(r'`worldbuilder-source-ingestion`(.*?)do not apply',
+                      paragraph)
+    assert found, paragraph
+    named = {part.strip() for part in
+             re.split(r'[(),]|\band\b', found.group(1)) if part.strip()}
+    assert named == depth_levels(ingestion) - {'full'}, named
+
+
+def test_the_standard_does_not_call_the_ingestion_names_date_prefixed():
+    standard = read('skills', 'source-extraction-standard.md')
+    ingestion = read('skills', 'worldbuilder-source-ingestion', 'SKILL.md')
+    check_sheet_names(standard, ingestion)
+    rejects(check_sheet_names, standard.replace(
+        "naming rule.", "naming rule, a date prefix."), ingestion)
+
+
+def test_the_standard_names_the_depth_levels_of_the_ingestion_skill():
+    standard = read('skills', 'source-extraction-standard.md')
+    ingestion = read('skills', 'worldbuilder-source-ingestion', 'SKILL.md')
+    check_reduced_depth_levels(standard, ingestion)
+    rejects(check_reduced_depth_levels, standard.replace(
+        'Structural and Broad strokes', 'selective and Broad strokes'),
+        ingestion)
+    rejects(check_reduced_depth_levels, standard.replace(
+        'Structural and Broad strokes', 'Full, Structural and Broad strokes'),
+        ingestion)
+
+
+# -- 01-L824: the named file states the token targets -----------------------
+
+def named_files(text):
+    """The skill files that a sentence names, as texts by path."""
+    return re.findall(r'`(worldbuilder-[\w-]+/[\w-]+\.md)`', text)
+
+
+def check_token_targets(target, files):
+    pointers = [s for s in sentences(target) if 'token target' in s.lower()]
+    assert pointers, 'no sentence points at the token targets'
+    for sentence in pointers:
+        names = named_files(sentence)
+        assert names, sentence
+        for name in names:
+            assert re.search(r'\b\d+ tokens\b', files(name)), name
+
+
+def skill_file(name):
+    return read('skills', *name.split('/'))
+
+
+def test_the_token_target_pointer_names_a_file_that_states_them():
+    target = read('docs', 'target-system.md')
+    check_token_targets(target, skill_file)
+    rejects(check_token_targets, target.replace(
+        'token targets are in the pre-flight check of '
+        '`worldbuilder-ainime-export/export-procedure.md`',
+        'token targets are in '
+        '`worldbuilder-ainime-export/card-assembly.md`'), skill_file)
+
+
+# -- 01-L825: the lore day paragraph points at the export's rule ------------
+
+def check_lore_day_pointer(target, files):
+    paragraph = the_line(target, '**`availableFromDay`** —')
+    names = named_files(paragraph)
+    rule = 'worldbuilder-ainime-export/SKILL.md'
+    preflight = 'worldbuilder-ainime-export/export-procedure.md'
+    assert rule in names and preflight in names, paragraph
+    assert re.search(r'^\*\*`availableFromDay`\*\* — .*`layer`', files(rule),
+                     re.M)
+    assert re.search(r'^- \[ \] `availableFromDay` is set', files(preflight),
+                     re.M)
+
+
+def test_the_lore_day_paragraph_points_at_the_export_rule():
+    target = read('docs', 'target-system.md')
+    check_lore_day_pointer(target, skill_file)
+    rejects(check_lore_day_pointer, target.replace(
+        'worldbuilder-ainime-export/export-procedure.md',
+        'worldbuilder-ainime-export/calendar.md'), skill_file)
+
+
+# -- 01-L826: the phase map agrees with the export skill's Field Map --------
+
+# What a source cell of the Field Map holds -> what the opening must name.
+SOURCE_KINDS = (
+    ('project/foundation.md', 'foundation document'),
+    ('project/direction.md', 'direction document'),
+    ('project/plan.md', 'cast plan'),
+    ('notes', 'notes in `notes/`'),
+    ('standards.md', 'export standards'),
+    ('builder-specified', 'builder specifies'),
+    ('preserved on re-export', 'preserved on re-export'),
+)
+
+
+def field_map(export_skill):
+    """(source cell, top-level keys) for each row of the Field Map."""
+    rows = []
+    for line in section(export_skill, '## Field Map').splitlines():
+        cells = [cell.strip() for cell in line.split('|')[1:-1]]
+        if len(cells) != 3 or cells[0] == 'Source' or set(cells[0]) <= {'-'}:
+            continue
+        # A name in parentheses is a part of the field before it.
+        fields = re.sub(r'\([^)]*\)', '', cells[1])
+        keys = [re.split(r'[.\[]', name)[0]
+                for name in re.findall(r'`([^`]+)`', fields)]
+        assert keys, line
+        rows.append((cells[0], keys))
+    assert rows
+    return rows
+
+
+def check_phase_map(target, export_skill):
+    mapping = section(target, '## Phase → Field Mapping')
+    opening = flat(mapping.split('\n### ', 1)[0])
+    entries = phase_block(target)
+    block = '\n'.join(entries)
+
+    for source, keys in field_map(export_skill):
+        kinds = [phrase for mark, phrase in SOURCE_KINDS if mark in source]
+        assert kinds, f'a kind of source this check does not know: {source}'
+        for phrase in kinds:
+            assert phrase in opening, (source, phrase)
+        if 'project/' in source or 'notes' in source:
+            for key in keys:
+                assert re.search(rf'\b{key}\b', block), (source, key)
+    # `type` of a character comes from the cast plan, not from a note.
+    assert 'cast plan' in opening and 'character field table' in opening
+    assert 'field map' in opening
+    assert not re.search(r'\b(all|every|most)\b[^.]*\bfields?\b[^.]*wide-phase',
+                         opening), opening
+
+    directive = [e for e in entries if 'dailyPlannerDirective' in e]
+    assert len(directive) == 1, directive
+    assert directive[0].startswith('project/foundation.md'), directive
+    assert 'Daily Directive' in directive[0], directive
+
+
+def test_the_phase_map_agrees_with_the_export_field_map():
+    target = read('docs', 'target-system.md')
+    export = read('skills', 'worldbuilder-ainime-export', 'SKILL.md')
+    check_phase_map(target, export)
+    rejects(check_phase_map, target.replace('yearContexts', 'lifeStages'),
+            export)
+    rejects(check_phase_map, target.replace('notes/ (location)      → locations',
+                                            'notes/ (location)      → places'),
+            export)
+    rejects(check_phase_map, target.replace('the direction document, ', ''),
+            export)
+    rejects(check_phase_map, target.replace('dailyPlannerDirective;',
+                                            'the directive;'), export)
+
+
+# -- 01-L801 and 01-L805: the README's story scopes -------------------------
+
+def scope_words(listed):
+    return set(re.split(r',\s*(?:or\s+)?|\s+or\s+', listed.strip()))
+
+
+def check_story_scopes(readme, context):
+    line = the_line(section(context, '## Properties'), '- `scope`')
+    scopes = scope_words(line.split('— ', 1)[1].rstrip('.'))
+    assert len(scopes) == 3, scopes
+    story = the_line(readme, '- **Story note**')
+    found = re.search(r'\(([^)]*?) scope\)', story)
+    assert found, story
+    assert scope_words(found.group(1)) == scopes, story
+
+
+def test_the_readme_gives_the_story_scopes_of_context():
+    readme, context = read('README.md'), read('CONTEXT.md')
+    check_story_scopes(readme, context)
+    rejects(check_story_scopes, readme.replace(
+        'arc, intention or introduction', 'arc or intention'), context)
+
+
+# -- 01-L802 and 01-L803: the files that setup copies -----------------------
+
+VAULT = ('skills', 'worldbuilder-setup', 'worldvault')
+TEMPLATER = VAULT + ('.obsidian', 'plugins', 'templater-obsidian',
+                     'manifest.json')
+
+
+def check_obsidian_version(home, setup_skill, manifest):
+    oldest = json.loads(manifest)['minAppVersion']
+    for text in (home, setup_skill):
+        versions = re.findall(r'Obsidian (\d+(?:\.\d+)+)\+', text)
+        assert versions and set(versions) == {oldest}, (versions, oldest)
+
+
+def test_the_dashboard_names_the_oldest_obsidian_version():
+    home = read(*VAULT, 'Home.md')
+    skill = read('skills', 'worldbuilder-setup', 'SKILL.md')
+    manifest = read(*TEMPLATER)
+    check_obsidian_version(home, skill, manifest)
+    rejects(check_obsidian_version, home.replace('1.12.2', '1.12'), skill,
+            manifest)
+
+
+def check_sync_off(setup_skill, core_plugins):
+    assert 'No Obsidian Sync configuration' in setup_skill
+    assert json.loads(core_plugins)['sync'] is False
+
+
+def test_setup_does_not_turn_sync_on():
+    skill = read('skills', 'worldbuilder-setup', 'SKILL.md')
+    plugins = read(*VAULT, '.obsidian', 'core-plugins.json')
+    check_sync_off(skill, plugins)
+    rejects(check_sync_off, skill,
+            plugins.replace('"sync": false', '"sync": true'))

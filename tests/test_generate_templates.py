@@ -261,6 +261,21 @@ class OpenViewTests(unittest.TestCase):
             self.assertEqual(excluded, self.CLOSURE, name)
             self.assertEqual(len(clauses), 4, name)
 
+    def test_every_base_has_the_same_three_views_and_complete_filter(self):
+        """A guard: the eight copies agree today."""
+        filters = {}
+        for name in sorted(os.listdir(self.BASES)):
+            if not name.endswith('.base'):
+                continue
+            with open(os.path.join(self.BASES, name), encoding='utf-8') as f:
+                views = yaml.safe_load(f)['views']
+            self.assertEqual([v.get('name') for v in views],
+                             ['All', 'Open', 'Complete'], name)
+            filters[name] = views[2].get('filters')
+        self.assertEqual(len(filters), 8, filters)
+        self.assertEqual(set(map(str, filters.values())),
+                         {'tags.contains("complete")'}, filters)
+
 
 class TemplateStructureTests(unittest.TestCase):
     """Presets (the note templates) carry headings and empty placeholders

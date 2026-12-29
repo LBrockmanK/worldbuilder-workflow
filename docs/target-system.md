@@ -47,7 +47,7 @@ All field names below are the exact JSON keys. These fields are produced by `wor
 |---|---|---|---|
 | `initialStoryArc` | Opening Story Arc | string | `worldbuilder-world-foundation` → `foundation.md` |
 | `arcManagerGuidance` | Ongoing Story Direction | string | `worldbuilder-story` → `project/direction.md` |
-| `storyTriggers` | Story Triggers (Events) | StoryTrigger[ ] | `worldbuilder-story` (intention notes) + `worldbuilder-concept` (recurring event notes) → `notes/` |
+| `storyTriggers` | Story Triggers (Events) | StoryTrigger[ ] | `worldbuilder-story` (intention notes) + `worldbuilder-event` (event notes) → `notes/` |
 | `generateSideCharacterOnNewGame` | Invent a side character at New Game | boolean | Builder choice in the platform; no note source |
 | `randomizedStart` | Randomize the opening arc | object | Builder choice in the platform; no note source |
 | `romancePair` | Random NPC romance pair | object | Builder choice in the platform; no note source |
@@ -131,9 +131,9 @@ Set `recurrence: "yearly"` for annual events (festivals, observances), `"weekly"
 | `calendarConfig.daysOfWeek` | Days of Week | string[ ] | `worldbuilder-world-foundation` → `project/foundation.md` |
 | `calendarConfig.daySegments` | Day Segments | string[ ] | `worldbuilder-world-foundation` → `project/foundation.md` |
 | `calendarConfig.eraReminder` | Era | string | `worldbuilder-world-foundation` → `foundation.md` |
-| `calendarConfig.weatherPools` | Weather Pools | object | `worldbuilder-calendar` → `notes/` (event notes) |
-| `storyTriggers` | Events / Recurring Events | StoryTrigger[ ] | `worldbuilder-calendar` → `notes/` (event notes) |
-| `eventCalendarSummary` | Event Calendar Summary | string | `worldbuilder-calendar` → `notes/` (event notes) |
+| `calendarConfig.weatherPools` | Weather Pools | object | `worldbuilder-world-foundation` → `project/foundation.md`; the export derives the pools as `worldbuilder-ainime-export/calendar.md` describes |
+| `storyTriggers` | Events / Recurring Events | StoryTrigger[ ] | `worldbuilder-story` (intention notes with a trigger day) + `worldbuilder-event` (event notes) → `notes/` |
+| `eventCalendarSummary` | Event Calendar Summary | string | `worldbuilder-event` → `notes/` (event notes) |
 | `calendarConfig.startingYear`, `calendarConfig.baseYear` | Starting Year | integer | Builder choice; a fresh world carries `baseYear` only, and whether `startingYear` is still read is unverified |
 | `calendarConfig.dailyInfluenceCapGain` / `dailyInfluenceCapLoss` | Daily Influence Cap (Gain / Loss) | integer | Builder choice (default 5). A fresh world also still writes the single `calendarConfig.dailyInfluenceCap` beside them; the split keys take precedence |
 | `calendarConfig.influenceMagnitudeTiers` | Influence Magnitude Ladder | string (one rung per line) | Builder choice, written in the world's terms |
@@ -189,7 +189,7 @@ Set `recurrence: "yearly"` for annual events (festivals, observances), `"weekly"
 
 **`enabled`** — Boolean. Disabled entries exist but never trigger.
 
-**`availableFromDay`** — Integer, optional. Shown as "Day" in the UI: the entry is held back until that in-game day. Absent means active from the start. Use it to keep deep lore from surfacing before the player has invested enough time.
+**`availableFromDay`** — Integer, optional. Shown as "Day" in the UI: the entry is held back until that in-game day. Absent means active from the start. Use it to keep deep lore from surfacing before the player has invested enough time. What this workflow's export writes into the field is set in the lore entry rules of `worldbuilder-ainime-export/SKILL.md` and checked in the pre-flight check of `worldbuilder-ainime-export/export-procedure.md`.
 
 **`title`** — String, optional. A display name for the entry in the World Builder's list.
 
@@ -227,7 +227,7 @@ The character note also carries a `sex` field. It is internal worldbuilder schem
 
 The `baseProfile` field is a single text block with no JSON sub-fields. The character note's sections ship into it in order: an unheaded preamble, then Background, Body, Soul, Relationships and Voice / Dialogue. Each section after the preamble opens with a plain-text heading line: the heading words on a line of their own, with no markdown heading marks and no `---` dividers. The card's Future Storylines ship in `futureStorySeeds`, not here, and are required for every character.
 
-See `worldbuilder-ainime-export/card-assembly.md` for the full assembly guide, register rules, and token targets.
+See `worldbuilder-ainime-export/card-assembly.md` for the full assembly guide and the register rules. The token targets are in the pre-flight check of `worldbuilder-ainime-export/export-procedure.md`.
 
 ### `appearance` — structure
 
@@ -542,7 +542,7 @@ The World Builder's AI builders save the instructions typed into them with the w
 
 ## Phase → Field Mapping
 
-All JSON fields are produced by `worldbuilder-ainime-export` reading from Wide-phase notes. This table shows which notes are the source for each field group.
+`worldbuilder-ainime-export` produces the JSON fields from these kinds of source: the foundation document, the direction document, the cast plan (`project/plan.md`), the notes in `notes/`, the export standards, the values a builder specifies, and the values set in the platform and preserved on re-export. The Field Map in `worldbuilder-ainime-export/SKILL.md` gives the source of each field group. The character field table in the same skill gives the source of each field of a character, among them `type`, which comes from the cast plan. The block below shows which document or note feeds which field.
 
 ### Wide-phase sources → ainime export input
 
@@ -552,15 +552,20 @@ All entity notes (character, location, faction, event, concept, story) sit in th
 project/foundation.md  → settingSummary, genre, inspirations, tonalInspirations,
                          keyTropesAndThemes, communityDescription, introText,
                          initialStoryArc, calendarConfig.eraReminder,
-                         calendarConfig.seasons/daysPerSeason/daysOfWeek/daySegments
+                         calendarConfig.seasons/daysPerSeason/daysOfWeek/daySegments,
+                         calendarConfig.weatherPools
                          [art style reference → artStyle.* prompts]
+                         [Daily Directive section, where the world has one → dailyPlannerDirective; a builder specifies it otherwise]
 
 notes/ (concept)       → loreEntries[]
 
-notes/ (event)         → calendarConfig.weatherPools, storyTriggers[] (events),
-                         eventCalendarSummary
+notes/ (location)      → locations (picture prompts)
+
+notes/ (event)         → storyTriggers[] (events), eventCalendarSummary
 
 project/direction.md   → arcManagerGuidance
+project/direction.md + notes/ (story, arc scope)
+                       → yearContexts
 notes/ (story, intention scope)
                        → storyTriggers[] (story events, where trigger day exists)
 

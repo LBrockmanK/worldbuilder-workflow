@@ -1,6 +1,6 @@
 # {{PROJECT_NAME}}
 
-> Project dashboard. Each section embeds a Base from `_bases/` — requires Obsidian 1.8+ with the Bases core plugin enabled.
+> Project dashboard. Each section embeds a Base from `_bases/` — requires Obsidian 1.12.2+ with the Bases core plugin enabled.
 
 ---
 

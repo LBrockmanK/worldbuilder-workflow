@@ -77,6 +77,6 @@ The skills use consistent terminology throughout. Key terms:
 - **`project/foundation.md`** — the foundation document, produced in the Foundation phase
 - **Character note** — the comprehensive Wide-phase document for a single character
 - **Concept note** — a discrete piece of world knowledge (exported as a lorebook entry)
-- **Story note** — a narrative direction document (direction, arc, or intention scope)
+- **Story note** — a narrative direction document (arc, intention or introduction scope)
 
 Full terminology reference: [`CONTEXT.md`](CONTEXT.md)
