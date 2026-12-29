@@ -11,8 +11,40 @@ Usage:
     python sbworld_tool.py prune --world W --manifest M --assets A
                                  [--apply [--in-place]]
 
-Output is non-destructive: nothing existing is overwritten. Targets that
-exist are refused; default names are timestamped. Standard library only.
+What each mode writes. Standard library only.
+
+extract unpacks into a temporary folder beside the target and gives it the
+target's name when every member is written; a target that exists is refused.
+
+prune without --apply is a dry run and writes nothing. --apply writes a new,
+dated manifest beside the manifest and moves no picture. --apply --in-place is
+the one mode that changes the folder: it copies the manifest
+(manifest.before-prune.json) and the dropped pictures into
+assets-pruned-<date and time>/ beside the assets folder, replaces the manifest
+in one step, and only then renames each dropped picture onto its own copy. No
+picture content and no manifest leaves the disk.
+
+A run that stops in place. Before the manifest is replaced, the manifest and
+every picture are as they were; a failed run removes its unchanged copies, a
+killed run leaves them. After the replace the new manifest is in force and
+dropped pictures may still stand in the assets folder; prune then refuses and
+names each assets-pruned-* folder that holds manifest.before-prune.json. It
+cannot tell whether such a folder belongs to the pictures it found. Three ways
+out, by hand; the first two hold only for a folder you have found to belong to
+this state. Undo: put manifest.before-prune.json back as the manifest and move
+the quarantined pictures that the assets folder lacks back into it. Finish:
+compare each picture the manifest does not list with the file of the same name
+in the quarantine folder, and move it out only when the two have the same
+bytes; a picture without an equal copy stays. Or unpack the archive again into
+a new folder. A killed run also leaves its two lock files (<manifest
+name>.prune-lock and <assets folder name>.prune-lock), which you remove by hand
+when no prune run is active.
+
+Gaps that the standard library cannot close: a program that saves the manifest
+between the last comparison and the replace, or saves a copy between its last
+comparison and the rename onto it or its removal, is not seen. Where the assets
+folder is a link to another disk, the rename fails after the replace; the tool
+reports the state and deletes nothing.
 """
 from __future__ import annotations
 
@@ -24,6 +56,7 @@ import re
 import shutil
 import sys
 import zipfile
+import zlib
 from pathlib import Path
 
 ASSET_URI = re.compile(r"asset://sandboxWorldAssets/([0-9A-Za-z-]+)")
@@ -56,32 +89,62 @@ def cmd_extract(archive: Path, into: Path | None) -> Path:
         into = archive.parent / f"extract-{archive.stem}-{stamp()}"
     if into.exists():
         raise ToolError(f"refusing to extract: target exists: {into}")
-    with zipfile.ZipFile(archive) as zf:
-        members = zf.infolist()
-        for info in members:
-            name = info.filename
-            if name in ("manifest.json", "world.json", "assets/"):
-                continue
-            if not ASSET_PATH.match(name):
-                raise ToolError(f"unexpected archive member: {name!r}")
-        into.mkdir(parents=True)
-        (into / "assets").mkdir()
-        for info in members:
-            name = info.filename
-            if name == "assets/":
-                continue
-            (into / name).write_bytes(zf.read(info))
+    try:
+        with zipfile.ZipFile(archive) as zf:
+            members = zf.infolist()
+            check_members([info.filename for info in members])
+            into.parent.mkdir(parents=True, exist_ok=True)
+            partial = into.parent / f"{into.name}.partial-{stamp()}-{os.getpid()}"
+            partial.mkdir()  # exclusive: from here on the folder is this run's own
+            try:
+                (partial / "assets").mkdir()
+                for info in members:
+                    if info.filename != "assets/":
+                        (partial / info.filename).write_bytes(zf.read(info))
+                os.rename(partial, into)
+            except BaseException:
+                shutil.rmtree(partial, ignore_errors=True)
+                raise
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError, OSError) as exc:
+        raise ToolError(f"cannot extract {archive}: {exc}")
     print(f"extracted {len(members)} members to {into}")
     return into
 
 
+def check_members(names: list[str]) -> None:
+    """Refuse, before anything is written, a member list that is not the archive's format."""
+    seen: dict[str, str] = {}
+    for name in names:
+        if name not in ("manifest.json", "world.json", "assets/") and not ASSET_PATH.match(name):
+            raise ToolError(f"unexpected archive member: {name!r}")
+        if name.casefold() in seen:
+            raise ToolError(f"archive members repeat a name (letter case ignored): "
+                            f"{seen[name.casefold()]!r} and {name!r}")
+        seen[name.casefold()] = name
+    for required in ("manifest.json", "world.json", "assets/"):
+        if required not in names:
+            raise ToolError(f"archive has no {required!r} member")
+
+
 # ---------------------------------------------------------------- shared
 
-def load_json(path: Path) -> tuple[dict, bytes]:
+def read_json(path: Path) -> tuple[dict, bytes]:
+    """The parsed object and the file's unmodified bytes."""
     if not path.is_file():
         raise ToolError(f"file not found: {path}")
-    raw = normalize_eol(path.read_bytes())
-    return json.loads(raw.decode("utf-8")), raw
+    try:
+        data = path.read_bytes()
+        value = json.loads(normalize_eol(data).decode("utf-8"))
+    except (OSError, ValueError, RecursionError) as exc:  # ValueError: not UTF-8 or not JSON
+        raise ToolError(f"cannot read {path} as JSON: {exc}")
+    if not isinstance(value, dict):
+        raise ToolError(f"{path}: the top level is not a JSON object")
+    return value, data
+
+
+def load_json(path: Path) -> tuple[dict, bytes]:
+    value, data = read_json(path)
+    return value, normalize_eol(data)
 
 
 AUDIT_ONLY_TRIGGER_KEYS = ("kind", "justification")
@@ -100,26 +163,39 @@ def serialize_manifest(manifest: dict, had_trailing_newline: bool) -> bytes:
 
 def derived_counts(manifest: dict, world: dict) -> dict:
     """Counts that can be derived from the data; the rest stay as recorded."""
-    counts = dict(manifest.get("counts", {}))
-    counts["bundledAssets"] = len(manifest.get("bundledAssets", []))
-    if "characters" in counts:
-        counts["characters"] = len(world.get("characters", []))
-    if "moods" in counts:
-        counts["moods"] = len(world.get("moods", []))
+    counts = manifest.get("counts", {})
+    if not isinstance(counts, dict):
+        raise ToolError("manifest counts is not an object")
+    counts = dict(counts)
+    counts["bundledAssets"] = len(bundled_entries(manifest))
+    for key in ("characters", "moods"):
+        if key in counts:
+            if not isinstance(world.get(key, []), list):
+                raise ToolError(f"world file {key} is not a list")
+            counts[key] = len(world.get(key, []))
     # bundledAudio is not derivable from world.json or the asset folder
     # (it counts audio files, of which the archive has no members); kept.
     return counts
 
 
+def bundled_entries(manifest: dict) -> list:
+    """The manifest's asset entries, each with a text id and a text path; a manifest without the list has none."""
+    entries = manifest.get("bundledAssets", [])
+    if not isinstance(entries, list) or not all(
+            isinstance(a, dict) and isinstance(a.get("id"), str) and isinstance(a.get("path"), str) for a in entries):
+        raise ToolError("manifest bundledAssets is not a list of objects that each hold a text id and a text path")
+    return entries
+
+
 def missing_assets(manifest: dict, world_raw: bytes) -> int:
-    bundled = {a["id"] for a in manifest.get("bundledAssets", [])}
+    bundled = {a["id"] for a in bundled_entries(manifest)}
     return len(referenced_ids(world_raw) - bundled)
 
 
 def check_asset_files(manifest: dict, assets: Path) -> None:
     if not assets.is_dir():
         raise ToolError(f"assets folder not found: {assets}")
-    entries = manifest.get("bundledAssets", [])
+    entries = bundled_entries(manifest)
     ids = [a["id"] for a in entries]
     if len(ids) != len(set(ids)):
         raise ToolError("manifest bundledAssets has duplicate ids")
@@ -143,118 +219,245 @@ def check_asset_files(manifest: dict, assets: Path) -> None:
 
 # ---------------------------------------------------------------- prune
 
-def cmd_prune(world_path: Path, manifest_path: Path, assets: Path, in_place: bool, apply: bool = False) -> Path | None:
-    """Dry run by default. With apply: write the new manifest, then move each
-    dropped file into assets-pruned-<stamp>/ (never unlink); undo on failure."""
-    world, world_raw = load_json(world_path)
-    manifest, manifest_raw = load_json(manifest_path)
-    check_asset_files(manifest, assets)
+MANIFEST_COPY = "manifest.before-prune.json"  # two full stops: no asset file can carry this name
+
+WAYS_OUT = (
+    "Three ways out, each done by hand; the first two hold only for a quarantine folder that you have found to "
+    f"belong to this state. To undo the run: put {MANIFEST_COPY} back as the manifest, and move the pictures in the "
+    "quarantine folder that the assets folder lacks back into the assets folder. To finish the run: first compare each "
+    "picture that the manifest does not list with the file of the same name in the quarantine folder, and move a "
+    "picture out of the assets folder only when that file is there and has the same bytes; a picture with no equal "
+    "copy stays in the assets folder, because it did not come from that run. Or leave the folder and unpack the "
+    "archive again into a new folder.")
+
+
+def publish_new(temp_path: Path, final_path: Path) -> None:
+    """Give a finished temporary file its name. A hard link refuses a taken name and never replaces anything."""
+    os.link(temp_path, final_path)
+    try:
+        os.unlink(temp_path)
+    except OSError as exc:  # the file is published; only the spare name stays
+        print(f"warning: temporary file left behind: {temp_path} ({exc})", file=sys.stderr)
+
+
+def write_new(path: Path, data: bytes) -> None:
+    """Create path in exclusive mode and write it; remove it again when the write fails."""
+    fh = open(path, "xb")  # FileExistsError leaves the other file alone: it is not ours
+    try:
+        with fh:
+            fh.write(data)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def copy_checked(source: Path, copy: Path, data: bytes | None = None) -> None:
+    """Copy one file (or the bytes already read from it) and compare the copy."""
+    if data is None:
+        data = source.read_bytes()
+    write_new(copy, data)
+    if copy.read_bytes() != data:
+        raise ToolError(f"copy differs from its source: {copy}")
+
+
+def take_out(picture: Path, copy: Path) -> None:
+    """Rename a picture onto this run's copy of it, after comparing the two once more."""
+    if picture.read_bytes() != copy.read_bytes():
+        raise ToolError(f"{picture.name} and its copy {copy} differ now; neither was replaced")
+    os.replace(picture, copy)
+
+
+def locked_message(lock: Path) -> str:
+    return (f"refusing to prune: lock file exists: {lock}. When no prune run is active, an earlier run was stopped; "
+            f"remove the lock by hand and run prune again, which then works or says what state the folder is in")
+
+
+def take_locks(manifest_lock: Path, assets_lock: Path) -> None:
+    """Create both lock files, the manifest's first; wait for neither."""
+    taken: list[Path] = []
+    try:
+        for lock in (manifest_lock, assets_lock):
+            try:
+                with open(lock, "xb"):
+                    pass
+            except FileExistsError:
+                raise ToolError(locked_message(lock))
+            except OSError as exc:
+                raise ToolError(f"cannot create the lock file {lock}: {exc}")
+            taken.append(lock)
+    except BaseException:
+        for lock in taken:
+            lock.unlink(missing_ok=True)
+        raise
+
+
+def read_state(world_path: Path, manifest_path: Path, assets: Path, apply: bool) -> tuple:
+    """Every check of prune that needs no write, on files read by this call."""
+    world, world_bytes = read_json(world_path)
+    manifest, original = read_json(manifest_path)
+    if "bundledAssets" not in manifest:
+        raise ToolError(f"manifest has no bundledAssets list: {manifest_path}")
+    try:
+        check_asset_files(manifest, assets)
+    except ToolError as exc:
+        raise ToolError(f"{exc}{stopped_run_hint(manifest, assets)}")
+    derived_counts(manifest, world)
+    world_raw = normalize_eol(world_bytes)
     refs = referenced_ids(world_raw)
     keep, drop = [], []
     for a in manifest["bundledAssets"]:
         (keep if a["id"] in refs else drop).append(a)
-    for a in drop:
-        print(f"{'removing' if apply else 'would remove'} {a['id']} ({a['kind']})")
+    if apply and drop and not keep:
+        raise ToolError(f"refusing to prune: the world file names none of the {len(drop)} assets the manifest lists")
+    return world, world_raw, manifest, original, keep, drop
+
+
+def stopped_run_hint(manifest: dict, assets: Path) -> str:
+    """What to add to a refusal when unlisted pictures stand beside a kept manifest copy; else nothing."""
+    if not assets.is_dir():
+        return ""
+    listed = {a["path"][len("assets/"):] for a in bundled_entries(manifest)}
+    if all(p.name in listed for p in assets.iterdir()):
+        return ""
+    found = sorted(str(p) for p in assets.parent.glob("assets-pruned-*") if (p / MANIFEST_COPY).is_file())
+    if not found:
+        return ""
+    return (f". Found beside the assets folder: {', '.join(found)}. This can be what an in-place run leaves when it "
+            f"was stopped after it replaced the manifest; the tool cannot tell whether a folder named here belongs "
+            f"to the pictures found, because a finished run leaves such a folder too. {WAYS_OUT}")
+
+
+def cmd_prune(world_path: Path, manifest_path: Path, assets: Path, in_place: bool, apply: bool = False) -> Path | None:
+    """Dry run by default. With apply: write a new dated manifest and move nothing;
+    with in_place too: replace the manifest and take the dropped pictures out."""
+    manifest_lock = manifest_path.with_name(manifest_path.name + ".prune-lock")
+    real_assets = assets.resolve()  # two spellings of one folder give one lock
+    assets_lock = real_assets.parent / f"{real_assets.name}.prune-lock"
+    for lock in (manifest_lock, assets_lock):
+        if os.path.lexists(lock):
+            raise ToolError(locked_message(lock))
+    state = read_state(world_path, manifest_path, assets, apply)
     if not apply:
-        print(f"dry run: {len(drop)} assets would be removed; nothing written (pass --apply)")
+        for a in state[5]:
+            print(f"would remove {a['id']} ({a.get('kind', 'no kind')})")
+        print(f"dry run: {len(state[5])} assets would be removed; nothing written (pass --apply)")
         return None
-    lock = manifest_path.with_name(manifest_path.name + ".prune-lock")
-    lock_owned = False
+    take_locks(manifest_lock, assets_lock)
     try:
-        try:
-            with open(lock, "xb"):  # exclusive: one prune --apply at a time per manifest
-                pass
-        except FileExistsError:
-            raise ToolError(f"refusing to prune: lock file exists (another run, or a stale lock "
-                            f"to remove by hand): {lock}")
-        lock_owned = True
-        return _apply_prune(world, world_raw, manifest, manifest_raw, manifest_path, assets,
-                            in_place, keep, drop)
+        # the folder may have changed before the locks were ours: read and check everything again
+        state = read_state(world_path, manifest_path, assets, apply)
+        return _apply_prune(*state, manifest_path, assets, in_place)
     finally:
-        if lock_owned:
-            lock.unlink(missing_ok=True)
+        assets_lock.unlink(missing_ok=True)
+        manifest_lock.unlink(missing_ok=True)
 
 
-def _apply_prune(world, world_raw, manifest, manifest_raw, manifest_path, assets, in_place, keep, drop) -> Path:
+def _apply_prune(world, world_raw, manifest, original, keep, drop, manifest_path, assets, in_place) -> Path:
+    for a in drop:
+        verb = "removing" if in_place else "leaving out of the new manifest"
+        print(f"{verb} {a['id']} ({a.get('kind', 'no kind')})")
     new_manifest = json.loads(json.dumps(manifest))
     new_manifest["bundledAssets"] = keep
     new_manifest["counts"] = derived_counts(new_manifest, world)
     new_manifest["missingAssets"] = missing_assets(new_manifest, world_raw)
+    normalized = normalize_eol(original)
+    if new_manifest == manifest:
+        manifest_bytes = normalized
+    else:
+        manifest_bytes = serialize_manifest(new_manifest, normalized.endswith(b"\n"))
     stamp_ = stamp()
-    target = manifest_path if in_place else manifest_path.with_name(f"manifest-pruned-{stamp_}.json")
-    quarantine = assets.parent / f"assets-pruned-{stamp_}"
-    # refusals first
-    if not in_place and target.exists():
+    if in_place:
+        return _prune_in_place(manifest_bytes, original, drop, manifest_path, assets, stamp_)
+    target = manifest_path.with_name(f"manifest-pruned-{stamp_}.json")
+    if target.exists():
         raise ToolError(f"refusing to write: target exists: {target}")
+    temp = target.with_name(f"{target.name}.tmp-{os.getpid()}")
+    try:
+        write_new(temp, manifest_bytes)
+        try:
+            publish_new(temp, target)
+        except BaseException:
+            temp.unlink(missing_ok=True)
+            raise
+    except FileExistsError as exc:
+        raise ToolError(f"refusing to write: target exists: {exc.filename2 or exc.filename}")
+    except OSError as exc:
+        raise ToolError(f"prune failed: cannot publish a new file in {target.parent} ({exc})")
+    print(f"wrote a manifest without {len(drop)} assets to {target}; no picture moved and {manifest_path} "
+          f"is unchanged")
+    return target
+
+
+def _prune_in_place(manifest_bytes, original, drop, manifest_path, assets, stamp_) -> Path:
+    quarantine = assets.parent / f"assets-pruned-{stamp_}"
     if quarantine.exists():
         raise ToolError(f"refusing to quarantine: folder exists: {quarantine}")
-    if new_manifest == manifest:
-        manifest_bytes = manifest_raw
-    else:
-        manifest_bytes = serialize_manifest(new_manifest, manifest_raw.endswith(b"\n"))
-    original_bytes = manifest_path.read_bytes() if in_place else None
-    moved: list[tuple[Path, Path]] = []
-    owns_quarantine = False
-    target_owned = False      # new target created by this run
-    replaced = False          # in-place manifest replaced by this run
-    temp: Path | None = None  # in-place temporary file created by this run
     try:
-        try:
-            quarantine.mkdir()  # atomic: success is the ownership claim
-        except FileExistsError:
-            raise ToolError(f"refusing to quarantine: folder exists: {quarantine}")
-        owns_quarantine = True
-        if in_place:
-            temp = target.with_name(target.name + f".tmp-{stamp_}")
-            with open(temp, "xb") as fh:  # exclusive; the original is never opened for writing
-                fh.write(manifest_bytes)
-            os.replace(temp, target)  # atomic landing
-            temp = None
-            replaced = True
-        else:
+        quarantine.mkdir()  # atomic: success is the ownership claim
+    except FileExistsError:
+        raise ToolError(f"refusing to quarantine: folder exists: {quarantine}")
+    except OSError as exc:
+        raise ToolError(f"prune failed: cannot create {quarantine} ({exc})")
+    pictures = [(assets / a["path"][len("assets/"):], quarantine / a["path"][len("assets/"):]) for a in drop]
+    copies: list[tuple[Path, Path]] = []  # (source, copy) pairs whose copy this run created
+    temp: Path | None = None              # temporary manifest, once this run has created it
+    try:
+        for source, copy, data in [(manifest_path, quarantine / MANIFEST_COPY, original),
+                                   *((s, c, None) for s, c in pictures)]:
             try:
-                fh = open(target, "xb")  # exclusive: never clobber another run's file
+                copy_checked(source, copy, data)
             except FileExistsError:
-                raise ToolError(f"refusing to write: target exists: {target}")
-            target_owned = True  # ours from the moment the open succeeded
-            with fh:
-                fh.write(manifest_bytes)
-        for a in drop:
-            src = assets / a["path"][len("assets/"):]
-            dst = quarantine / src.name
-            shutil.move(str(src), str(dst))
-            moved.append((src, dst))
+                raise
+            except BaseException:
+                copies.append((source, copy))
+                raise
+            copies.append((source, copy))
+        name = manifest_path.with_name(manifest_path.name + f".tmp-{stamp_}")
+        write_new(name, manifest_bytes)
+        temp = name
+        if manifest_path.read_bytes() != original:
+            raise ToolError(f"{manifest_path} changed during the run; it was not replaced")
+        os.replace(temp, manifest_path)  # the only step that changes what the folder means
     except BaseException as exc:
-        notes = []
-        try:
-            for src, dst in reversed(moved):
-                shutil.move(str(dst), str(src))
-            notes.append(f"{len(moved)} moved file(s) put back")
-            if temp is not None:
-                temp.unlink(missing_ok=True)
-                notes.append("temporary manifest removed")
-            if replaced:
-                restore = target.with_name(target.name + f".restore-{stamp_}")
-                with open(restore, "xb") as fh:
-                    fh.write(original_bytes)
-                os.replace(restore, target)
-                notes.append("original manifest restored")
-            elif in_place:
-                notes.append("original manifest was never modified")
-            if target_owned:
-                target.unlink(missing_ok=True)
-                notes.append("new manifest removed")
-            if owns_quarantine and not any(quarantine.iterdir()):
-                quarantine.rmdir()
-                notes.append("empty quarantine folder removed")
-        except OSError as rollback_exc:
-            raise ToolError(f"prune failed ({exc}) and ROLLBACK ALSO FAILED ({rollback_exc}); "
-                            f"done before that: {', '.join(notes) or 'nothing'}; check {quarantine} and {target}")
-        if isinstance(exc, OSError):
-            raise ToolError(f"prune failed ({exc}); rolled back: {', '.join(notes)}")
+        left = _clean_up(temp, copies, quarantine)
+        if isinstance(exc, (OSError, ToolError)):
+            note = f"; left in {quarantine}: {', '.join(left)}" if left else ""
+            raise ToolError(f"prune failed ({exc}); the manifest and the pictures were not changed by this run{note}")
         raise
-    print(f"pruned {len(drop)} assets (moved to {quarantine}); manifest written to {target}")
-    return target
+    try:
+        for picture, copy in pictures:
+            take_out(picture, copy)
+    except (OSError, ToolError) as exc:
+        raise ToolError(f"prune stopped after it replaced the manifest ({exc}). This run's own quarantine folder is "
+                        f"{quarantine}; it holds {MANIFEST_COPY} and a copy or the picture itself for each dropped "
+                        f"asset. {WAYS_OUT}")
+    print(f"pruned {len(drop)} assets (moved to {quarantine}); manifest written to {manifest_path}")
+    return manifest_path
+
+
+def _clean_up(temp: Path | None, copies: list, quarantine: Path) -> list[str]:
+    """After a failure before the replace: remove what is still only this run's; return what stays."""
+    left = []
+    if temp is not None:
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
+    for source, copy in copies:
+        if not os.path.lexists(copy):
+            continue  # its own write failed and it is gone already
+        try:
+            if copy.read_bytes() == source.read_bytes():
+                copy.unlink()
+                continue
+        except OSError:
+            pass
+        left.append(copy.name)
+    try:
+        quarantine.rmdir()  # succeeds only when empty
+    except OSError:
+        pass
+    return left
 
 
 # ---------------------------------------------------------------- cli
@@ -277,9 +480,9 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("prune", help="remove assets no world.json field references")
     common(r)
     r.add_argument("--apply", action="store_true",
-                   help="really prune: move files to assets-pruned-<stamp>/ and write the manifest (default: dry run)")
+                   help="write the pruned manifest; without --in-place a new dated file, and no picture moves (default: dry run)")
     r.add_argument("--in-place", action="store_true",
-                   help="with --apply, overwrite the manifest (default: timestamped copy beside it)")
+                   help="with --apply, replace the manifest and move dropped pictures to assets-pruned-<stamp>/")
 
     args = sys.argv[1:] if argv is None else argv
     if args and args[0] == "build":  # whatever follows is ignored: no option of the old build is parsed
