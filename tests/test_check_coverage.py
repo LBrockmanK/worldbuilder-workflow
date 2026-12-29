@@ -379,6 +379,50 @@ class WorldModeTests(CheckerCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(self.fails(result), [])
 
+    def test_an_invented_story_seed_row_is_a_written_claim(self):
+        for cell in ('invented', 'Invented'):
+            with self.subTest(cell=cell):
+                ledger = ALICE_LEDGER.replace(
+                    '| Story Seeds | 1 | claim | alice-source.md |',
+                    f'| Story Seeds | 1 | claim | {cell} |')
+                self.put('notes/Alice.md', alice_note(ledger=ledger))
+                result = self.world()
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn('0 failure(s), 0 flagged, 0 pending',
+                              result.stdout)
+
+    def test_invented_outside_story_seeds_fails(self):
+        ledger = ALICE_LEDGER.replace(
+            '| Soul | 1 | claim | alice-source.md |',
+            '| Soul | 1 | claim | invented |')
+        self.put('notes/Alice.md', alice_note(ledger=ledger))
+        result = self.world()
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(any('Soul 1' in l and 'only a Story Seeds row' in l
+                            for l in self.fails(result)), result.stdout)
+
+    def struck_seed_world(self, later_entry):
+        """Three seeds with the second struck: its two rows are gone, and the
+        third seed's row carries `later_entry`."""
+        seeds = ("**Introduction**\n\nCondition: arrival. She waves.\n\n"
+                 "**The well**\n\nCondition: drought. She draws water.")
+        ledger = ALICE_LEDGER + (
+            f"\n| Story Seeds | {later_entry} | claim | alice-source.md | |")
+        self.put('notes/Alice.md', alice_note(ledger=ledger, seeds=seeds))
+        return self.world()
+
+    def test_a_struck_seed_with_its_rows_removed_and_renumbered_passes(self):
+        result = self.struck_seed_world('2')
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_a_struck_seed_with_the_later_rows_not_renumbered_fails(self):
+        result = self.struck_seed_world('3')
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(any('Story Seeds 3' in l and 'no such entry' in l
+                            for l in self.fails(result)), result.stdout)
+        self.assertTrue(any('Story Seeds 2 has no ledger row' in l
+                            for l in self.fails(result)), result.stdout)
+
     def test_a_clean_world_with_a_one_sided_relationship_has_a_zero_summary(self):
         self.put('notes/Bob.md', bob_note(
             ledger="| Background | 1 | claim | bob-source.md | |\n"

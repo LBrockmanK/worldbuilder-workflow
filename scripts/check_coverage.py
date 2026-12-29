@@ -351,6 +351,12 @@ def check_ledger(root, note, report):
             report.fail(f'{note.name}: ledger row {label} names no source '
                         '(write the source, or leave the claim unwritten and '
                         'flagged)')
+        elif source.casefold() == 'invented':
+            # a seed the writer made up; every other claim needs a source
+            if section != 'Story Seeds':
+                report.fail(f'{note.name}: ledger row {label} is invented, '
+                            'but only a Story Seeds row may be; name its '
+                            'source')
         elif source.casefold().startswith('inferred:'):
             if not source[len('inferred:'):].strip():
                 report.fail(f'{note.name}: ledger row {label} is inferred '

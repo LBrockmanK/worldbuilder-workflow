@@ -13,8 +13,7 @@ another type is skipped, and a skipped note is not checked: a SKIPPED entity
 note (for example one given a mistyped `--type`) is to be resolved by the
 caller. A waiver applies to every note of the run, so run the script once per
 set of waivers. The checks that can be waived are `introduction`,
-`scene-effects`, `concept-layer`, `concept-aliases` and
-`concept-description`.
+`scene-effects`, `concept-aliases` and `concept-description`.
 
 The checks read no meaning: whether the entries are good stays with the
 critic. The player-name check reads the section `## Forbidden player names`
@@ -45,8 +44,7 @@ import yaml  # noqa: E402
 
 TYPES = ('character', 'story', 'event', 'concept', 'faction', 'location')
 WAIVER_TYPE = {'introduction': 'character', 'scene-effects': 'event',
-               'concept-layer': 'concept', 'concept-aliases': 'concept',
-               'concept-description': 'concept'}
+               'concept-aliases': 'concept', 'concept-description': 'concept'}
 WAIVERS = tuple(WAIVER_TYPE)
 STORY_SECTIONS = ('Design Notes', 'Situation', 'Story Possibilities')
 SCOPES = ('arc', 'intention', 'introduction')
@@ -581,6 +579,15 @@ def same_file(a, b):
         os.path.realpath(b))
 
 
+def linked_front(target):
+    """The properties of the file a link points at; none when it cannot be
+    read."""
+    try:
+        return split_frontmatter(read_lines(target))[0]
+    except (OSError, UnicodeDecodeError):
+        return {}
+
+
 def check_story(note, result, root):
     scope = note.prop('scope')
     scope_text = '' if scope is None else str(scope)
@@ -598,16 +605,19 @@ def check_story(note, result, root):
                                               'direction.md')):
             result.fail("property up does not point to the world's "
                         'direction document (project/direction.md)')
-    elif scope_text == 'intention':
+    elif scope_text in ('intention', 'introduction'):
         if not os.path.isfile(target):
             result.fail('property up points to a note that cannot be found '
                         f'({os.path.basename(target)})')
         else:
-            try:
-                front = split_frontmatter(read_lines(target))[0]
-            except (OSError, UnicodeDecodeError):
-                front = {}
-            if (type_name(front.get('type')) != 'story'
+            front = linked_front(target)
+            if scope_text == 'introduction':
+                if type_name(front.get('type')) != 'character':
+                    result.fail('property up points to '
+                                f'{os.path.basename(target)}, which is not a '
+                                'character note; the parent of an '
+                                "introduction is the character's note")
+            elif (type_name(front.get('type')) != 'story'
                     or str(front.get('scope')) != 'arc'):
                 result.fail('property up does not point to an arc '
                             f'({os.path.basename(target)})')
@@ -631,11 +641,6 @@ def check_event(note, result, waive):
 
 def check_concept(note, result, waive):
     layer = note.prop('layer')
-    if 'concept-layer' in waive:
-        result.waived.append('concept-layer')
-    elif blank_prop(layer):
-        result.fail('property layer is empty; it must be surface, mid or '
-                    'deep')
     if not blank_prop(layer) and str(layer) not in LAYERS:
         result.fail(f'property layer is {str(layer)!r}; it must be '
                     'surface, mid or deep')
