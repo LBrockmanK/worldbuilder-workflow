@@ -21,7 +21,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-import fixture
 from fixture import SEGMENTS, clean_world_json, run_main
 from test_export_field_agreement import ROOT, changed, flat, read
 
