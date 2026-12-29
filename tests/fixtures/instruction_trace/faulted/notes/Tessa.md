@@ -74,7 +74,7 @@ Her hair is brown and cut to the jaw. Her eyes are grey. Wind has burned the ski
 
 ## Soul
 
-- When silver comes in, she drops a third of it into the tin under the stern board before she buys food, because she wants the skiff paid off and held in her own name. *(core want)*
+- When silver comes in, she drops 1 coin in 3 into the tin under the stern board before she buys food, because she wants the skiff paid off and held in her own name. *(core want)*
 - When Hask walks down her jetty, she unties and rows to the far bank until he leaves, because she is afraid he will take the skiff for the debt. *(core fear)*
 - When someone offers to let a debt stand for her, she always refuses and pays in rope or fish the same week, because she believes a lender who waits gains a claim on her boat. *(false belief)*
 - When paying the salt tithe in full would leave the table at home short, she declares less salt than she holds, sends the difference home and afterwards mends other people's nets for free, because she ranks the people who eat with her above the guild's rule. *(value-conflict stance)*
@@ -96,8 +96,8 @@ Her hair is brown and cut to the jaw. Her eyes are grey. Wind has burned the ski
 - A week when the harbour payment falls due, after the player has crossed with her several times.
   At dawn, Hask walks down her jetty with the ledger book under his arm while the player sits in the skiff. Tessa unties, rows for the far bank and asks the player to keep low. On the far bank, she offers the player fish for silence before she asks for any help.
 - **The hidden sack**
-  Tessa sets 3 sacks on the scale and leaves a fourth under the thwart of her skiff. If the player sees the fourth sack, she says it feeds her brother and asks what the player wants for silence.
-- **The night call** — Lamplight Night, after dark, with skins of ice on the river.
-  Tessa lights the stern lamp, hands the player the second oar and goes to answer a call from the far bank.
+  Tessa sets 3 sacks on the scale and leaves 1 more under the thwart of her skiff. If the player sees the hidden sack, she says it feeds her brother and asks what the player wants for silence.
+- **The night call** — Lamplight Night, after dark, with thin ice on the river.
+  Tessa lights the stern lamp, hands the player the spare oar and goes to answer a call from the far bank.
 - **The heron lamp** — A spring evening after the ice goes out.
   Tessa finds Bram's old stern lamp under a loose board on the jetty, with a heron cut into its base to match her tattoo. She asks the player to hold it while she scrapes the glass clean. She talks about the night he went out with it.

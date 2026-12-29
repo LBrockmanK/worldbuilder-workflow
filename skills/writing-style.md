@@ -64,7 +64,7 @@ Use "is" and "has" directly. Don't substitute elaborate constructions.
 Don't add statements about importance, legacy, or meaning. If something matters, the facts make that clear without announcement.
 
 - Wrong: "The founding betrayal is a pivotal moment that underscores the community's enduring wound."
-- Right: "Three families left after the betrayal. The ones who stayed have never discussed it publicly."
+- Right: "Three families left after the betrayal. The ones who stayed discuss it only in private."
 
 "Pivotal," "enduring," "testament," "underscores," "highlights," "reflects broader": cut them. They add length without adding information.
 
@@ -165,14 +165,14 @@ For each detail, ask whether it changes behavior. Specify the details that lock 
 Metaphor, evocative language, and atmospheric color belong in prose outputs. In spec documents they are noise. State the thing directly.
 
 - Wrong: "Her silence stretches like frost across the room."
-- Right: "She goes quiet when this subject comes up and doesn't re-engage until it passes."
+- Right: "She goes quiet when this subject comes up and stays quiet until it passes."
 
 ### No -ing padding
 
 Don't tack present participle phrases onto sentences to add apparent depth.
 
 - Wrong: "He keeps to himself, reflecting his distrust of outsiders and underscoring the community's broader insularity."
-- Right: "He keeps to himself. He doesn't trust outsiders. Most of the community is the same way."
+- Right: "He keeps to himself. He trusts only people born here. Most of the community is the same way."
 
 Each thought is its own sentence.
 

@@ -28,7 +28,7 @@ Invented notes, written for this fixture world.
 - When she talks about money she turns her left palm down on her thigh and holds it there.
 - On a moving deck she stands with her feet wide and keeps both knees loose.
 - Before she answers a hard question she wets a finger and holds it up to check the wind, indoors as well as out.
-- When silver comes in she drops a third of it into the tin under the stern board before she buys food. She says she wants the skiff paid off and held in her own name.
+- When silver comes in she drops 1 coin in 3 into the tin under the stern board before she buys food. She says she wants the skiff paid off and held in her own name.
 - When Hask, the harbour clerk, walks down her jetty, she unties and rows to the far bank until he leaves. She says she is afraid he will take the skiff for the debt.
 - Hask once offered to let a payment stand until spring. Tessa refused and paid him in rope and fish that same week. She says a lender who waits gains a claim on her boat.
 - When paying the salt tithe in full would leave the table at home short, she declares less salt than she holds, sends the difference home and afterwards mends other people's nets for free. She says the people who eat with her rank above the guild's rule.

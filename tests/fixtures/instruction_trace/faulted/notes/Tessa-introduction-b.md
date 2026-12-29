@@ -26,7 +26,7 @@ up: "[Tessa](Tessa.md)"
 
 - It is the morning of the player's first market day.
 - Corin and Maud are both present: Corin waits for a fare of his own, and Maud counts her sacks.
-- The player has a load to move before dark and no boat of their own, so hiring a ferrier is the first thing to arrange.
+- The bridge is down, so a new arrival has to hire a ferry to reach a bed.
 
 ## Story Possibilities
 

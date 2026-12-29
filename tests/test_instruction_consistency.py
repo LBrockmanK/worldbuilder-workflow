@@ -1521,3 +1521,68 @@ def test_the_trace_ledger_names_no_platform_field():
 def test_a_field_name_in_the_trace_ledger_is_caught():
     assert_rejected(check_trace_ledger, mutate(
         trace_note(), 'the exported appearance text', '`appearance`'))
+
+
+# -- negative constructions: the check, the two findings, the examples -------
+
+def check_background_positive(card):
+    block = flat(card.split('**Background entries:**')[1]
+                 .split('**Body preamble:**')[0])
+    assert ('positive statements (`skills/writing-style.md`, write positive '
+            'statements and four failure modes)') in block
+    assert ('violation: either half of the pair says what is not there or '
+            'does not happen ("not", "never", "without")') in block
+
+
+def test_the_critic_checks_background_for_negative_constructions():
+    check_background_positive(character('card-format.md'))
+
+
+def test_a_background_list_without_that_check_is_caught():
+    card = character('card-format.md')
+    start = card.index('- Positive statements (')
+    end = card.index('**Body preamble:**')
+    assert_rejected(check_background_positive,
+                    card[:start] + card[end:])
+
+
+def check_one_finding_per_rule(review):
+    assert ('an entry that violates two rules gets two findings, one per '
+            'rule, also when one repair would settle both.') in flat(
+                section(review, 'Phase 2: Review'))
+
+
+def test_the_critic_reports_each_violated_rule():
+    check_one_finding_per_rule(skill_text('review'))
+
+
+def test_a_review_that_may_merge_two_rules_is_caught():
+    assert_rejected(check_one_finding_per_rule, mutate(
+        skill_text('review'),
+        ' An entry that violates two rules gets two findings, one per rule, '
+        'also when one repair would settle both.', ''))
+
+
+def check_right_examples_are_positive(guide):
+    """The first quoted text of each line marked Right or Strong."""
+    examples = [re.search(r'"([^"]*)"', line).group(1)
+                for line in guide.splitlines()
+                if re.match(r'- (Right|Strong)\b', line)]
+    assert examples
+    negative = re.compile('\\b(not|never|without)\\b|n[\'\u2019]t\\b', re.I)
+    for quote in examples:
+        assert not negative.search(quote), quote
+
+
+def test_no_right_example_holds_a_negative_construction():
+    check_right_examples_are_positive(style())
+
+
+@pytest.mark.parametrize('new, old', [
+    ('discuss it only in private.', 'have never discussed it publicly.'),
+    ('stays quiet until it passes.', "doesn't re-engage until it passes."),
+    ('He trusts only people born here.', "He doesn't trust outsiders."),
+])
+def test_a_negative_right_example_is_caught(new, old):
+    assert_rejected(check_right_examples_are_positive,
+                    mutate(style(), new, old))

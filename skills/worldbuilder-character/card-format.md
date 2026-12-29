@@ -343,6 +343,10 @@ violation pattern — it does not reproduce the full rule text.
 - Orwell co-anchor (`skills/writing-style.md`, Style Model).
 - Trait-word ban (`skills/writing-style.md`, Content Standards).
   Violation: trait adjective anywhere in a Background entry.
+- Positive statements (`skills/writing-style.md`, Write positive
+  statements and Four Failure Modes). Violation: either half of the pair
+  says what is not there or does not happen ("not", "never", "without")
+  instead of what is or does.
 
 **Body preamble:**
 - Short descriptive prose before the first bullet (this document,

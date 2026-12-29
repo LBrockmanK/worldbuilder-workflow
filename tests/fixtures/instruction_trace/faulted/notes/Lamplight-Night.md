@@ -31,7 +31,7 @@ layer: ""
 
 ## What Happens
 
-- Late autumn, once a year, on the first evening the river skins with ice.
+- Each year in late autumn, on the evening thin ice first forms on the river.
 - Every household may come. Ferriers, guild members and traders bring food.
 - People set lamps on the steps and on moored boats, then eat at long tables in the Tide Market.
 

@@ -30,7 +30,7 @@ Open the format document's `## Review criteria` section. If it exists, use its C
 
 ### Phase 2: Review
 
-Read each entry in the document. For each entry, check it against every applicable rule from the Checks list (section-scoped checks filtered by which section the entry belongs to; document-level checks applied across the whole document). Also check against `docs/slop-phrases.md` and `../writing-style.md`. Record each finding with: the rule violated (by name and location in the format doc or shared resource), the entry text, and the specific violation.
+Read each entry in the document. For each entry, check it against every applicable rule from the Checks list (section-scoped checks filtered by which section the entry belongs to; document-level checks applied across the whole document). Also check against `docs/slop-phrases.md` and `../writing-style.md`. Record each finding with: the rule violated (by name and location in the format doc or shared resource), the entry text, and the specific violation. An entry that violates two rules gets two findings, one per rule, also when one repair would settle both.
 
 **Evidence readback.** For a note with a coverage ledger, read each Background, Soul and Voice / Dialogue entry against the evidence its ledger row cites (`../source-extraction-standard.md`, The evidence readback). The ledger is read as evidence and is not itself reviewed, although it sits in the exempt Design Notes. Whether an invented seed carries its mark is not part of this readback; the card format's Checks cover it.
 

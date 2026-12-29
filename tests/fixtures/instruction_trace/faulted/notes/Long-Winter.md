@@ -24,8 +24,8 @@ up: "[Direction](../project/direction.md)"
 
 ## Situation
 
-- The first frost has come and the guild's storehouse is lower than usual after the flood.
-- The ferriers earn their bread from crossings, and ice on the river stops the boats.
+- The first frost has come and the guild's stores are lower than usual after the flood.
+- The ferriers earn their living from crossings, and ice on the river stops the boats.
 - The Wharf Guild wants payment before it lends grain. The ferriers want grain on trust.
 - The freeze is expected within the week.
 - The arc opens to a player who has crossed the river at least once.

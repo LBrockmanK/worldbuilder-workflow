@@ -1,7 +1,7 @@
 ---
 type: event
 title: Lamplight-Night
-description: "For one evening the town leaves its debts unspoken, and lender and borrower eat at the same tables."
+description: "For 1 evening the town leaves its debts unspoken, and lender and borrower eat at the same tables."
 tags: []
 created: "[[2026-12-29]]"
 resources: []
@@ -31,7 +31,7 @@ layer: ""
 
 ## What Happens
 
-- Late autumn, once a year, on the first evening the river skins with ice.
+- Each year in late autumn, on the evening thin ice first forms on the river.
 - Every household may come. Ferriers, guild members and traders bring food.
 - People set lamps on the steps and on moored boats, then eat at long tables in the Tide Market.
 - The custom began after a winter when families went hungry rather than sit with their lenders. It marks the close of the crossing season.
