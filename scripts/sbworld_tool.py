@@ -15,11 +15,13 @@ What each mode writes. Standard library only.
 
 extract unpacks into a temporary folder beside the target and gives it the
 target's name when every member is written; a target that exists is refused.
-A failed run removes only what it created; when something else stands in the
-temporary folder, the folder stays and the error line names it.
+A failed run removes only the files it wrote and only while each is unchanged;
+when something else stands in the temporary folder, or a file there was replaced
+or rewritten, it stays with the folder and the error line names the folder.
 
-prune refuses a manifest or a world file that repeats a key, and a manifest
-with a number that writing it again would change.
+prune refuses a manifest or a world file that repeats a key or holds NaN or an
+infinity, a manifest with a number that writing it again would change, and a
+listed picture that is a symbolic link (the assets folder itself may be one).
 
 prune without --apply is a dry run and writes nothing. --apply writes a new,
 dated manifest beside the manifest and moves no picture. --apply --in-place is
@@ -27,7 +29,8 @@ the one mode that changes the folder: it copies the manifest
 (manifest.before-prune.json) and the dropped pictures into
 assets-pruned-<date and time>/ beside the assets folder, replaces the manifest
 in one step, and only then renames each dropped picture onto its own copy. No
-picture content and no manifest leaves the disk.
+picture content and no manifest leaves the disk. A new manifest is published
+only while its temporary file holds the bytes this run wrote.
 
 A run that stops in place. Before the manifest is replaced, the manifest and
 every picture are as they were; a failed run removes its unchanged copies, a
@@ -44,11 +47,13 @@ bytes; a picture without an equal copy stays, and a person has to look at it,
 because the tool cannot tell why the two differ. Or unpack the archive again into
 a new folder. A killed run also leaves its two lock files (<manifest
 name>.prune-lock and <assets folder name>.prune-lock), which you remove by hand
-when no prune run is active.
+when no prune run is active. A run that cannot remove one of its locks says so,
+and says whether the prune itself was completed.
 
-Gaps that the standard library cannot close: a program that saves the manifest
-between the last comparison and the replace, or saves a copy between its last
-comparison and the rename onto it or its removal, is not seen. Where the assets
+Gaps that the standard library cannot close: a program that saves the manifest,
+its saved copy or the temporary manifest between the last comparisons and the
+replace, or saves a copy between its last comparison and the rename onto it or
+its removal, is not seen. Where the assets
 folder is a link to another disk, the rename fails after the replace; the tool
 reports the state and deletes nothing.
 """
@@ -62,12 +67,11 @@ import os
 import re
 import sys
 import zipfile
-import zlib
 from pathlib import Path
 from typing import NamedTuple
 
 ASSET_URI = re.compile(r"asset://sandboxWorldAssets/([0-9A-Za-z-]+)")
-ASSET_PATH = re.compile(r"^assets/([0-9A-Za-z-]+)\.([A-Za-z0-9]+)$")
+ASSET_PATH = re.compile(r"^assets/([0-9A-Za-z-]+)\.([A-Za-z0-9]+)\Z")
 
 
 class ToolError(Exception):
@@ -106,32 +110,45 @@ def cmd_extract(archive: Path, into: Path | None) -> Path:
             into.parent.mkdir(parents=True, exist_ok=True)
             partial = into.parent / f"{into.name}.partial-{stamp()}-{os.getpid()}"
             partial.mkdir()  # exclusive: from here on the folder is this run's own
-            made: list[Path] = []  # the files and, after them, the folder that this run created inside it
+            made: list[tuple[Path, tuple | None]] = []  # what this run created inside it; a file with its identity
             try:
                 (partial / "assets").mkdir()
-                made.append(partial / "assets")
+                made.append((partial / "assets", None))
                 for info in members:
+                    data = zf.read(info)  # the assets/ entry too: reading is what finds damage
                     if info.filename != "assets/":
-                        write_new(partial / info.filename, zf.read(info))  # never over a file that stands there
-                        made.append(partial / info.filename)
+                        write_new(partial / info.filename, data)  # never over a file that stands there
+                        made.append((partial / info.filename, identity(partial / info.filename)))
+                    elif data:
+                        raise ToolError(f"cannot extract {archive}: the assets/ member is not empty")
                 os.rename(partial, into)
             except BaseException as exc:
                 if _remove_own(made, partial) or not isinstance(exc, Exception):
                     raise
                 raise ToolError(f"cannot extract {archive}: {exc}; left in place, because it holds what this run "
                                 f"did not create or could not remove: {partial}")
-    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError, OSError,
-            ValueError) as exc:  # ValueError: a member name that is not in the encoding it declares
-        raise ToolError(f"cannot extract {archive}: {exc}")
+    except ToolError:
+        raise
+    except Exception as exc:  # a damaged archive raises many types: one per compression method, and more
+        raise ToolError(f"cannot extract {archive}: {str(exc) or type(exc).__name__}")
     print(f"extracted {len(members)} members to {into}")
     return into
 
 
-def _remove_own(made: list[Path], folder: Path) -> bool:
-    """Remove this run's files and then its folders, a folder only when empty; say whether all of it is gone."""
-    for path in [*reversed(made), folder]:
+def identity(path: Path) -> tuple:
+    """What tells a file this run wrote from one that was put or written there since."""
+    s = os.stat(path, follow_symlinks=False)
+    return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns
+
+
+def _remove_own(made: list[tuple[Path, tuple | None]], folder: Path) -> bool:
+    """Remove this run's unchanged files and its folders, a folder only when empty; say whether all of it is gone."""
+    for path, written in [*reversed(made), (folder, None)]:
         try:
-            path.rmdir() if path.is_dir() else path.unlink(missing_ok=True)
+            if written is None:
+                path.rmdir()
+            elif identity(path) == written:
+                path.unlink()
         except OSError:
             pass
     return not os.path.lexists(folder)
@@ -169,7 +186,8 @@ def read_json(path: Path, **hooks) -> tuple[dict, bytes]:
 
 
 def rewrite_hooks(path: Path, numbers: bool) -> dict:
-    """json.loads hooks that refuse what parsing would lose: a repeated key, and with numbers a changed number."""
+    """json.loads hooks that refuse a repeated key and what is not JSON (NaN, the infinities), and with numbers
+    a number that writing again would change."""
     def pairs(items):
         keys = set()
         for key, _ in items:
@@ -183,13 +201,19 @@ def rewrite_hooks(path: Path, numbers: bool) -> dict:
 
     def number(text):
         value = float(text)
-        if Decimal(text) != Decimal(repr(value)):  # also a number too large, which reads as infinity
+        try:
+            same = Decimal(text) == Decimal(repr(value))  # a number too large reads as infinity and differs
+        except ArithmeticError:  # an exponent that Decimal itself refuses
+            same = False
+        if not same:
             refuse(text)
         return value
 
-    if not numbers:
-        return {"object_pairs_hook": pairs}
-    return {"object_pairs_hook": pairs, "parse_float": number, "parse_constant": refuse}
+    def constant(text):
+        raise ToolError(f"{path}: the number {text} is not JSON")
+
+    hooks = {"object_pairs_hook": pairs, "parse_constant": constant}
+    return {**hooks, "parse_float": number} if numbers else hooks
 
 
 def load_json(path: Path) -> tuple[dict, bytes]:
@@ -201,13 +225,14 @@ AUDIT_ONLY_TRIGGER_KEYS = ("kind", "justification")
 
 
 def referenced_ids(world_raw: bytes) -> set[str]:
-    """Ids named in the raw text, and in the decoded keys and strings, where a slash may be written escaped."""
+    """Ids named in the decoded keys and strings, where a character may be written escaped; in the raw text
+    only when it does not parse."""
     text = world_raw.decode("utf-8")
-    found = set(ASSET_URI.findall(text))
     try:
         rest = [json.loads(text)]
     except (ValueError, RecursionError):
-        return found
+        return set(ASSET_URI.findall(text))
+    found: set[str] = set()
     while rest:  # a loop, so that a deeply nested file cannot exhaust the stack here
         value = rest.pop()
         if isinstance(value, str):
@@ -337,6 +362,22 @@ def copy_checked(source: Path, copy: Path, data: bytes | None, mine: list) -> No
         raise ToolError(f"copy differs from its source: {copy}")
 
 
+def check_temp(temp: Path, data: bytes) -> None:
+    """Refuse to publish a temporary manifest that no longer holds what this run wrote."""
+    if temp.read_bytes() != data:
+        raise ToolError(f"the temporary manifest {temp} changed during the run; it was left and not published")
+
+
+def remove_temp(temp: Path, data: bytes) -> bool:
+    """Remove the temporary manifest only while it holds what this run wrote; say whether it is gone."""
+    try:
+        if temp.read_bytes() == data:
+            temp.unlink()
+    except OSError:
+        pass
+    return not os.path.lexists(temp)
+
+
 def take_out(picture: Path, copy: Path) -> None:
     """Rename a picture onto this run's copy of it, after comparing the two once more."""
     if picture.read_bytes() != copy.read_bytes():
@@ -362,10 +403,24 @@ def take_locks(manifest_lock: Path, assets_lock: Path) -> None:
             except OSError as exc:
                 raise ToolError(f"cannot create the lock file {lock}: {exc}")
             taken.append(lock)
-    except BaseException:
-        for lock in taken:
-            lock.unlink(missing_ok=True)
+    except BaseException as exc:
+        stuck = release_locks(taken)
+        if stuck and isinstance(exc, ToolError):
+            raise ToolError(f"{exc}; also {stuck}")
         raise
+
+
+def release_locks(locks: list[Path]) -> str:
+    """Remove each lock by itself; say which stay, or nothing."""
+    stuck = []
+    for lock in locks:
+        try:
+            lock.unlink(missing_ok=True)
+        except OSError as exc:
+            stuck.append(f"{lock} ({exc})")
+    if not stuck:
+        return ""
+    return f"a lock file could not be removed and is to be removed by hand: {', '.join(stuck)}"
 
 
 class PruneState(NamedTuple):
@@ -388,9 +443,14 @@ def read_state(world_path: Path, manifest_path: Path, assets: Path, apply: bool)
         check_asset_files(manifest, assets)
     except ToolError as exc:
         raise ToolError(f"{exc}{stopped_run_hint(manifest, assets)}")
+    for a in bundled_entries(manifest):
+        picture = assets / a["path"][len("assets/"):]
+        if picture.is_symlink():  # moving another picture out could leave it pointing at nothing
+            raise ToolError(f"refusing to prune: a listed picture is a symbolic link: {picture}")
     derived_counts(manifest, world)
     for key in ("characters", "moods"):
-        if key not in world and manifest.get("counts", {}).get(key, 0) != 0:
+        count = manifest.get("counts", {}).get(key, 0)
+        if key not in world and (isinstance(count, bool) or count != 0):
             raise ToolError(f"manifest counts {key}, but the world file has no {key} list: {world_path}")
     world_raw = normalize_eol(world_bytes)
     refs = referenced_ids(world_raw)
@@ -428,15 +488,16 @@ def stopped_run_hint(manifest: dict, assets: Path) -> str:
 def cmd_prune(world_path: Path, manifest_path: Path, assets: Path, in_place: bool, apply: bool = False) -> Path | None:
     """Dry run by default. With apply: write a new dated manifest and move nothing;
     with in_place too: replace the manifest and take the dropped pictures out."""
-    for path in (world_path, manifest_path):  # "." has no name to build a lock file's name from
-        if not path.is_file():
-            raise ToolError(f"file not found: {path}")
-    manifest_lock = manifest_path.with_name(manifest_path.name + ".prune-lock")
     real_assets = assets.resolve()  # two spellings of one folder give one lock
     assets_lock = real_assets.parent / f"{real_assets.name}.prune-lock"
+    # "." has no name to build the manifest's lock name from; the file check below refuses it
+    manifest_lock = manifest_path.parent / f"{manifest_path.name}.prune-lock" if manifest_path.name else None
     for lock in (manifest_lock, assets_lock):
-        if os.path.lexists(lock):
+        if lock is not None and os.path.lexists(lock):
             raise ToolError(locked_message(lock))
+    for path in (world_path, manifest_path):
+        if not path.is_file():
+            raise ToolError(f"file not found: {path}")
     state = read_state(world_path, manifest_path, assets, apply)
     if not apply:
         for a in state.drop:
@@ -447,10 +508,19 @@ def cmd_prune(world_path: Path, manifest_path: Path, assets: Path, in_place: boo
     try:
         # the folder may have changed before the locks were ours: read and check everything again
         state = read_state(world_path, manifest_path, assets, apply)
-        return _apply_prune(state, manifest_path, assets, in_place)
-    finally:
-        assets_lock.unlink(missing_ok=True)
-        manifest_lock.unlink(missing_ok=True)
+        result = _apply_prune(state, manifest_path, assets, in_place)
+    except Exception as exc:
+        stuck = release_locks([assets_lock, manifest_lock])
+        if stuck:
+            raise ToolError(f"{exc}; the prune was not completed, and {stuck}")
+        raise
+    except BaseException:
+        release_locks([assets_lock, manifest_lock])
+        raise
+    stuck = release_locks([assets_lock, manifest_lock])
+    if stuck:
+        raise ToolError(f"the prune was completed, but {stuck}")
+    return result
 
 
 def _apply_prune(state: PruneState, manifest_path: Path, assets: Path, in_place: bool) -> Path:
@@ -477,9 +547,10 @@ def _apply_prune(state: PruneState, manifest_path: Path, assets: Path, in_place:
     try:
         write_new(temp, manifest_bytes)
         try:
+            check_temp(temp, manifest_bytes)
             publish_new(temp, target)
         except BaseException:
-            temp.unlink(missing_ok=True)
+            remove_temp(temp, manifest_bytes)
             raise
     except FileExistsError as exc:
         raise ToolError(f"refusing to write: target exists: {exc.filename2 or exc.filename}")
@@ -514,11 +585,14 @@ def _prune_in_place(manifest_bytes, original, drop, manifest_path, assets, stamp
             raise ToolError(f"{quarantine / MANIFEST_COPY} changed during the run; the manifest was not replaced")
         if manifest_path.read_bytes() != original:
             raise ToolError(f"{manifest_path} changed during the run; it was not replaced")
+        check_temp(temp, manifest_bytes)
         os.replace(temp, manifest_path)  # the only step that changes what the folder means
     except BaseException as exc:
-        left = _clean_up(temp, copies, quarantine)
+        left = _clean_up(copies, quarantine)
+        if temp is not None and not remove_temp(temp, manifest_bytes):
+            left.append(str(temp))
         if isinstance(exc, (OSError, ToolError)):
-            note = f"; left in {quarantine}: {', '.join(left)}" if left else ""
+            note = f"; left, from {quarantine} unless a full path says otherwise: {', '.join(left)}" if left else ""
             raise ToolError(f"prune failed ({exc}); the manifest and the pictures were not changed by this run{note}")
         raise
     try:
@@ -532,14 +606,9 @@ def _prune_in_place(manifest_bytes, original, drop, manifest_path, assets, stamp
     return manifest_path
 
 
-def _clean_up(temp: Path | None, copies: list, quarantine: Path) -> list[str]:
+def _clean_up(copies: list, quarantine: Path) -> list[str]:
     """After a failure before the replace: remove what is still only this run's; return what stays."""
     left = []
-    if temp is not None:
-        try:
-            temp.unlink(missing_ok=True)
-        except OSError:
-            pass
     for source, copy in copies:
         if not os.path.lexists(copy):
             continue  # its own write failed and it is gone already

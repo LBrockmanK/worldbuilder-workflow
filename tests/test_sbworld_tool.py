@@ -1028,3 +1028,236 @@ def test_extract_keeps_a_file_it_did_not_create(tmp_path, monkeypatch, capsys, t
     assert [p.name for p in partial.rglob("*")] == [theirs]
     assert partial.name in one_error(capsys)
     assert not (tmp_path / "ex").exists()
+
+
+@pytest.mark.parametrize("how", ["replaced", "rewritten", "folder"])
+def test_extract_keeps_what_another_writer_put_in_place_of_its_file(tmp_path, monkeypatch, capsys, how):
+    out = write_zip(tmp_path / "a.sbworld", GOOD)
+    real_read = zipfile.ZipFile.read
+    reached = []
+
+    def other_writer(self, member, *args):
+        if getattr(member, "filename", member) == "assets/a.png":
+            [partial] = tmp_path.glob("ex.partial-*")
+            target = partial / "world.json"
+            if how != "rewritten":
+                target.unlink()
+            if how == "folder":
+                target.mkdir()
+            else:
+                target.write_bytes(b"somebody else")
+            reached.append(target)
+            raise OSError("injected failure")
+        return real_read(self, member, *args)
+
+    monkeypatch.setattr(zipfile.ZipFile, "read", other_writer)
+    assert tool.main(["extract", str(out), "--into", str(tmp_path / "ex")]) == 1
+    monkeypatch.undo()
+    [target] = reached
+    assert target.is_dir() if how == "folder" else target.read_bytes() == b"somebody else"
+    assert target.parent.name in one_error(capsys)
+
+
+# ------------------------------------------------------------ extract: damage of every kind
+
+def assert_extract_refused(tmp_path, capsys, out):
+    assert tool.main(["extract", str(out), "--into", str(tmp_path / "ex")]) == 1
+    one_error(capsys)
+    assert [p.name for p in tmp_path.iterdir()] == ["a.sbworld"]
+
+
+@pytest.mark.parametrize("damage", ["not-empty", "bad-checksum", "header-name"])
+def test_extract_refuses_a_damaged_assets_member(tmp_path, capsys, damage):
+    data = b"" if damage == "header-name" else b"DIRECTORYBYTES"
+    out = write_zip(tmp_path / "a.sbworld", [*GOOD[:2], ("assets/", data)])
+    if damage == "bad-checksum":
+        out.write_bytes(out.read_bytes().replace(b"DIRECTORYBYTES", b"DIRECTORYBYTEZ"))
+    elif damage == "header-name":  # the first occurrence is the local header
+        out.write_bytes(out.read_bytes().replace(b"assets/", b"assetz/", 1))
+    assert_extract_refused(tmp_path, capsys, out)
+
+
+@pytest.mark.parametrize("method", ["ZIP_DEFLATED", "ZIP_BZIP2", "ZIP_LZMA"])
+def test_extract_refuses_a_damaged_compressed_member(tmp_path, capsys, method):
+    out = tmp_path / "a.sbworld"
+    with zipfile.ZipFile(out, "w", compression=getattr(zipfile, method)) as z:
+        for name, data in GOOD:
+            z.writestr(name, data)
+    with zipfile.ZipFile(out) as z:
+        info = z.getinfo("assets/a.png")
+    raw = bytearray(out.read_bytes())
+    at = info.header_offset
+    start = at + 30 + int.from_bytes(raw[at + 26:at + 28], "little") + int.from_bytes(raw[at + 28:at + 30], "little")
+    damaged = 4 if method == "ZIP_LZMA" else 0  # LZMA: the first byte of the decoder's properties
+    raw[start + damaged] = 0xFF
+    out.write_bytes(bytes(raw))
+    assert_extract_refused(tmp_path, capsys, out)
+
+
+def test_extract_refuses_a_member_name_that_ends_in_a_newline(tmp_path, capsys):
+    out = write_zip(tmp_path / "a.sbworld", [*GOOD[:3], ("assets/a.png\n", b"one")])
+    assert_extract_refused(tmp_path, capsys, out)
+
+
+def test_prune_refuses_a_manifest_path_that_ends_in_a_newline(tmp_path, capsys):
+    fx = three(tmp_path)
+    edit_json(fx / "manifest.json", lambda m: m["bundledAssets"][0].update(path=f"assets/{A1}.png\n"))
+    assert tool.main(prune_args(fx)) == 1
+    assert "unexpected path" in one_error(capsys)
+
+
+# ------------------------------------------------------------ prune: the temporary manifest
+
+@pytest.mark.parametrize("apply,prefix", [(IN_PLACE, "manifest.json.tmp-"), (("--apply",), "manifest-pruned-")],
+                         ids=["in-place", "new-file"])
+def test_prune_does_not_publish_or_delete_a_changed_temporary_manifest(tmp_path, monkeypatch, capsys, apply, prefix):
+    fx = three(tmp_path)
+    before = snapshot(fx)
+    real_write = tool.write_new
+    reached = []
+
+    def change_after(path, data):
+        real_write(path, data)
+        if path.name.startswith(prefix) and ".tmp-" in path.name:
+            path.write_bytes(b"somebody else")
+            reached.append(path)
+
+    monkeypatch.setattr(tool, "write_new", change_after)
+    assert tool.main(prune_args(fx, *apply)) == 1
+    monkeypatch.undo()
+    [temp] = reached
+    assert temp.read_bytes() == b"somebody else" and temp.name in one_error(capsys)
+    temp.unlink()
+    assert snapshot(fx) == before
+
+
+# ------------------------------------------------------------ prune: references, values, links
+
+def test_referenced_ids_reads_only_the_decoded_text_of_a_parsed_file():
+    raw = b'{"x": "asset://sandboxWorldAssets/A1\\u0032"}'
+    assert tool.referenced_ids(raw) == {"A12"}
+
+
+def test_control_referenced_ids_scans_text_that_does_not_parse():
+    assert tool.referenced_ids(b"{ asset://sandboxWorldAssets/A1 ") == {"A1"}
+
+
+@pytest.mark.parametrize("apply", [(), IN_PLACE], ids=["dry", "in-place"])
+@pytest.mark.parametrize("constant", [b"NaN", b"Infinity", b"-Infinity"])
+def test_prune_refuses_a_world_file_with_a_constant_that_is_not_json(tmp_path, capsys, constant, apply):
+    fx = make_fixture(tmp_path / "fx", referenced=(A1,), missing=0)
+    replace_bytes(fx / "world.json", b'"moods": [', b'"n": ' + constant + b', "moods": [')
+    before = snapshot(fx)
+    assert tool.main(prune_args(fx, *apply)) == 1
+    assert constant.decode() in one_error(capsys)
+    assert snapshot(fx) == before
+
+
+@pytest.mark.parametrize("name", ["world.json", "manifest.json"])
+def test_prune_accepts_or_refuses_a_number_beyond_decimal(tmp_path, capsys, name):
+    fx = make_fixture(tmp_path / "fx", referenced=(A1,), missing=0)
+    number = b"1e-999999999999999999999999"
+    replace_bytes(fx / name, b"{", b'{"n": ' + number + b",")
+    before = snapshot(fx)
+    if name == "world.json":  # control: the world file's numbers stay unchecked
+        assert tool.main(prune_args(fx)) == 0
+    else:
+        assert tool.main(prune_args(fx, *IN_PLACE)) == 1
+        assert "number" in one_error(capsys)
+    assert snapshot(fx) == before
+
+
+@pytest.mark.parametrize("key", ["characters", "moods"])
+def test_prune_refuses_false_as_the_count_of_a_missing_list(tmp_path, capsys, key):
+    fx = make_fixture(tmp_path / "fx", referenced=(A1,), missing=0)
+    edit_json(fx / "world.json", lambda w: w.update(cover=f"asset://sandboxWorldAssets/{A1}"))
+    edit_json(fx / "world.json", lambda w: w.pop(key))
+    edit_json(fx / "manifest.json", lambda m: m["counts"].update({key: False}))
+    before = snapshot(fx)
+    assert tool.main(prune_args(fx, *IN_PLACE)) == 1
+    assert key in one_error(capsys)
+    assert snapshot(fx) == before
+
+
+@pytest.mark.parametrize("linked", [A1, A2], ids=["kept", "dropped"])
+def test_prune_refuses_a_linked_picture_by_stand_in(tmp_path, monkeypatch, capsys, linked):
+    fx = make_fixture(tmp_path / "fx", referenced=(A1,), missing=0)
+    before = snapshot(fx)
+    real = Path.is_symlink
+    monkeypatch.setattr(Path, "is_symlink", lambda self: self.name == f"{linked}.png" or real(self))
+    for mode in ((), IN_PLACE):
+        assert tool.main(prune_args(fx, *mode)) == 1
+        assert "symbolic link" in one_error(capsys)
+    monkeypatch.undo()
+    assert snapshot(fx) == before
+
+
+def test_prune_refuses_a_linked_picture(tmp_path, capsys):
+    fx = make_fixture(tmp_path / "fx", referenced=(A1,), missing=0)
+    kept = fx / "assets" / f"{A1}.png"
+    kept.unlink()
+    try:
+        kept.symlink_to(f"{A2}.png")
+    except OSError as exc:
+        pytest.skip(f"this machine refuses symbolic links: {exc}")
+    assert tool.main(prune_args(fx, *IN_PLACE)) == 1
+    assert "symbolic link" in one_error(capsys)
+    assert (fx / "assets" / f"{A2}.png").is_file() and kept.is_file()
+
+
+# ------------------------------------------------------------ prune: locks
+
+def stubborn_locks(monkeypatch, *names):
+    real = Path.unlink
+    reached = []
+
+    def refuse(self, *args, **kwargs):
+        if self.name in names:
+            reached.append(self.name)
+            raise PermissionError("injected failure")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    return reached
+
+
+@pytest.mark.parametrize("name", ["assets.prune-lock", "manifest.json.prune-lock"])
+@pytest.mark.parametrize("fails", [False, True], ids=["completed", "not-completed"])
+def test_prune_reports_a_lock_it_cannot_remove_and_removes_the_other(tmp_path, monkeypatch, capsys, name, fails):
+    fx = three(tmp_path)
+    if fails:
+        failing_at(monkeypatch, "copy_checked", 1)
+    reached = stubborn_locks(monkeypatch, name)
+    assert tool.main(prune_args(fx, *IN_PLACE)) == 1
+    monkeypatch.undo()
+    line = one_error(capsys)
+    assert reached and name in line
+    assert ("prune was not completed" if fails else "prune was completed") in line
+    assert not fails or "injected failure" in line
+    assert [p.name for p in fx.glob("*.prune-lock")] == [name]
+
+
+def test_lock_that_cannot_be_removed_after_the_second_was_taken_is_reported(tmp_path, monkeypatch, capsys):
+    fx = three(tmp_path)
+    real_take = tool.take_locks
+
+    def another_run_locks_first(*args):
+        (fx / "assets.prune-lock").write_bytes(b"other run")
+        return real_take(*args)
+
+    monkeypatch.setattr(tool, "take_locks", another_run_locks_first)
+    reached = stubborn_locks(monkeypatch, "manifest.json.prune-lock")
+    assert tool.main(prune_args(fx, *IN_PLACE)) == 1
+    monkeypatch.undo()
+    line = one_error(capsys)
+    assert reached and "assets.prune-lock" in line and "manifest.json.prune-lock" in line
+
+
+@pytest.mark.parametrize("lock", ["assets.prune-lock", "manifest.json.prune-lock"])
+@pytest.mark.parametrize("gone", ["world.json", "manifest.json"])
+def test_a_lock_is_reported_before_a_missing_file(tmp_path, capsys, lock, gone):
+    fx = three(tmp_path)
+    (fx / gone).unlink()
+    (fx / lock).write_bytes(b"other run")
+    assert tool.main(prune_args(fx)) == 1
+    assert lock in one_error(capsys)
