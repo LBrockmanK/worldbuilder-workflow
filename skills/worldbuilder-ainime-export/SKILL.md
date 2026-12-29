@@ -289,7 +289,7 @@ For each character note in `notes/`, produce a character record. Process one cha
 
 **`color`** (required, string) — The character's name color in dialogue, as a Tailwind CSS text-color class of the form `text-<hue>-<shade>`. Pick a hue from the character's own palette (hair, signature garment). The allowed shades, the uniqueness rule and the classes the platform defines are in standard 7 in `standards.md`. Do not write a hex value or a bare color name.
 
-**`sex`** (internal, character note only) — The character note's `sex` field records the character's sex so every generated text uses the right pronouns. It is worldbuilder schema, not ainime schema: the export never writes a `sex` key to `world.json`. Read it before writing `appearance`, per-set `appearance` and `futureStorySeeds`, and check that every pronoun in those fields agrees with it. Where the character's sex matters to how they look, state it in `appearance` in plain words.
+**`sex`** (internal, character note only) — The character note's `sex` field records the character's sex so every generated text uses the right pronouns. It is worldbuilder schema, not ainime schema: the export never writes a `sex` key to `world.json`. Read it before writing `appearance`, per-set `appearance` and `futureStorySeeds`, and check that every pronoun in those fields agrees with it. Where the character's sex matters to how they look, state it in the card's Body preamble, which `appearance` copies, in plain words.
 
 **Body preamble → appearance:** The Body appearance preamble provides
 the character's physical description for the appearance field.

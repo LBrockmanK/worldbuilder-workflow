@@ -88,7 +88,9 @@ For sources with many independent files (game data dumps, wiki sites),
 classify sources by what they contribute to the world presentation
 and recommend an extraction depth for each. Independent sources can
 be extracted in parallel — identify which sources share no
-dependencies so workers do not collide.
+dependencies. Who writes the source map and the asset inventory, and
+what each worker returns, is set in
+`../source-extraction-standard.md`, The source map.
 
 ### Extraction depth
 
@@ -186,13 +188,11 @@ instances (a locations file defining 60 locations, a festivals file
 defining 4 events); these produce type-level documents in the same
 `reference/` folder.
 
-**Entity placement:** when the source doesn't map to an obvious
-entity note type:
-- Describes a place or space → a location note in `notes/`
-- Describes a temporal event or story progression → an event note in `notes/`
-- Describes a group identity or social structure → a faction note in `notes/`
-- Everything else (systems, ecology, economy, culture) → a concept note in `notes/`
-- Tiebreak: where would someone search for it?
+**Entity placement:** material about no single character stays in
+type-level reference documents in `reference/`. Ingestion writes no
+entity note in `notes/` and does not decide which kind of note a source
+becomes; the entity skill that later writes the location, faction, event
+or concept note decides the kind.
 
 **Multi-entity sources:** when a source contains material about
 multiple characters or entities (group conversations, ensemble

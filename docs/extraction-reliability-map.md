@@ -18,7 +18,7 @@ in the Anima vault's worldbuilder-workflow domain.
 
 - Every field the export workflow writes appears exactly once.
 - Compound fields (storyTriggers[], loreEntries[], characters[],
-  calendarConfig.weatherPools, artStyle.*, spriteSets[]) are
+  calendarConfig.weatherPools, artStyle.*, spriteSets[], moods[]) are
   classified at leaf-field granularity — each child gets its own row.
 - Categories are mutually exclusive. When a field has a primary path
   and a fallback (e.g., keywords: explicit field or derived from
@@ -27,13 +27,18 @@ in the Anima vault's worldbuilder-workflow domain.
 - Fields appearing in multiple export sections (e.g., storyTriggers[]
   from both event and intention story notes) are placed in one table
   only — use the primary export section.
-- Platform-managed fields (IDs, generated images, UI theme, music,
-  custom prompts) are out of scope.
+- Platform-managed fields (IDs, generated images, UI theme, custom
+  prompts) are out of scope.
+- `moods[].id` and `moods[].updatedAt` are an ID and a platform time
+  stamp, `moods[].referenceImage` has an unverified stored form that the
+  export does not write, and a track the platform generates from a
+  `prompt` is generated media, so each of these gets no row.
 
 ## Setting fields
 
 | Field | Category | Source |
 |-------|----------|--------|
+| `worldName` | Constructed | builder-specified |
 | `settingSummary` | Structural | `project/foundation.md` — Setting Summary section (verbatim) |
 | `genre` | Structural | `project/foundation.md` — Genre and Tone section (verbatim) |
 | `inspirations` | Structural | `project/foundation.md` — Inspirations section (one entry per line item) |
@@ -41,6 +46,7 @@ in the Anima vault's worldbuilder-workflow domain.
 | `keyTropesAndThemes` | Structural | `project/foundation.md` — Key Tropes and Themes section (one entry per line item) |
 | `communityDescription` | Structural | `project/foundation.md` — Community section (verbatim) |
 | `introText` | Structural | `project/foundation.md` — World Introduction section (verbatim) |
+| `authorCredit` | Constructed | builder-specified |
 
 ## Adventure fields
 
@@ -54,6 +60,11 @@ in the Anima vault's worldbuilder-workflow domain.
 | `storyTriggers[].promptInjection` | Derived | Agent converts event note Scene Effects or intention note content into active engine direction |
 | `storyTriggers[].recurrence` | Derived | Agent determines from event note how the event repeats (`yearly`, `seasonal`, `weekly`, `interval`) or that it happens `once`; intention story triggers default to `once` |
 | `storyTriggers[].playerBlurb` | Derived | Agent writes the player-facing calendar text from the event note, keeping back any surprise the `promptInjection` holds |
+| `storyTriggers[].hiddenFromPlayer` | Derived | Agent decides from the event or intention note whether the event is hidden, within standard 2 in `skills/worldbuilder-ainime-export/standards.md` |
+| `storyTriggers[].recurrenceIntervalDays` | Derived | Agent reads the interval from the event note, for `interval` recurrence |
+| `storyTriggers[].recurring` | Constructed | True exactly when the entry's `recurrence` is `yearly` |
+| `storyTriggers[].kind` | Derived | Agent classes the event under standard 2; audit-only, the build strips it |
+| `storyTriggers[].justification` | Derived | Agent writes why a character event is on the calendar; audit-only, the build strips it |
 
 ## Calendar fields
 
@@ -66,6 +77,16 @@ in the Anima vault's worldbuilder-workflow domain.
 | `calendarConfig.eraReminder` | Structural | `project/foundation.md` — era description (one phrase) |
 | `calendarConfig.weatherPools[season][segment][]` | Derived | Agent creates weather descriptions from world seasonal tone and `project/foundation.md` |
 | `eventCalendarSummary` | Derived | Agent writes prose summary of the full event calendar |
+| `calendarConfig.startingYear` | Constructed | builder-specified |
+| `calendarConfig.baseYear` | Constructed | builder-specified |
+| `calendarConfig.dailyInfluenceCapGain` | Constructed | builder-specified |
+| `calendarConfig.dailyInfluenceCapLoss` | Constructed | builder-specified |
+| `calendarConfig.influenceMagnitudeTiers` | Constructed | builder-specified (derived from the world's stakes) |
+| `calendarConfig.earliestClosePrompts` | Constructed | builder-specified |
+| `calendarConfig.minPromptsBeforeTransition` | Constructed | builder-specified |
+| `calendarConfig.usualMaxPrompts` | Constructed | builder-specified |
+| `dailyPlannerDirective` | Constructed | builder-specified (top level of the world file) |
+| `yearContexts` | Derived | `project/direction.md` and story arc notes |
 
 ## Lore fields
 
@@ -75,7 +96,7 @@ in the Anima vault's worldbuilder-workflow domain.
 | `loreEntries[].keywords[]` | Structural | Concept note `keywords` frontmatter field (when present); fallback: Derived from `aliases` frontmatter + body terms |
 | `loreEntries[].content` | Derived | Agent summarizes concept note into dense lore injection |
 | `loreEntries[].enabled` | Constructed | Export-time default (`true`) |
-| `loreEntries[].availableFromDay` | Structural | Concept note `layer` frontmatter (day per layer as `availableFromDay` in `skills/worldbuilder-ainime-export/SKILL.md` sets it) |
+| `loreEntries[].availableFromDay` | Derived | Agent sets the day from the concept note `layer` frontmatter by the rule for `availableFromDay` in `skills/worldbuilder-ainime-export/SKILL.md`, and may adjust it for the world's pacing |
 
 ## Character fields
 
@@ -87,18 +108,32 @@ in the Anima vault's worldbuilder-workflow domain.
 | `characters[].role` | Derived | Agent derives from character note content (position, relationships, narrative function) |
 | `characters[].baseProfile` | Derived | Agent assembles from character note preamble, Background, Body, Soul, Relationships and Voice / Dialogue sections per `card-assembly.md` |
 | `characters[].futureStorySeeds` | Derived | Agent rewrites the character note's Story Seeds as possibility-style Future Storylines per `card-assembly.md` |
-| `characters[].appearance` | Structural | Character note Body preamble (verbatim or lightly condensed) |
+| `characters[].appearance` | Structural | Character note Body preamble (verbatim) |
 | `characters[].availableFromDay` | Derived | Agent assigns based on narrative logic and introduction note timing |
+| `characters[].startingInfluence` | Constructed | builder-specified |
+| `characters[].color` | Constructed | builder-specified (from the character's palette) |
 | `characters[].spriteSets[].name` | Constructed | Export-time convention ("default" for casual, descriptive name for others) |
 | `characters[].spriteSets[].description` | Derived | Agent writes art generation context from character note Appearance section |
 | `characters[].spriteSets[].expressions.*` | Derived | Agent writes image generation prompts from character note Appearance section |
+| `characters[].spriteSets[].appearance` | Derived | Agent writes the physical features from the character note Body preamble, then the set's outfit |
+| `characters[].spriteSets[].baseImage` | Constructed | Path of the drawn picture |
+| `characters[].spriteSets[].basePrompt` | Derived | Agent writes it from the set's `appearance` |
+| `characters[].spriteSets[].framing` | Constructed | Sprite type of the set, standard 13 in `skills/worldbuilder-ainime-export/standards.md` |
+| `characters[].spriteSets[].versionOf` | Constructed | Export-time link from a version set to its look |
+| `availableExpressions` | Structural | `project/foundation.md` expression tier |
 
 ## Location fields
 
 The `locations` object stores image pools (time-segment-keyed art
-assets), not narrative content. It is not produced by the export
-workflow. Narrative location descriptions are exported as
-`loreEntries[]` (see Lore fields above).
+assets), not narrative content. Narrative location descriptions are
+exported as `loreEntries[]` (see Lore fields above).
+
+| Field | Category | Source |
+|-------|----------|--------|
+| `locations` | Structural | Object keyed by the declared day segments |
+| `locations.<segment>[].name` | Constructed | builder-specified |
+| `locations.<segment>[].prompt` | Derived | Location notes (image prompts) |
+| `locations.<segment>[].url` | Constructed | Path of the drawn picture |
 
 ## Art style fields
 
@@ -108,9 +143,39 @@ workflow. Narrative location descriptions are exported as
 | `artStyle.background.style_suffix` | Derived | Agent translates `project/foundation.md` Art style reference into prompt-engineering format |
 | `artStyle.background.time_contexts` | Derived | Agent creates per-segment lighting descriptions from `project/foundation.md` Art style reference |
 | `artStyle.background.negative_prompt` | Derived | Agent creates negative prompt from `project/foundation.md` Art style reference |
+| `artStyle.background.style_reference` | Constructed | The world names a picture in its authored settings, as a path inside the world's folder |
 | `artStyle.sprite.style_prefix` | Derived | Agent translates `project/foundation.md` Art style reference into prompt-engineering format |
 | `artStyle.sprite.style_suffix` | Derived | Agent translates `project/foundation.md` Art style reference into prompt-engineering format |
 | `artStyle.sprite.negative_prompt` | Derived | Agent creates negative prompt from `project/foundation.md` Art style reference |
+| `artStyle.sprite.style_reference` | Constructed | The world names a picture in its authored settings, as a path inside the world's folder |
+| `artStyle.sprite.clothingRules` | Derived | `project/foundation.md` Art style reference and the world's setting |
+| `artStyle.vnScene.enabled` | Constructed | Standard 10 in `skills/worldbuilder-ainime-export/standards.md` |
+| `artStyle.vnScene.style_prefix` | Derived | `project/foundation.md` Art style reference, character sprites |
+| `artStyle.vnScene.style_suffix` | Derived | `project/foundation.md` Art style reference, character sprites |
+| `artStyle.vnScene.negative_prompt` | Derived | `project/foundation.md` Art style reference, character sprites |
+| `artStyle.vnScene.style_reference` | Constructed | The world names a picture in its authored settings, as a path inside the world's folder |
+
+## Stage fields
+
+| Field | Category | Source |
+|-------|----------|--------|
+| `stage.mode` | Constructed | Standard 13 in `skills/worldbuilder-ainime-export/standards.md` |
+| `stage.spriteFraming` | Constructed | Standard 13 in `skills/worldbuilder-ainime-export/standards.md` |
+| `stage.spriteShape` | Constructed | Standard 13 in `skills/worldbuilder-ainime-export/standards.md` |
+
+## Music fields
+
+| Field | Category | Source |
+|-------|----------|--------|
+| `musicStyle.prefix` | Derived | `project/foundation.md` music reference |
+| `musicStyle.suffix` | Derived | `project/foundation.md` music reference |
+| `moods[].slot` | Constructed | the platform's three fixed slot names; on system moods only |
+| `moods[].name` | Constructed | export-time naming convention of the Moods section of `docs/target-system.md` |
+| `moods[].description` | Derived | the foundation document's music reference; for a `character_theme` entry, the character note |
+| `moods[].category` | Constructed | export-time choice among the three values; absent on system moods |
+| `moods[].characterRef` | Structural | the character note's file name, as `characters[].name`; on `character_theme` entries only |
+| `moods[].prompt` | Derived | the foundation document's music reference; for a `character_theme` entry, the character note; empty when `url` holds a link |
+| `moods[].url` | Constructed | builder-specified link to existing hosted audio; empty when `prompt` drives generation |
 
 ## Multi-target readiness (non-gating)
 

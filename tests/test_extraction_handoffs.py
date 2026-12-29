@@ -1,0 +1,358 @@
+"""The extraction handoffs agree with each other and with the tools.
+
+The extraction standard and the ingestion skill say who writes what between the sweep, distillation and the card
+writer. Each instruction check reads the shipped files; beside it stands a case that puts the old conflict back
+into a copy of the text and expects the check to fail. The tool checks run the shipped scripts on a synthetic
+world in a temporary folder. Expected results are constants here.
+"""
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from test_check_sheets import BARE_SHEET, EXTRACTION, sized
+from test_export_field_agreement import changed, flat, paragraph, read, section
+
+import check_sheets
+
+SCRIPTS = Path(__file__).resolve().parent.parent / 'scripts'
+
+
+def standard_text():
+    return read('skills', 'source-extraction-standard.md')
+
+
+def ingestion_text():
+    return read('skills', 'worldbuilder-source-ingestion', 'SKILL.md')
+
+
+def without_sentence(text, opening):
+    """A copy of `text` without the sentence that starts with `opening`."""
+    found = re.search(re.escape(opening) + r'.*?\.(?:\s|$)', text)
+    assert found, 'no sentence opening %r' % opening
+    return text.replace(found.group(0), '', 1)
+
+
+class InstructionCheck(unittest.TestCase):
+    def assert_fails(self, check, *args):
+        with self.assertRaises(AssertionError):
+            check(*args)
+
+
+# --- one writer for the source map ----------------------------------------------------------------------------
+
+WRITER = 'The session that runs the sweep writes the source map'
+LATE_FILE = 'A stray file found after extraction has started'
+
+
+def check_source_map_writer(standard, ingestion):
+    text = flat(section(standard, '## The source map'))
+    assert WRITER + ' before any sweep worker starts, and only it changes the map afterwards.' in text
+    assert 'A sweep worker writes its own reference documents and nothing else' in text
+    assert 'its asset inventory rows and any stray file it met in its reply, and the session adds them' in text
+    assert LATE_FILE + ' is recorded in the map by the session at once' in text
+    assert 'does not count as complete until the file is extracted or the map records it as left out' in text
+    parallel = paragraph(section(ingestion, '### Exploring the source'), 'For sources with many independent files')
+    assert '`../source-extraction-standard.md`, The source map' in parallel
+    assert 'do not collide' not in parallel
+
+
+class SourceMapWriter(InstructionCheck):
+    def test_one_session_writes_the_map_and_the_inventory(self):
+        standard, ingestion = standard_text(), ingestion_text()
+        check_source_map_writer(standard, ingestion)
+        for opening in (WRITER, LATE_FILE):
+            with self.subTest(removed=opening):
+                self.assert_fails(check_source_map_writer, without_sentence(standard, opening), ingestion)
+
+
+# --- the card writer and the sheet ----------------------------------------------------------------------------
+
+# Step 2 of the gap rule names these in this order.
+GAP_ORDER = ["add the row to the character's extraction file", 'write the sheet line',
+             'the counts of the `Facts:` line', 'the number of the `Sheet size:` line', 'run the sheet tool on the sheet']
+
+
+def check_card_writer(standard):
+    card = paragraph(section(standard, '## Stages'), '**Card writing.**')
+    assert 'reads the sheet and does not distil it' in card
+    assert 'does not build it' not in card
+    step = [l for l in section(standard, '## The gap rule').splitlines() if l.startswith('2. ')]
+    assert len(step) == 1
+    assert 'Record anything found in the sheet with its provenance' in step[0]
+    missing = [words for words in GAP_ORDER if words not in step[0]]
+    assert not missing, missing
+    places = [step[0].index(words) for words in GAP_ORDER]
+    assert places == sorted(places), places
+    assert 'no FAIL line' in step[0]
+
+
+class CardWriter(InstructionCheck):
+    def test_the_card_writer_may_add_to_the_sheet_in_the_stated_order(self):
+        standard = standard_text()
+        check_card_writer(standard)
+        for copy in (changed(standard, 'does not distil it', 'does not build it'),
+                     without_sentence(standard, "First add the row to the character's extraction file"),
+                     without_sentence(standard, 'Then correct the two figures')):
+            self.assert_fails(check_card_writer, copy)
+
+
+# The sheet tool on the whole addition: the passing pair of a world with no settings file, then one more fact.
+FACT_END = '(source: raw/alpha/log/4.txt) [F0004]\n'
+NEW_LINE = '- 「Good night」 — Ann — says good night (source: raw/alpha/log/4.txt) [F0005]\n'
+ROW_END = '- 「Over here」 — narration — she is here (source: raw/alpha/log/4.txt)\n'
+NEW_ROW = '- 「Good night」 — Ann — says good night (source: raw/alpha/log/4.txt)\n'
+
+
+def put(root, rel, text):
+    path = Path(root) / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode('utf-8'))
+    return path
+
+
+def command(script, *args):
+    return [sys.executable, '-X', 'utf8', str(SCRIPTS / script)] + [str(a) for a in args]
+
+
+def start(script, *args):
+    return subprocess.Popen(command(script, *args), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, encoding='utf-8', env=dict(os.environ, PYTHONUTF8='1'))
+
+
+def finish(process):
+    out, err = process.communicate(timeout=120)
+    return process.returncode, out, err
+
+
+def fail_lines(out):
+    return [l for l in out.splitlines() if l.startswith('  FAIL ')]
+
+
+class SheetToolOnTheAddition(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = self.tmp.name
+
+    def run_sheet(self, sheet):
+        path = put(self.root, 'reference/sheets/ann.md', sheet)
+        return finish(start('check_sheets.py', path, '--world-root', self.root))
+
+    def test_the_addition_passes_only_with_the_row_and_both_provenance_figures(self):
+        base = sized(BARE_SHEET)
+        put(self.root, 'reference/extraction/ann.md', EXTRACTION)
+        code, out, err = self.run_sheet(base)
+        self.assertEqual(code, 0, out + err)
+
+        # a fact line with no extraction row
+        line_added = changed(base, FACT_END, FACT_END + NEW_LINE)
+        code, out, err = self.run_sheet(line_added)
+        self.assertEqual(code, 1, out + err)
+
+        # the row and the line, with both figures left as they were
+        put(self.root, 'reference/extraction/ann.md', changed(EXTRACTION, ROW_END, ROW_END + NEW_ROW))
+        code, out, err = self.run_sheet(line_added)
+        self.assertEqual(code, 1, out + err)
+        fails = fail_lines(out)
+        self.assertEqual(len(fails), 2, out)
+        self.assertEqual(sum('the `Facts:` line does not give the counts 5 facts and 0 lower-confidence facts' in l
+                             for l in fails), 1, out)
+        self.assertEqual(sum('provenance: the `Sheet size:` line says' in l for l in fails), 1, out)
+
+        # both figures corrected
+        corrected = changed(changed(BARE_SHEET, FACT_END, FACT_END + NEW_LINE),
+                            'Facts: 4 facts;', 'Facts: 5 facts;')
+        code, out, err = self.run_sheet(sized(corrected))
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(out.startswith('OK ann: '), out)
+        self.assertIn('1 sheet(s) checked, 0 FAIL line(s), 0 open contradiction(s)', out)
+
+
+# --- the asset inventory --------------------------------------------------------------------------------------
+
+INVENTORY_FILE = "- The sweep's asset inventory: `reference/Asset inventory — <source label>.md`"
+
+
+def check_inventory_format(standard):
+    files = section(standard, '## Where files live').splitlines()
+    assert any(l.startswith(INVENTORY_FILE) for l in files), 'no inventory file line'
+    text = flat(section(standard, '## The asset inventory'))
+    named = re.search(r'the columns `(\w+)`, `(\w+)` and `(\w+)`', text)
+    assert named, 'no column names'
+    assert list(named.groups()) == check_sheets.COLUMNS['Asset inventory'] == ['Set', 'File', 'Hash']
+    assert 'one heading per folder of the source' in text
+    assert "into the `## Asset inventory` section of that character's sheet" in text
+
+
+class AssetInventory(InstructionCheck):
+    def test_the_stage_one_inventory_has_a_file_and_the_sheet_columns(self):
+        standard = standard_text()
+        check_inventory_format(standard)
+        line = [l for l in standard.splitlines() if l.startswith(INVENTORY_FILE)][0]
+        self.assert_fails(check_inventory_format, changed(standard, line + '\n', ''))
+
+
+# --- entity placement -----------------------------------------------------------------------------------------
+
+def check_entity_placement(ingestion):
+    for sentence in re.split(r'(?<=\.)\s+', flat(ingestion)):
+        if '`notes/`' in sentence:
+            assert re.search(r'\bnever\b|\bno entity note\b', sentence), sentence
+    text = flat(section(ingestion, '## Reference Document Structure'))
+    assert 'Ingestion writes no entity note in `notes/` and does not decide which kind of note a source becomes' in text
+    assert 'stays in type-level reference documents in `reference/`' in text
+    assert 'the entity skill that later writes the location, faction, event or concept note decides the kind' in text
+
+
+class EntityPlacement(InstructionCheck):
+    def test_ingestion_writes_only_reference_documents(self):
+        ingestion = ingestion_text()
+        check_entity_placement(ingestion)
+        old = ('**Entity placement:** when the source does not map to an obvious entity note type:\n'
+               '- Describes a place or space → a location note in `notes/`\n'
+               '- Describes a temporal event or story progression → an event note in `notes/`\n'
+               '- Describes a group identity or social structure → a faction note in `notes/`\n'
+               '- Everything else → a concept note in `notes/`\n\n')
+        self.assert_fails(check_entity_placement,
+                          changed(ingestion, '**Multi-entity sources:**', old + '**Multi-entity sources:**'))
+
+
+# --- parallel results -----------------------------------------------------------------------------------------
+
+WORKERS = ('one', 'two')
+GOOD = {'one': 'The gate opens at dawn.', 'two': 'The bell rings twice.'}
+BAD = {'one': 'The gate opens at noon.', 'two': 'The bell rings thrice.'}
+
+
+def bullet(worker, quote):
+    return '- 「%s」 — keeper — note (source: raw/%s.txt)' % (quote, worker)
+
+
+def fact_list(worker):
+    return ('## Characters\n\n%s\n%s\n\n## Connections\n\n| Kind | From | To | Fact | Source |\n|---|---|---|---|---|\n\n'
+            '## Within-batch discrepancies\n\nNone found.\n\n## Coverage\n\n| Source | Facts recorded |\n|---|---|\n'
+            '| raw/%s.txt | 2 |\n') % (bullet(worker, GOOD[worker]), bullet(worker, BAD[worker]), worker)
+
+
+def named(text, name):
+    """A copy of a sheet or extraction file for the character `name`."""
+    return text.replace('title: "ann"', 'title: "%s"' % name).replace('ann.md', name + '.md')
+
+
+# sheet name: (exit code, status word, summary line)
+SHEETS = {
+    'ann': (0, 'OK', '1 sheet(s) checked, 0 FAIL line(s), 0 open contradiction(s)'),
+    'ben': (0, 'HOLD', '1 sheet(s) checked, 0 FAIL line(s), 1 open contradiction(s)'),
+    'cas': (1, 'FAIL', '1 sheet(s) checked, 2 FAIL line(s), 0 open contradiction(s)'),
+}
+
+
+def synthetic_world(root):
+    put(root, 'reference/Source map.md', '# Source map\n\n- raw/one.txt\n- raw/two.txt\n')
+    put(root, 'reference/raw/one.txt', GOOD['one'] + '\n')
+    put(root, 'reference/raw/two.txt', GOOD['two'] + '\n')
+    for worker in WORKERS:
+        put(root, 'reference/Fact list — %s.md' % worker, fact_list(worker))
+    open_row = changed(BARE_SHEET, '| Both stand |', '| OPEN |')
+    swapped = changed(BARE_SHEET, 'raw/alpha/log/4.txt) [F0004]', 'raw/alpha/log/99.txt) [F0004]')
+    for name, sheet in (('ann', BARE_SHEET), ('ben', open_row), ('cas', swapped)):
+        put(root, 'reference/extraction/%s.md' % name, named(EXTRACTION, name))
+        put(root, 'reference/sheets/%s.md' % name, sized(named(sheet, name)))
+
+
+def contents(root, rel):
+    return (Path(root) / rel).read_bytes()
+
+
+class ParallelResults(unittest.TestCase):
+    KEPT = ['reference/Source map.md', 'reference/raw/one.txt', 'reference/raw/two.txt']
+
+    def world(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        synthetic_world(tmp.name)
+        return tmp.name
+
+    def quote_runs(self, root, together):
+        args = [('check_quotes.py', Path(root) / ('reference/Fact list — %s.md' % w), '--world-root', root, '--remove')
+                for w in WORKERS]
+        if together:
+            running = [start(*a) for a in args]
+            return [finish(p) for p in running]
+        return [finish(start(*a)) for a in args]
+
+    def test_two_workers_lists_give_the_same_result_together_and_in_sequence(self):
+        for together in (True, False):
+            with self.subTest(together=together):
+                root = self.world()
+                kept = [contents(root, rel) for rel in self.KEPT]
+                for worker, (code, out, err) in zip(WORKERS, self.quote_runs(root, together)):
+                    self.assertEqual(code, 0, out + err)
+                    self.assertIn('removed 1 lines', out.splitlines())
+                for worker in WORKERS:
+                    listed = contents(root, 'reference/Fact list — %s.md' % worker).decode('utf-8').splitlines()
+                    removed = contents(root, 'reference/Removed — %s.md' % worker).decode('utf-8')
+                    expected = fact_list(worker).replace(bullet(worker, BAD[worker]) + '\n', '')
+                    expected = expected.replace('| raw/%s.txt | 2 |' % worker, '| raw/%s.txt | 1 |' % worker)
+                    self.assertEqual(listed, expected.splitlines())
+                    self.assertEqual(removed.count(bullet(worker, BAD[worker])), 1, removed)
+                    self.assertEqual(removed.count('- removed ('), 1, removed)
+                self.assertEqual([contents(root, rel) for rel in self.KEPT], kept)
+
+    def test_each_sheet_gives_the_same_result_together_and_in_sequence(self):
+        for together in (True, False):
+            with self.subTest(together=together):
+                root = self.world()
+                args = [('check_sheets.py', Path(root) / ('reference/sheets/%s.md' % n), '--world-root', root)
+                        for n in SHEETS]
+                if together:
+                    running = [start(*a) for a in args]
+                    results = [finish(p) for p in running]
+                else:
+                    results = [finish(start(*a)) for a in args]
+                for (name, (exit_code, status, summary)), (code, out, err) in zip(SHEETS.items(), results):
+                    self.assertEqual(code, exit_code, out + err)
+                    self.assertTrue(out.startswith('%s %s: ' % (status, name)), out)
+                    self.assertIn(summary, out.splitlines())
+                    fails = fail_lines(out)
+                    if status != 'FAIL':
+                        self.assertEqual(fails, [], out)
+                        continue
+                    self.assertEqual(len(fails), 2, out)
+                    self.assertEqual(sum('cites raw/alpha/log/99.txt, which is not in the extraction file' in l
+                                         for l in fails), 1, out)
+                    self.assertEqual(sum('the line does not cite raw/alpha/log/4.txt' in l for l in fails), 1, out)
+
+
+# --- an absent source -----------------------------------------------------------------------------------------
+
+class AbsentSource(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = self.tmp.name
+
+    def test_a_fact_list_citing_a_source_file_that_does_not_exist_fails_and_names_it(self):
+        synthetic_world(self.root)
+        text = fact_list('one').replace(bullet('one', BAD['one']) + '\n', '').replace('raw/one.txt | 2', 'raw/gone.txt | 1')
+        path = put(self.root, 'reference/Fact list — gone.md', text.replace('raw/one.txt', 'raw/gone.txt'))
+        code, out, err = finish(start('check_quotes.py', path, '--world-root', self.root))
+        self.assertEqual(code, 1, out + err)
+        self.assertIn('unmatched lines: 1', out.splitlines())
+        self.assertIn('raw/gone.txt', out)
+
+    def test_an_export_check_of_a_world_with_no_sheets_folder_fails(self):
+        put(self.root, 'notes/.keep', '')
+        world = put(self.root, 'world.json', '{"characters": []}')
+        code, out, err = finish(start('check_coverage.py', 'export', '--world-root', self.root,
+                                      '--world-json', world))
+        self.assertEqual(code, 1, out + err)
+        self.assertTrue(any('reference/sheets/ does not exist' in l for l in out.splitlines()), out)
+
+
+if __name__ == '__main__':
+    unittest.main()

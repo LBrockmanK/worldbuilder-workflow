@@ -637,5 +637,214 @@ class OtherPassages(unittest.TestCase):
         self.assert_fails(check_keyword_scope, changed(procedure, now, old))
 
 
+# --- the reliability map --------------------------------------------------------------------------------------
+
+def map_text():
+    return read('docs', 'extraction-reliability-map.md')
+
+
+def same(*names):
+    return {name: [name] for name in names}
+
+
+def under(parent, *leaves):
+    return [parent + '.' + leaf for leaf in leaves]
+
+
+ART_TEXT = ('style_prefix', 'style_suffix', 'negative_prompt', 'style_reference')
+
+# Every name in the key cells of the skill's two field tables, with the leaf paths the map must hold for it.
+SKILL_LEAVES = dict(
+    same('worldName', 'settingSummary', 'genre', 'communityDescription', 'introText', 'initialStoryArc',
+         'authorCredit', 'arcManagerGuidance', 'eventCalendarSummary', 'dailyPlannerDirective', 'yearContexts',
+         'calendarConfig.eraReminder', 'calendarConfig.startingYear', 'calendarConfig.baseYear',
+         'calendarConfig.dailyInfluenceCapGain', 'calendarConfig.dailyInfluenceCapLoss',
+         'calendarConfig.influenceMagnitudeTiers', 'calendarConfig.earliestClosePrompts',
+         'calendarConfig.seasons', 'calendarConfig.daysPerSeason', 'calendarConfig.daysOfWeek',
+         'calendarConfig.daySegments', 'calendarConfig.minPromptsBeforeTransition',
+         'calendarConfig.usualMaxPrompts', 'artStyle.background.time_contexts', 'musicStyle.prefix',
+         'musicStyle.suffix', 'stage.mode', 'stage.spriteFraming', 'stage.spriteShape'),
+    **{name + '[]': [name] for name in ('inspirations', 'tonalInspirations', 'keyTropesAndThemes',
+                                        'availableExpressions', 'artStyle.sprite.clothingRules')},
+    **{'calendarConfig.weatherPools': ['calendarConfig.weatherPools[season][segment][]'],
+       'storyTriggers[]': under('storyTriggers[]', 'id', 'name', 'triggerOnDay', 'promptInjection', 'recurrence',
+                                'recurring', 'recurrenceIntervalDays', 'playerBlurb', 'hiddenFromPlayer', 'kind',
+                                'justification'),
+       'hiddenFromPlayer': [],
+       'loreEntries[]': under('loreEntries[]', 'id', 'keywords[]', 'content', 'enabled', 'availableFromDay'),
+       'characters[]': [],
+       'spriteSets[]': under('characters[].spriteSets[]', 'name', 'description', 'expressions.*', 'appearance',
+                             'baseImage', 'basePrompt', 'framing', 'versionOf'),
+       'artStyle.background.*': under('artStyle.background', *ART_TEXT),
+       'artStyle.sprite.*': under('artStyle.sprite', *ART_TEXT),
+       'artStyle.vnScene': under('artStyle.vnScene', 'enabled', *ART_TEXT),
+       'locations': ['locations'],
+       'moods': under('moods[]', 'slot', 'name', 'description', 'category', 'characterRef', 'prompt', 'url')},
+    **{'locations.<segment>[].%s' % leaf: ['locations.<segment>[].%s' % leaf] for leaf in ('name', 'url', 'prompt')},
+    **{name: ['characters[].' + name] for name in ('name', 'lastName', 'type', 'role', 'baseProfile',
+                                                   'futureStorySeeds', 'appearance', 'availableFromDay',
+                                                   'startingInfluence', 'color')},
+    **{name: [] for name in ('generateSideCharacterOnNewGame', 'randomizedStart', 'romancePair', 'choices',
+                             'quickSlots', 'uiTheme', 'stage', 'customPrompts')},
+)
+
+# Keys under the parents above that get no map row, each with its reason.
+UNROWED = {
+    'moods[].id': 'an ID',
+    'moods[].updatedAt': 'a platform time stamp',
+    'moods[].referenceImage': 'its stored form is unverified and the export does not write it',
+    'artStyle.sprite.same_character_consistency': 'set in the platform',
+    'artStyle.sprite.use_tag_style_prompts': 'set in the platform',
+    'artStyle.background.style_reference_enabled': 'set in the platform',
+    'artStyle.sprite.style_reference_enabled': 'set in the platform',
+    'artStyle.vnScene.style_reference_enabled': 'set in the platform',
+}
+
+# leaf: (category, a word its Source cell must hold)
+MOOD_LEAVES = {
+    'slot': ('Constructed', 'slot names'),
+    'name': ('Constructed', 'convention'),
+    'description': ('Derived', 'music reference'),
+    'category': ('Constructed', 'export-time'),
+    'characterRef': ('Structural', 'file name'),
+    'prompt': ('Derived', 'music reference'),
+    'url': ('Constructed', 'builder-specified'),
+}
+
+# What the export skill's Moods section writes in code marks that is a value or a path, not a mood key.
+MOOD_VALUES = {'moods', 'standard', 'ambient', 'character_theme', 'main_menu', 'segment_transition',
+               'day_transition', '*_ambient', 'classroom_ambient', '../../docs/target-system.md'}
+
+
+def map_rows(text):
+    """The rows of the map's Ainime tables, the ones above "Multi-target readiness"."""
+    ainime = text[:text.index('\n## Multi-target readiness')]
+    found = []
+    for line in ainime.splitlines():
+        if line.startswith('| `'):
+            field, category, source = [c.strip() for c in line.strip('|').split('|', 2)]
+            found.append({'line': line, 'field': field.strip('`'), 'category': category, 'source': source})
+    return found
+
+
+def map_row(text, field):
+    found = [r for r in map_rows(text) if r['field'] == field]
+    assert len(found) == 1, 'expected one map row for %r, found %d' % (field, len(found))
+    return found[0]
+
+
+def check_map_coverage(skill, text):
+    names = {n for r in rows(skill) for n in r['names'] if not n.startswith('"')}
+    assert names == set(SKILL_LEAVES), sorted(names ^ set(SKILL_LEAVES))
+    expected = sorted(leaf for leaves in SKILL_LEAVES.values() for leaf in leaves)
+    found = sorted(r['field'] for r in map_rows(text))
+    assert found == expected, (sorted(set(expected) - set(found)), sorted(set(found) - set(expected)), found)
+    for r in map_rows(text):
+        assert r['category'] in ('Structural', 'Derived', 'Constructed'), r['line']
+    preserved = [n for r in rows(skill) if PRESERVED in r['source'] for n in r['names']]
+    for key in list(UNROWED) + preserved:
+        for field in found:
+            assert field != key, field
+            # The stage keys that standard 13 sets have rows; the row "other `stage` keys" speaks for the rest.
+            assert key == 'stage' or not field.startswith(key + '.'), field
+
+
+def check_mood_leaves(skill, reference, text):
+    entry = section(reference, '### Mood entry schema')
+    theme = section(reference, '### Character theme moods (`category: "character_theme"`)')
+    documented = set(re.findall(r'^\*\*`(\w+)`\*\*', entry + '\n' + theme, re.M))
+    documented |= set(re.findall(r'`([^`]+)`', section(skill, '## Moods'))) - MOOD_VALUES
+    keys = {'moods[].' + name for name in documented}
+    accounted = {'moods[].' + leaf for leaf in MOOD_LEAVES} | {k for k in UNROWED if k.startswith('moods[].')}
+    assert keys == accounted, sorted(keys ^ accounted)
+    for leaf, (category, word) in MOOD_LEAVES.items():
+        r = map_row(text, 'moods[].' + leaf)
+        assert r['category'] == category and word in r['source'], r['line']
+    rules = flat(section(text, '## Classification rules'))
+    assert 'moods[]' in rules.split('are classified at leaf-field granularity')[0]
+    for words in ('`moods[].id`', '`moods[].updatedAt`', '`moods[].referenceImage`', 'gets no row'):
+        assert words in rules, words
+    assert re.search(r'Platform-managed fields \([^)]*\bmusic\b', rules) is None
+
+
+def check_map_values(text):
+    lore = map_row(text, 'loreEntries[].availableFromDay')
+    assert lore['category'] == 'Derived', lore['line']
+    assert '`layer`' in lore['source'] and 'SKILL.md' in lore['source'], lore['line']
+    appearance = map_row(text, 'characters[].appearance')
+    assert 'verbatim' in appearance['source'] and 'condensed' not in appearance['source'], appearance['line']
+    assert 'is not produced by the export' not in flat(text)
+    assert 'exported as `loreEntries[]`' in flat(section(text, '## Location fields'))
+
+
+def check_stage_keys(skill, reference, text):
+    phase_map = section(reference, '## Phase → Field Mapping')
+    documented = sorted(set(re.findall(r'\bstage(?:\.[A-Za-z]+)+', phase_map)))
+    expected = sorted(leaf for leaves in SKILL_LEAVES.values() for leaf in leaves if leaf.startswith('stage.'))
+    assert documented == expected, (documented, expected)
+    for key in documented:
+        row(skill, key)
+        map_row(text, key)
+
+
+class ReliabilityMap(unittest.TestCase):
+    def assert_fails(self, check, *args):
+        with self.assertRaises(AssertionError):
+            check(*args)
+
+    def test_every_field_the_skill_writes_has_one_leaf_row(self):
+        check_map_coverage(skill_text(), map_text())
+
+    def test_each_mood_leaf_has_its_category_and_source(self):
+        check_mood_leaves(skill_text(), reference_text(), map_text())
+
+    def test_the_lore_day_appearance_and_locations_are_classed(self):
+        check_map_values(map_text())
+
+    def test_each_stage_key_of_the_phase_map_has_both_rows(self):
+        check_stage_keys(skill_text(), reference_text(), map_text())
+
+    def test_a_copy_with_a_wrong_row_set_fails(self):
+        skill, text = skill_text(), map_text()
+
+        def line(field):
+            return map_row(text, field)['line']
+
+        mood_lines = [line('moods[].' + leaf) for leaf in MOOD_LEAVES]
+        one_mood_row = changed(text, mood_lines[0], '| `moods` | Constructed | builder-specified |')
+        for other in mood_lines[1:]:
+            one_mood_row = changed(one_mood_row, other + '\n', '')
+        no_locations = text
+        for field in SKILL_LEAVES['locations'] + [LOCATION_NAME_ROW] + LOCATION_EXTRA_ROWS:
+            no_locations = changed(no_locations, line(field) + '\n', '')
+        lore = line('loreEntries[].id')
+        copies = {
+            'no characterRef row': changed(text, line('moods[].characterRef') + '\n', ''),
+            'no url row': changed(text, line('moods[].url') + '\n', ''),
+            'one row for all moods': one_mood_row,
+            'no locations rows': no_locations,
+            'a parent row': changed(text, lore, '| `loreEntries` | Derived | concept notes |\n' + lore),
+            'a doubled row': changed(text, lore, lore + '\n' + lore),
+            'a platform-set row': changed(text, lore, '| `uiTheme` | Constructed | platform |\n' + lore),
+        }
+        for name, copy in copies.items():
+            with self.subTest(name):
+                self.assert_fails(check_map_coverage, skill, copy)
+        new_row = row(skill, 'worldName')['line']
+        self.assert_fails(check_map_coverage,
+                          changed(skill, new_row, new_row + '\n| builder-specified | `worldMotto` | opt |'), text)
+
+    def test_a_copy_with_a_wrong_class_fails(self):
+        skill, reference, text = skill_text(), reference_text(), map_text()
+        description = map_row(text, 'moods[].description')['line']
+        self.assert_fails(check_mood_leaves, skill, reference,
+                          changed(text, description, description.replace('| Derived |', '| Constructed |')))
+        lore = map_row(text, 'loreEntries[].availableFromDay')['line']
+        self.assert_fails(check_map_values, changed(text, lore, lore.replace('| Derived |', '| Structural |')))
+        appearance = map_row(text, 'characters[].appearance')['line']
+        self.assert_fails(check_map_values,
+                          changed(text, appearance, appearance.replace('verbatim', 'verbatim or lightly condensed')))
+
+
 if __name__ == '__main__':
     unittest.main()
