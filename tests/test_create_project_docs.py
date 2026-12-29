@@ -66,6 +66,205 @@ class ProjectRootTests(unittest.TestCase):
         self.assertEqual(second.returncode, 1)
 
 
+# Runs the script in a child process with one step replaced, so a test can
+# fail or end the run exactly there. reached() proves the step was run.
+DRIVER = '''
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location('target', sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+def reached():
+    print('REACHED', file=sys.stderr, flush=True)
+{fault}
+sys.argv = sys.argv[1:]
+sys.exit(m.main())
+'''
+
+DOCS = ('foundation.md', 'plan.md', 'direction.md')
+YAML_LINE = ('ERROR PyYAML is not installed; install it with: '
+             'python -m pip install --user pyyaml')
+
+
+class SafeWriteTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        self.root = os.path.join(tmp.name, 'my world')
+        os.makedirs(self.root)
+
+    def doc(self, name):
+        return os.path.join(self.root, 'project', name)
+
+    def write(self, path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'wb') as f:
+            f.write(data)
+
+    def read(self, path):
+        with open(path, 'rb') as f:
+            return f.read()
+
+    def listing(self):
+        project = os.path.join(self.root, 'project')
+        return sorted(os.listdir(project)) if os.path.isdir(project) else []
+
+    def run_script(self, *extra, name='Test World', env=None):
+        return subprocess.run(
+            [sys.executable, SCRIPT, '--project-root', self.root,
+             '--name', name, *extra],
+            capture_output=True, text=True, env=env)
+
+    def run_faulted(self, fault, *extra):
+        r = subprocess.run(
+            [sys.executable, '-c', DRIVER.replace('{fault}', fault), SCRIPT,
+             '--project-root', self.root, '--name', 'Test World', *extra],
+            capture_output=True, text=True)
+        self.assertIn('REACHED', r.stderr, r.stderr)
+        return r
+
+    def test_an_existing_document_stops_the_run_before_any_write(self):
+        self.write(self.doc('plan.md'), b'my own plan\n')
+        r = self.run_script()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(self.listing(), ['plan.md'])
+        self.assertEqual(self.read(self.doc('plan.md')), b'my own plan\n')
+        for name in DOCS:
+            self.assertIn(name, r.stdout + r.stderr)
+
+    def test_keep_existing_creates_only_the_missing_documents(self):
+        self.write(self.doc('plan.md'), b'my own plan\n')
+        r = self.run_script('--keep-existing')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.listing(), sorted(DOCS))
+        self.assertEqual(self.read(self.doc('plan.md')), b'my own plan\n')
+        self.assertIn('Kept ', r.stdout)
+
+    def test_check_writes_nothing(self):
+        r = self.run_script('--check')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(os.listdir(self.root), [])
+        self.write(self.doc('plan.md'), b'my own plan\n')
+        r = self.run_script('--check')
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn('plan.md', r.stdout + r.stderr)
+        self.assertEqual(self.listing(), ['plan.md'])
+
+    def test_the_two_options_exclude_each_other(self):
+        r = self.run_script('--check', '--keep-existing')
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('not allowed with', r.stderr)
+        self.assertEqual(os.listdir(self.root), [])
+
+    def test_a_write_cut_short_leaves_no_document(self):
+        for fault in ('os._exit(7)', "raise OSError(28, 'disk full')"):
+            with self.subTest(fault=fault):
+                r = self.run_faulted(f'''
+def publish_new(temp, final):
+    reached()
+    {fault}
+m.publish_new = publish_new
+''')
+                self.assertNotEqual(r.returncode, 0)
+                self.assertEqual(
+                    [n for n in self.listing() if n in DOCS], [])
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(set(DOCS) <= set(self.listing()))
+
+    def test_a_run_ended_after_one_document_is_completed_later(self):
+        r = self.run_faulted('''
+real = m.publish_new
+count = []
+def publish_new(temp, final):
+    count.append(1)
+    if len(count) == 2:
+        reached()
+        os._exit(7)
+    real(temp, final)
+m.publish_new = publish_new
+''')
+        self.assertEqual(r.returncode, 7)
+        first = self.read(self.doc('foundation.md'))
+        r = self.run_script('--keep-existing')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.read(self.doc('foundation.md')), first)
+        self.assertTrue(set(DOCS) <= set(self.listing()))
+
+    def test_a_name_taken_before_publication_keeps_its_bytes(self):
+        r = self.run_faulted('''
+real = m.publish_new
+def publish_new(temp, final):
+    if os.path.basename(final) == 'plan.md':
+        with open(final, 'wb') as f:
+            f.write(b'arrived late')
+        reached()
+    real(temp, final)
+m.publish_new = publish_new
+''')
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(self.read(self.doc('plan.md')), b'arrived late')
+        self.assertEqual(self.listing(), ['foundation.md', 'plan.md'])
+        self.assertIn('Not written', r.stderr)
+
+    def test_a_volume_without_hard_links_publishes_nothing(self):
+        r = self.run_faulted('''
+def link(*a, **k):
+    reached()
+    raise OSError(1, 'Incorrect function')
+os.link = link
+''')
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn('Incorrect function', r.stderr)
+        self.assertEqual(self.listing(), [])
+
+    def test_a_missing_body_template_stops_before_any_write(self):
+        empty = os.path.join(self.tmp, 'no templates')
+        os.makedirs(empty)
+        for extra in ((), ('--check',)):
+            r = self.run_faulted(f'm.TEMPLATES_DIR = {empty!r}\nreached()',
+                                 *extra)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertIn('ERROR', r.stderr)
+            self.assertEqual(os.listdir(self.root), [])
+
+    def assert_name_refused(self, name):
+        for extra in ((), ('--check',)):
+            r = self.run_script(*extra, name=name)
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)
+            self.assertIn('line break', r.stderr)
+            self.assertEqual(os.listdir(self.root), [])
+
+    def test_a_name_with_a_line_feed_is_refused(self):
+        self.assert_name_refused('Quill' + chr(10) + 'Harbor')
+
+    def test_a_name_with_a_carriage_return_is_refused(self):
+        self.assert_name_refused('Quill' + chr(13) + 'Harbor')
+
+    def test_control_an_ordinary_name_is_the_heading(self):
+        r = self.run_script(name='Quill Harbor: the 2nd')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(b'# Quill Harbor: the 2nd World Foundation',
+                      self.read(self.doc('foundation.md')))
+
+    def yaml_env(self, module):
+        stand_in = os.path.join(self.tmp, 'stand in')
+        self.write(os.path.join(stand_in, f'{module}.py'),
+                   b"raise ImportError('not installed')\n")
+        return dict(os.environ, PYTHONPATH=stand_in)
+
+    def test_a_missing_pyyaml_is_one_line(self):
+        r = self.run_script(env=self.yaml_env('yaml'))
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertEqual((r.stdout + r.stderr).strip(), YAML_LINE)
+        self.assertEqual(os.listdir(self.root), [])
+
+    def test_control_another_broken_module_changes_nothing(self):
+        r = self.run_script(env=self.yaml_env('invented_module'))
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
 class ExportDiffLookupTests(unittest.TestCase):
     """export_diff.py needs a world.json to get any further, so these tests
     check the foundation lookup, the narrowest point a small fixture
