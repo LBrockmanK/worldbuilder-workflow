@@ -5,6 +5,9 @@ per-project config path and no `--config` argument. These tests therefore
 assert against the shipped roster itself, which is the single source of
 truth for worldbuilder's types and status tags.
 """
+import contextlib
+import importlib.util
+import io
 import json
 import re
 import os
@@ -13,11 +16,15 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, 'scripts', 'generate_templates.py')
+_SPEC = importlib.util.spec_from_file_location('generate_templates', SCRIPT)
+GEN = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(GEN)
 TYPES_JSON = os.path.join(ROOT, 'defaults', 'types.json')
 TEMPLATE_DIR = os.path.join(ROOT, 'defaults', 'templates')
 
@@ -234,6 +241,361 @@ class GeneratorTests(unittest.TestCase):
         r = self.run_gen('--dir', 'notes/=')
         self.assertEqual(r.returncode, 2)
         self.assertIn('no types', r.stderr)
+
+
+SETTINGS = '.obsidian/plugins/templater-obsidian/data.json'
+SHIPPED_SETTINGS = os.path.join(
+    ROOT, 'skills', 'worldbuilder-setup', 'worldvault', '.obsidian',
+    'plugins', 'templater-obsidian', 'data.json')
+EDITED = b'---\ntype: character\n---\nmy own heading\n'
+NO_LINKS = 'no hard links on this volume'
+
+
+class PreservationTests(unittest.TestCase):
+    """A run never loses an existing template or settings value."""
+
+    DIRS = ('--dir', 'notes=character', '--dir', 'reference=reference')
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+
+    # -- helpers
+    def path(self, rel):
+        return os.path.join(self.dir, *rel.split('/'))
+
+    def put(self, rel, data):
+        os.makedirs(os.path.dirname(self.path(rel)), exist_ok=True)
+        with open(self.path(rel), 'wb') as f:
+            f.write(data if isinstance(data, bytes)
+                    else json.dumps(data).encode('utf-8'))
+
+    def get(self, rel):
+        with open(self.path(rel), 'rb') as f:
+            return f.read()
+
+    def files(self):
+        return sorted(
+            os.path.relpath(os.path.join(d, n), self.dir).replace(os.sep, '/')
+            for d, _, names in os.walk(self.dir) for n in names)
+
+    def replaced_folders(self):
+        return [n for n in os.listdir(self.dir)
+                if n.startswith('_templates-replaced-')]
+
+    def run_gen(self, *args, dirs=None):
+        return subprocess.run(
+            [sys.executable, SCRIPT, '--out', self.dir,
+             *(self.DIRS if dirs is None else dirs), *args],
+            capture_output=True, text=True)
+
+    def run_in_process(self, *args, dirs=None):
+        """Run main() here, so that a step of it can be wrapped."""
+        argv = [SCRIPT, '--out', self.dir,
+                *(self.DIRS if dirs is None else dirs), *args]
+        out, err = io.StringIO(), io.StringIO()
+        code = 0
+        with mock.patch.object(sys, 'argv', argv), \
+                contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            try:
+                GEN.main()
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue()
+
+    # -- templates
+    def test_control_empty_folder_gets_every_template(self):
+        r = self.run_gen('--obsidian')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for name in ('type-character', 'type-reference', 'new-notes',
+                     'new-reference'):
+            self.assertTrue(os.path.isfile(self.path(f'_templates/{name}.md')))
+
+    def test_edited_template_stops_the_default_run(self):
+        self.put('_templates/type-character.md', EDITED)
+        r = self.run_gen('--obsidian')
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn('type-character.md', r.stderr)
+        self.assertEqual(self.get('_templates/type-character.md'), EDITED)
+        self.assertEqual(self.files(), ['_templates/type-character.md'])
+
+    def test_keep_existing_keeps_and_writes_the_missing(self):
+        self.put('_templates/type-character.md', EDITED)
+        r = self.run_gen('--keep-existing')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('type-character.md', r.stdout)
+        self.assertEqual(self.get('_templates/type-character.md'), EDITED)
+        self.assertIn('_templates/new-notes.md', self.files())
+
+    def test_replace_existing_moves_the_old_file_aside(self):
+        self.put('_templates/type-character.md', EDITED)
+        r = self.run_gen('--replace-existing')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        [folder] = self.replaced_folders()
+        self.assertEqual(self.get(f'{folder}/type-character.md'), EDITED)
+        self.assertIn(b'title: <% tp.file.title %>',
+                      self.get('_templates/type-character.md'))
+        self.assertEqual([n for n in self.files() if n.endswith('.tmp')], [])
+
+    def test_check_writes_nothing_and_gives_the_runs_code(self):
+        self.put('_templates/type-character.md', EDITED)
+        r = self.run_gen('--check', '--obsidian')
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn('type-character.md', r.stdout)
+        self.assertEqual(self.files(), ['_templates/type-character.md'])
+        self.assertIn('would write', r.stdout)
+        # After a completed run, a check reports each file as left.
+        self.assertEqual(self.run_gen('--keep-existing').returncode, 0)
+        r = self.run_gen('--check')
+        self.assertIn('would leave', r.stdout)
+        self.assertNotIn('would write', r.stdout)
+        for other in ('--keep-existing', '--replace-existing'):
+            self.assertEqual(self.run_gen('--check', other).returncode, 2)
+
+    # -- settings file
+    OWN = {'templates_folder': 'mine',
+           'folder_templates': [{'folder': 'diary', 'template': 'mine/d.md'}]}
+    OWN_ENTRY = {'folder': 'diary', 'template': 'mine/d.md'}
+
+    def test_own_settings_stop_the_default_run(self):
+        self.put(SETTINGS, self.OWN)
+        before = self.get(SETTINGS)
+        r = self.run_gen('--obsidian')
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn('templates_folder', r.stderr)
+        self.assertEqual(self.get(SETTINGS), before)
+        self.assertEqual(self.files(), [SETTINGS])
+
+    def test_own_settings_under_keep_existing(self):
+        self.put(SETTINGS, self.OWN)
+        r = self.run_gen('--obsidian', '--keep-existing')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(self.get(SETTINGS))
+        self.assertEqual(data['templates_folder'], 'mine')
+        self.assertIs(data['enable_folder_templates'], True)
+        self.assertEqual(data['folder_templates'][0], self.OWN_ENTRY)
+        self.assertIn({'folder': 'reference',
+                       'template': '_templates/new-reference.md'},
+                      data['folder_templates'])
+
+    def test_own_settings_under_replace_existing(self):
+        self.put(SETTINGS, self.OWN)
+        before = self.get(SETTINGS)
+        r = self.run_gen('--obsidian', '--replace-existing')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(self.get(SETTINGS))
+        self.assertEqual(data['templates_folder'], '_templates')
+        self.assertIn(self.OWN_ENTRY, data['folder_templates'])
+        [folder] = self.replaced_folders()
+        self.assertEqual(self.get(f'{folder}/data.json'), before)
+
+    def test_shipped_settings_merge_without_conflict(self):
+        with open(SHIPPED_SETTINGS, 'rb') as f:
+            self.put(SETTINGS, f.read())
+        r = self.run_gen('--obsidian', dirs=(
+            '--dir', 'notes=character,location,faction,event,concept,story',
+            '--dir', 'project=foundation,plan,direction',
+            '--dir', 'reference=reference'))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        folders = [e['folder'] for e in
+                   json.loads(self.get(SETTINGS))['folder_templates']]
+        self.assertEqual(folders, ['notes', 'project', 'reference'])
+
+    def assert_settings_refused(self, raw, *modes, say=''):
+        self.put(SETTINGS, raw)
+        for mode in modes or ((),):
+            with self.subTest(raw=raw, mode=mode):
+                r = self.run_gen('--obsidian', *mode)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                self.assertIn(say, r.stderr)
+                self.assertNotIn('Traceback', r.stderr)
+                self.assertEqual(self.get(SETTINGS), raw)
+                self.assertEqual(self.files(), [SETTINGS])
+
+    def test_wrong_shape_of_the_folder_list_is_refused(self):
+        entry = b'{"folder": "notes", "template": "a.md"}'
+        for value in (b'null', b'"text"', b'[{"template": "a.md"}]',
+                      b'[' + entry + b', ' + entry + b']'):
+            self.assert_settings_refused(
+                b'{"folder_templates": ' + value + b'}')
+
+    def test_unreadable_settings_are_refused(self):
+        for raw in (b'{not json', b'[]', b'\xff\xfe'):
+            self.assert_settings_refused(raw)
+
+    def test_repeated_keys_are_refused_in_every_mode(self):
+        modes = ((), ('--keep-existing',), ('--replace-existing',),
+                 ('--check',))
+        self.assert_settings_refused(
+            b'{"folder_templates": [], "folder_templates": []}', *modes,
+            say='folder_templates')
+        self.assert_settings_refused(
+            b'{"folder_templates": [{"folder": "a", "folder": "b", '
+            b'"template": "t.md"}]}', *modes, say="'folder'")
+
+    def test_settings_changed_during_the_run_are_not_replaced(self):
+        self.put(SETTINGS, {'command_timeout': 5})
+        theirs = b'{"command_timeout": 9}'
+        real, reached = getattr(GEN, 'publish_new', None), []
+
+        def change(temp, final):
+            real(temp, final)
+            reached.append(final)
+            self.put(SETTINGS, theirs)
+
+        with mock.patch.object(GEN, 'publish_new', change):
+            code, _, err = self.run_in_process('--obsidian')
+        self.assertTrue(reached)
+        self.assertEqual(code, 1, err)
+        self.assertIn('changed during the run', err)
+        self.assertEqual(self.get(SETTINGS), theirs)
+        self.assertEqual([n for n in self.files() if n.endswith('.tmp')], [])
+        self.assertEqual(self.run_gen('--obsidian').returncode, 0)
+        self.assertEqual(json.loads(self.get(SETTINGS))['command_timeout'], 9)
+
+    def test_missing_settings_are_created_whole(self):
+        r = self.run_gen('--obsidian', '--check')
+        self.assertIn('data.json', r.stdout)
+        real, reached = getattr(GEN, 'publish_new', None), []
+
+        def watch(temp, final):
+            reached.append(os.path.basename(final))
+            real(temp, final)
+
+        with mock.patch.object(GEN, 'publish_new', watch):
+            code, _, err = self.run_in_process('--obsidian')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(reached[-1], 'data.json')
+        data = json.loads(self.get(SETTINGS))
+        self.assertEqual(len(data), 5)
+        self.assertEqual(len(data['folder_templates']), 2)
+
+    def test_settings_appearing_during_the_run_are_kept(self):
+        theirs = b'{"command_timeout": 9}'
+        real, reached = getattr(GEN, 'publish_new', None), []
+
+        def appear(temp, final):
+            if final.endswith('data.json'):
+                reached.append(final)
+                self.put(SETTINGS, theirs)
+            real(temp, final)
+
+        with mock.patch.object(GEN, 'publish_new', appear):
+            code, _, err = self.run_in_process('--obsidian')
+        self.assertTrue(reached)
+        self.assertEqual(code, 1, err)
+        self.assertIn('appeared during the run', err)
+        self.assertEqual(self.get(SETTINGS), theirs)
+        self.assertEqual(self.run_gen('--obsidian').returncode, 0)
+        self.assertEqual(json.loads(self.get(SETTINGS))['command_timeout'], 9)
+
+    # -- publication
+    def test_template_name_taken_during_the_run(self):
+        real, reached = getattr(GEN, 'publish_new', None), []
+
+        def take(temp, final):
+            if not reached:
+                reached.append(final)
+                with open(final, 'wb') as f:
+                    f.write(EDITED)
+            real(temp, final)
+
+        with mock.patch.object(GEN, 'publish_new', take):
+            code, _, err = self.run_in_process()
+        self.assertTrue(reached)
+        self.assertEqual(code, 1, err)
+        with open(reached[0], 'rb') as f:
+            self.assertEqual(f.read(), EDITED)
+        self.assertEqual([n for n in self.files() if n.endswith('.tmp')], [])
+
+    def test_volume_without_hard_links_publishes_nothing(self):
+        with mock.patch.object(os, 'link',
+                               side_effect=OSError(NO_LINKS)) as link:
+            code, _, err = self.run_in_process('--obsidian')
+        self.assertTrue(link.called)
+        self.assertEqual(code, 2, err)
+        self.assertIn(NO_LINKS, err)
+        self.assertEqual(self.files(), [])
+
+    def test_volume_without_hard_links_moves_nothing(self):
+        self.put('_templates/type-character.md', EDITED)
+        self.put(SETTINGS, self.OWN)
+        before = self.get(SETTINGS)
+        real, reached = getattr(GEN, 'probe_publish', None), []
+
+        def probe(folder):
+            reached.append(folder)
+            real(folder)
+
+        with mock.patch.object(GEN, 'probe_publish', probe), \
+                mock.patch.object(os, 'link', side_effect=OSError(NO_LINKS)):
+            code, _, err = self.run_in_process('--obsidian',
+                                               '--replace-existing')
+            self.assertTrue(reached)
+            self.assertEqual(code, 2, err)
+            self.assertEqual(self.files(),
+                             [SETTINGS, '_templates/type-character.md'])
+            self.assertEqual(self.replaced_folders(), [])
+            self.assertEqual(self.get('_templates/type-character.md'), EDITED)
+            self.assertEqual(self.get(SETTINGS), before)
+            # A check writes nothing, so it cannot see the volume.
+            code, out, err = self.run_in_process('--obsidian', '--check')
+        self.assertEqual(code, 1, err)
+        self.assertIn('type-character.md', out)
+        self.assertEqual(self.files(),
+                         [SETTINGS, '_templates/type-character.md'])
+
+    def test_interrupted_run_is_completed_by_a_second_run(self):
+        real, calls = getattr(GEN, 'publish_new', None), []
+
+        def stop(temp, final):
+            calls.append(final)
+            if len(calls) == 3:
+                raise KeyboardInterrupt
+            real(temp, final)
+
+        with mock.patch.object(GEN, 'publish_new', stop):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_in_process('--obsidian')
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(self.files()), 2)
+        r = self.run_gen('--obsidian')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.files()), 5)
+
+    # -- folders and picker names
+    def test_one_folder_named_twice_is_refused(self):
+        for second in ('notes/=character', 'notes/=event'):
+            r = self.run_gen('--obsidian', dirs=(
+                '--dir', 'notes=character', '--dir', second))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertEqual(self.files(), [])
+
+    def test_two_pickers_with_one_name_and_different_text_are_refused(self):
+        for first, second in (('a/b', 'a-b'), ('A/b', 'a-b')):
+            r = self.run_gen('--obsidian', dirs=(
+                '--dir', f'{first}=character', '--dir', f'{second}=event'))
+            self.assertEqual(r.returncode, 2, r.stderr)
+            self.assertEqual(self.files(), [])
+
+    def test_two_pickers_with_one_name_and_one_text_share_it(self):
+        for first, second in (('a/b', 'a-b'), ('A/b', 'a-b')):
+            with self.subTest(first=first):
+                shutil.rmtree(self.dir)
+                os.mkdir(self.dir)
+                r = self.run_gen('--obsidian', dirs=(
+                    '--dir', f'{first}=character',
+                    '--dir', f'{second}=character'))
+                self.assertEqual(r.returncode, 0, r.stderr)
+                name = 'new-' + first.replace('/', '-') + '.md'
+                self.assertEqual(
+                    [n for n in os.listdir(self.path('_templates'))
+                     if n.startswith('new-')], [name])
+                self.assertEqual(
+                    json.loads(self.get(SETTINGS))['folder_templates'],
+                    [{'folder': f, 'template': f'_templates/{name}'}
+                     for f in (first, second)])
 
 
 class OpenViewTests(unittest.TestCase):

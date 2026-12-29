@@ -19,6 +19,8 @@ import argparse
 import json
 import os
 import sys
+import time
+import uuid
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TYPES_JSON = os.path.join(ROOT, 'defaults', 'types.json')
@@ -27,6 +29,16 @@ TEMPLATE_DIR = os.path.join(ROOT, 'defaults', 'templates')
 MOMENT_DATE = '<% moment.utc().format("YYYY-MM-DD") %>'
 UNIVERSAL_ORDER = ('type', 'title', 'description', 'tags', 'created',
                    'resources')
+# A failed rename leaves the title the type template wrote (the file's real
+# name) and says so. Templater may or may not offer Obsidian's module.
+RENAME_LINES = (
+    'let renameFailed = false;',
+    'if (name) { try { await tp.file.rename(name); } catch (e) {',
+    '  renameFailed = true;',
+    '  const Toast = (tp.obsidian && tp.obsidian.Notice) || Notice;',
+    '  new Toast("Rename failed: " + ((e && e.message) || e));',
+    '} }',
+)
 
 
 def load_roster():
@@ -83,11 +95,11 @@ def entry_template(types, type_dir='_templates'):
         template_path = f'{type_dir}/type-{types[0]}'
         lines += [
             'const name = await tp.system.prompt("Note name");',
-            'if (name) { try { await tp.file.rename(name); } catch (e) { } }',
+            *RENAME_LINES,
             f'const tmpl = tp.file.find_tfile({json.dumps(template_path)});',
             'let content = await tp.file.include(tmpl);',
             '// tp.file.title is captured before the rename; stamp the real name',
-            'if (name) {',
+            'if (name && !renameFailed) {',
             '  const safe = name.replace(/\\\\/g, "\\\\\\\\").replace(/"/g, \'\\\\"\');',
             '  content = content.replace(/^title: .*$/m, () => \'title: "\' + safe + \'"\');',
             '}',
@@ -100,11 +112,11 @@ def entry_template(types, type_dir='_templates'):
         lines += [
             'if (!type) { return; }',
             'const name = await tp.system.prompt("Note name");',
-            'if (name) { try { await tp.file.rename(name); } catch (e) { } }',
+            *RENAME_LINES,
             f'const tmpl = tp.file.find_tfile({json.dumps(type_dir)} + "/type-" + type);',
             'let content = await tp.file.include(tmpl);',
             '// tp.file.title is captured before the rename; stamp the real name',
-            'if (name) {',
+            'if (name && !renameFailed) {',
             '  const safe = name.replace(/\\\\/g, "\\\\\\\\").replace(/"/g, \'\\\\"\');',
             '  content = content.replace(/^title: .*$/m, () => \'title: "\' + safe + \'"\');',
             '}',
@@ -132,44 +144,224 @@ def parse_dirs(pairs, config):
                 print(f'error: unknown type {t!r} in --dir {pair!r}',
                       file=sys.stderr)
                 sys.exit(2)
+        if any(path.strip('/') == other.strip('/') for other, _ in out):
+            print(f'error: --dir {pair!r} names a folder a second time',
+                  file=sys.stderr)
+            sys.exit(2)
         out.append((path, types))
     return out
 
 
-def write(path, content):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, 'w', encoding='utf-8', newline='\n') as f:
-        f.write(content)
+def fail(code, message):
+    print(f'error: {message}', file=sys.stderr)
+    sys.exit(code)
 
 
-def update_obsidian_config(out_root, attachments):
-    p = os.path.join(out_root, '.obsidian', 'plugins',
-                     'templater-obsidian', 'data.json')
+def no_link_message(folder, error):
+    return (f'cannot publish a file in {folder} (the volume must allow a '
+            f'hard link): {error}')
+
+
+def read_bytes(path):
+    """The file's bytes, or None when there is no file."""
+    try:
+        with open(path, 'rb') as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        fail(2, f'cannot read {path}: {e}')
+
+
+def temp_name(path):
+    return f'{path}.{uuid.uuid4().hex}.tmp'
+
+
+def write_temp(path, data):
+    """Write `data` to a new file beside `path` and return its name."""
+    temp = temp_name(path)
+    with open(temp, 'xb') as f:
+        try:
+            f.write(data)
+        except BaseException:
+            f.close()
+            os.remove(temp)
+            raise
+    return temp
+
+
+def publish_new(temp_path, final_path):
+    """Give a finished temporary file its name. A link never replaces a
+    file, so a name that is taken raises FileExistsError."""
+    os.link(temp_path, final_path)
+    os.remove(temp_path)
+
+
+def probe_publish(folder):
+    """Try the publication step on two names of this run's own and leave
+    nothing behind. Raises OSError when the volume refuses the link."""
+    temp = write_temp(os.path.join(folder, 'probe'), b'')
+    try:
+        linked = temp_name(os.path.join(folder, 'probe'))
+        os.link(temp, linked)
+        os.remove(linked)
+    finally:
+        os.remove(temp)
+
+
+def create_file(path, data):
+    """Publish a new file whole, or leave nothing under its name."""
+    temp = write_temp(path, data)
+    try:
+        try:
+            publish_new(temp, path)
+        except FileExistsError:
+            raise
+        except OSError as e:
+            raise LinkRefused(no_link_message(os.path.dirname(path), e))
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
+
+
+class LinkRefused(Exception):
+    pass
+
+
+class RepeatedKey(ValueError):
+    pass
+
+
+def unique_keys(pairs):
+    out = {}
+    for key, value in pairs:
+        if key in out:
+            raise RepeatedKey(f'the key {key!r} stands twice in one object')
+        out[key] = value
+    return out
+
+
+def plan_settings(path, attachments, replace):
+    """Merge this run's wiring into the settings file, in memory.
+
+    Returns (old bytes or None, new bytes or None when nothing changes,
+    conflicting values as text). With `replace` the conflicting values
+    are set to the generator's; otherwise they keep their value."""
+    old = read_bytes(path)
     data = {}
-    if os.path.isfile(p):
-        with open(p, encoding='utf-8') as f:
-            data = json.load(f)
-    data['templates_folder'] = '_templates'
-    data['trigger_on_file_creation_mode'] = 'folder'
+    if old is not None:
+        try:
+            data = json.loads(old.decode('utf-8'),
+                              object_pairs_hook=unique_keys)
+        except ValueError as e:
+            fail(2, f'cannot read the settings file {path}: {e}')
+        if not isinstance(data, dict):
+            fail(2, f'the settings file {path} does not hold an object')
+    entries = data.get('folder_templates', [])
+    if not isinstance(entries, list) or not all(
+            isinstance(e, dict) and isinstance(e.get('folder'), str)
+            and isinstance(e.get('template'), str) for e in entries):
+        fail(2, f'folder_templates in {path} is not a list of objects that '
+                'each hold a text folder and a text template')
+
+    changed, conflicts = False, []
     # Templater <=2.21 uses boolean keys; >=2.22 uses the _mode string.
     # Write both so the config works regardless of the vendored version.
-    data['trigger_on_file_creation'] = True
-    data['enable_folder_templates'] = True
-    data['folder_templates'] = [
-        {'folder': folder.strip('/'), 'template': template}
-        for folder, template in attachments]
-    write(p, json.dumps(data, indent=2) + '\n')
+    for key, value in (('templates_folder', '_templates'),
+                       ('trigger_on_file_creation_mode', 'folder'),
+                       ('trigger_on_file_creation', True),
+                       ('enable_folder_templates', True)):
+        if key in data:
+            if type(data[key]) is type(value) and data[key] == value:
+                continue
+            conflicts.append(f'{key} = {json.dumps(data[key])} in {path}')
+            if not replace:
+                continue
+        data[key] = value
+        changed = True
+    added = []
+    for folder, template in attachments:
+        name = folder.strip('/')
+        found = [e for e in entries if e['folder'].strip('/') == name]
+        if len(found) > 1:
+            fail(2, f'{path} connects the folder {name!r} twice')
+        if not found:
+            added.append({'folder': name, 'template': template})
+        elif found[0]['template'] != template:
+            conflicts.append(f'folder {name!r} -> {found[0]["template"]} '
+                             f'in {path}')
+            if replace:
+                found[0]['template'] = template
+                changed = True
+    if added:
+        data['folder_templates'] = entries + added
+        changed = True
+    new = None
+    if changed or old is None:
+        new = (json.dumps(data, indent=2) + '\n').encode('utf-8')
+    return old, new, conflicts
+
+
+def write_settings(path, old, new):
+    """Create the settings file, or replace it if it still holds `old`."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if old is None:
+        try:
+            create_file(path, new)
+        except FileExistsError:
+            fail(1, f'{path} appeared during the run; it was left as it is. '
+                    'The templates are written; run again to merge it.')
+        return
+    # A linked settings file stays a link. A save by another program
+    # between the comparison and the replace is not caught.
+    target = os.path.realpath(path)
+    temp = write_temp(target, new)
+    try:
+        if read_bytes(target) != old:
+            fail(1, f'{path} changed during the run; it was left as it is. '
+                    'The templates are written; run again to merge it.')
+        os.replace(temp, target)
+    finally:
+        if os.path.exists(temp):
+            os.remove(temp)
+
+
+def make_replaced_folder(out_root):
+    stem = os.path.join(out_root, '_templates-replaced-'
+                        + time.strftime('%Y-%m-%d-%H%M%S'))
+    folder, number = stem, 1
+    while True:
+        try:
+            os.mkdir(folder)
+            return folder
+        except FileExistsError:
+            number += 1
+            folder = f'{stem}-{number}'
 
 
 def main():
-    ap = argparse.ArgumentParser(description='Generate Templater templates '
-                                             'from the plugin type roster')
+    ap = argparse.ArgumentParser(
+        description='Generate Templater templates from the plugin type '
+                    'roster. A differing template or setting stops the run. '
+                    '--check writes nothing, so it cannot tell whether the '
+                    'volume takes a hard link; a writing run finds that out '
+                    'before it moves or names any file. A program that saves '
+                    'the settings file in the instant before it is replaced '
+                    'loses that save.')
     ap.add_argument('--out', required=True)
     ap.add_argument('--dir', action='append', default=[],
                     help='path=type[,type...] — types allowed in that dir')
     ap.add_argument('--obsidian', action='store_true',
                     help='wire folder_templates into the vendored '
                          'Templater data.json')
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument('--check', action='store_true',
+                      help='print what a run would do and write nothing')
+    mode.add_argument('--keep-existing', action='store_true',
+                      help='keep every differing file and value')
+    mode.add_argument('--replace-existing', action='store_true',
+                      help='move differing templates into a new folder and '
+                           'write new ones')
     args = ap.parse_args()
 
     config = load_roster()
@@ -182,23 +374,120 @@ def main():
         # per-project path list to fan out over.
         dirs = [('', sorted(config['types']))]
 
+    # Every output is built in memory before anything is written. Names are
+    # compared after case folding, because a vault moves between systems.
     emitted = set()
     attachments = []
+    outputs = {}  # folded file name -> (file name, bytes)
     for path, types in dirs:
         for t in types:
             if t not in emitted:
-                write(os.path.join(args.out, '_templates', f'type-{t}.md'),
-                      type_template(config, t))
+                name = f'type-{t}.md'
+                outputs[name.casefold()] = (
+                    name, type_template(config, t).encode('utf-8'))
                 emitted.add(t)
         name = (f'new-{dir_slug(path)}.md' if args.dir else 'new-note.md')
-        write(os.path.join(args.out, '_templates', name),
-              entry_template(types))
-        attachments.append((path, f'_templates/{name}'))
+        data = entry_template(types).encode('utf-8')
+        first, first_data = outputs.setdefault(name.casefold(), (name, data))
+        if first_data != data:
+            fail(2, f'two folders give the picker name {name!r} '
+                    'with different types')
+        attachments.append((path, f'_templates/{first}'))
 
+    templates = os.path.join(args.out, '_templates')
+    missing, differing, equal = [], [], []
+    for name, data in outputs.values():
+        target = os.path.join(templates, name)
+        old = read_bytes(target)
+        if old is None:
+            missing.append((target, data))
+        elif old != data:
+            differing.append((target, data))
+        else:
+            equal.append(target)
+
+    settings = os.path.join(args.out, '.obsidian', 'plugins',
+                            'templater-obsidian', 'data.json')
+    old_settings = new_settings = None
+    conflicts = []
     if args.obsidian:
-        update_obsidian_config(args.out, attachments)
-    print(f'{len(emitted)} type template(s), '
-          f'{len(attachments)} folder attachment(s).')
+        old_settings, new_settings, conflicts = plan_settings(
+            settings, attachments, args.replace_existing)
+    summary = (f'{len(emitted)} type template(s), '
+               f'{len(attachments)} folder attachment(s).')
+    differences = [target for target, _ in differing] + conflicts
+
+    if args.check:
+        for target, _ in missing:
+            print(f'would write {target}')
+        for target in equal:
+            print(f'would leave {target}')
+        if args.obsidian and new_settings is None and not conflicts:
+            print(f'would leave {settings}')
+        for difference in differences:
+            print(f'differs: {difference}')
+        if new_settings is not None:
+            verb = 'create' if old_settings is None else 'add to'
+            print(f'would {verb} {settings}')
+        if differences:
+            sys.exit(1)
+        print(summary)
+        return
+
+    if differences and not (args.keep_existing or args.replace_existing):
+        for difference in differences:
+            print(f'differs: {difference}', file=sys.stderr)
+        fail(1, 'nothing was written; use --keep-existing or '
+                '--replace-existing')
+
+    writes = missing + (differing if args.replace_existing else [])
+    moving = {target for target, _ in writes} & {t for t, _ in differing}
+    written = []
+
+    def account():
+        left = [t for t, _ in writes if t not in written]
+        return (f'written: {", ".join(written) or "nothing"}; '
+                f'not written: {", ".join(left + [settings] * bool(new_settings))}')
+
+    try:
+        if writes:
+            os.makedirs(templates, exist_ok=True)
+        if moving:
+            try:
+                probe_publish(templates)
+            except OSError as e:
+                fail(2, no_link_message(templates, e))
+        replaced = None
+        if args.replace_existing and differences:
+            replaced = make_replaced_folder(args.out)
+        if args.replace_existing and conflicts:
+            try:
+                create_file(os.path.join(replaced, 'data.json'), old_settings)
+            except LinkRefused:
+                if not os.listdir(replaced):
+                    os.rmdir(replaced)
+                raise
+        for target, data in writes:
+            if target in moving:
+                # The folder is new and this run's own: nothing is replaced.
+                moved = os.path.join(replaced, os.path.basename(target))
+                os.rename(target, moved)
+                print(f'moved {target} to {moved}')
+            create_file(target, data)
+            written.append(target)
+        if new_settings is not None:
+            write_settings(settings, old_settings, new_settings)
+    except LinkRefused as e:
+        fail(2, f'{e}; {account()}')
+    except FileExistsError as e:
+        fail(1, f'a name was taken during the run ({e}); {account()}')
+    except OSError as e:
+        fail(1, f'a write was refused ({e}); {account()}')
+
+    if args.keep_existing:
+        for difference in differences:
+            print(f'kept: {difference}')
+    print(summary)
 
 
 if __name__ == '__main__':
