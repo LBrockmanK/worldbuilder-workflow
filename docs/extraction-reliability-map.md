@@ -47,6 +47,7 @@ in the Anima vault's worldbuilder-workflow domain.
 | `communityDescription` | Structural | `project/foundation.md` — Community section (verbatim) |
 | `introText` | Structural | `project/foundation.md` — World Introduction section (verbatim) |
 | `authorCredit` | Constructed | builder-specified |
+| `author` | Constructed | `scripts/build_world.py` writes the `author` of the world's `config.json`; an authored overlay may not replace it |
 
 ## Adventure fields
 
@@ -112,6 +113,7 @@ in the Anima vault's worldbuilder-workflow domain.
 | `characters[].availableFromDay` | Derived | Agent assigns based on narrative logic and introduction note timing |
 | `characters[].startingInfluence` | Constructed | builder-specified |
 | `characters[].color` | Constructed | builder-specified (from the character's palette) |
+| `characters[].cardId` | Constructed | `scripts/build_world.py` writes the card's `id` in the world's `config.json` into the tracked world file; audit-only, packaging strips it |
 | `characters[].spriteSets[].name` | Constructed | Export-time convention ("default" for casual, descriptive name for others) |
 | `characters[].spriteSets[].description` | Derived | Agent writes art generation context from character note Appearance section |
 | `characters[].spriteSets[].expressions.*` | Derived | Agent writes image generation prompts from character note Appearance section |

@@ -9,6 +9,7 @@ import json
 import os
 import re
 import unittest
+from pathlib import Path
 
 import fixture
 from fixture import SEGMENTS, clean_world_json
@@ -681,6 +682,9 @@ def documents():
     return found
 
 
+OLD_INFLUENCE_CLAUSE = ', and all six influence bands are present in it'   # the export procedure's former wording
+
+
 def check_no_influence_bands(texts):
     for path, text in texts:
         assert 'influence bands' not in flat(text).lower(), path
@@ -730,6 +734,12 @@ def from_the_foundation(passage):
     assert 'event notes' not in passage, passage
 
 
+def names_the_foundation(passage):
+    """What the field reference's passages owe: their own words are free beyond the source they name."""
+    assert 'project/foundation.md' in passage, passage
+    assert 'event notes' not in passage and 'intention notes' not in passage, passage
+
+
 def check_weather_source(skill, reference):
     weather = row(skill, 'calendarConfig.weatherPools')
     assert weather['names'] == ['calendarConfig.weatherPools'], weather['line']
@@ -739,11 +749,11 @@ def check_weather_source(skill, reference):
     tab = [l for l in section(reference, '## Calendar Tab').splitlines()
            if l.startswith('| `calendarConfig.weatherPools` |')]
     assert len(tab) == 1, tab
-    from_the_foundation(tab[0])
+    names_the_foundation(tab[0])
     groups = re.split(r'\n\s*\n', section(reference, '## Phase → Field Mapping'))
     mapped = [g.strip().lstrip('`').strip() for g in groups if 'calendarConfig.weatherPools' in g]
     assert len(mapped) == 1 and mapped[0].startswith('project/foundation.md'), mapped
-    assert "the world's setting" in mapped[0], mapped[0]
+    names_the_foundation(mapped[0])
 
 
 def check_set_appearance(skill):
@@ -788,6 +798,8 @@ class OtherPassages(unittest.TestCase):
         self.assert_fails(check_weather_source, skill, changed(
             reference, tab, '| `calendarConfig.weatherPools` | Weather Pools | object | `worldbuilder-calendar` → '
                             '`notes/` (event notes) |'))
+        self.assert_fails(check_weather_source, skill,
+                          changed(reference, tab, changed(tab, "and the world's setting", 'and the intention notes')))
         event_line = [l for l in reference.splitlines() if l.startswith('notes/ (event) ')][0]
         in_events = changed(reference, event_line, 'notes/ (event)         → calendarConfig.weatherPools,')
         self.assert_fails(check_weather_source, skill, in_events)
@@ -805,7 +817,13 @@ class OtherPassages(unittest.TestCase):
         texts = documents()
         self.assertGreater(len(texts), 20)
         check_no_influence_bands(texts)
-        self.assert_fails(check_no_influence_bands, [('copy', 'and all six influence bands are present in it')])
+        procedure = procedure_text()
+        line = [l for l in procedure.splitlines() if l.startswith('- [ ] `baseProfile` prose is complete')][0]
+        old = changed(procedure, line, line.rstrip('.') + OLD_INFLUENCE_CLAUSE + '.')
+        shipped = os.path.join(ROOT, *EXPORT, 'export-procedure.md')
+        self.assertEqual([text for path, text in texts if path == shipped], [procedure])
+        self.assert_fails(check_no_influence_bands,
+                          [(path, old if path == shipped else text) for path, text in texts])
 
     def test_the_field_reference_names_every_exported_key(self):
         skill, reference = skill_text(), reference_text()
@@ -902,7 +920,15 @@ UNROWED = {
 
 # Leaves the card builder writes by itself: neither of the skill's field tables names them.
 BUILDER_LEAVES = ['stage.vnReferenceFraming', 'stage.phone.spriteFraming', 'stage.characters.<name>.scale',
-                  'characters[].spriteSets[].expressionPrompts']
+                  'characters[].spriteSets[].expressionPrompts', 'author', 'characters[].cardId']
+
+# The builder leaves that `scripts/build_world.py` writes for every world: words each Source cell must hold.
+CARD_BUILDER_SOURCES = {
+    'author': ('`scripts/build_world.py`', "the `author` of the world's `config.json`",
+               'an authored overlay may not replace it'),
+    'characters[].cardId': ('`scripts/build_world.py`', "the card's `id` in the world's `config.json`",
+                            'audit-only, packaging strips it'),
+}
 
 # leaf: (category, a word its Source cell must hold)
 MOOD_LEAVES = {
@@ -1042,10 +1068,28 @@ class ReliabilityMap(unittest.TestCase):
         self.assertIn('"expressionPrompts": dict(prompts)', read('scripts', 'fullbody_build.py'))
         text = map_text()
         check_stage_sources(text)
-        for leaf in BUILDER_LEAVES:
+        for leaf in [leaf for leaf in BUILDER_LEAVES if leaf not in CARD_BUILDER_SOURCES]:
             r = map_row(text, leaf)
             self.assertEqual(r['category'], 'Constructed', r['line'])
             self.assertIn('scripts/fullbody_build.py', r['source'])
+            with self.assertRaises(AssertionError, msg=leaf):
+                check_map_coverage(skill_text(), changed(text, r['line'] + '\n', ''))
+
+    def test_the_author_and_card_id_rows_are_what_the_card_builder_writes(self):
+        cfg = {'author': 'synthetic-author', 'games': {'g': {'worldName': 'W', 'main': []}},
+               'cards': {'Ann.png': {'as': 'character', 'id': 'ann', 'name': 'Ann', 'role': 'r', 'color': '#336699'}}}
+        nowhere = Path('nonexistent-world')
+        draft, _ = build_world.build(nowhere, 'g', cfg, {'Ann.png': {'name': 'Ann', 'description': 'd'}}, [], [])
+        packaged = world_release.select(nowhere, draft, {}, None, None)
+        self.assertEqual((draft['author'], packaged['author']), ('synthetic-author', 'synthetic-author'))
+        self.assertEqual(draft['characters'][0]['cardId'], 'ann')
+        self.assertNotIn('cardId', packaged['characters'][0])
+        text = map_text()
+        for leaf, phrases in CARD_BUILDER_SOURCES.items():
+            r = map_row(text, leaf)
+            self.assertEqual(r['category'], 'Constructed', r['line'])
+            for words in phrases:
+                self.assertIn(words, r['source'])
             with self.assertRaises(AssertionError, msg=leaf):
                 check_map_coverage(skill_text(), changed(text, r['line'] + '\n', ''))
 
