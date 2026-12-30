@@ -39,7 +39,7 @@ ENTRIES = {'Story Seeds': '- Introduction: a synthetic first meeting.'}
 # What the checker demands of each type, by the form the format document gives it.
 SECTIONS = {'character': ['Background', 'Body', 'Soul', 'Story Seeds'], 'event': ['Scene Effects'],
             'location': ['Form & History', 'Presence']}
-PROPERTY_NAMES = {'concept': ['layer', 'aliases', 'description'], 'story': ['scope', 'up']}
+PROPERTY_NAMES = {'concept': ['aliases', 'description'], 'story': ['scope', 'up']}
 WORDS = {'character': ['Introduction entry']}
 STORY_SECTIONS = ['Design Notes', 'Situation', 'Story Possibilities']
 

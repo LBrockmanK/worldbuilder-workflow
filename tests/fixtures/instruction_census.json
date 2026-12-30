@@ -268,7 +268,7 @@
  },
  "first-meeting": {
   "skills/worldbuilder-ainime-export/SKILL.md": [
-   "check all introduction notes to ensure each character's introduction scene can actually occur before their `availablefromday`.",
+   "check all introduction notes to ensure each character's introduction scene can occur on or after the character's `availablefromday`.",
    "every character has an introduction entry in story seeds"
   ],
   "skills/worldbuilder-character/SKILL.md": [

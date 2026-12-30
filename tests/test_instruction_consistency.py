@@ -612,9 +612,9 @@ CLAUSES = {
         '| Source in the Field Map | Corrected at its home first | Edited in `world.json` |',
         '| `project/foundation.md`: Setting Summary, Genre and Tone, Inspirations, Tonal Inspirations, Key Tropes and Themes, Community, World Introduction, era | All of it: these fields follow the foundation document | Nothing |',
         '| `project/foundation.md`: Opening Situation | The situation the player arrives into; once the opening arc note exists, who is involved and what happens in the arc follow that note (below) | An expansion written only for the platform |',
-        '| `project/foundation.md`: art style, expression tier, music reference | The look, the tier and the music the document states | The prompt wording written from them |',
+        '| `project/foundation.md`: art style, expression tier, music reference, weather | The look, the tier, the music and the weather the document states | The prompt wording written from them |',
         '| `project/direction.md` and story arc notes | The story direction and what each life stage says happens | Keys and wording that only the platform needs |',
-        '| intention story notes and event notes | What happens, when and to whom, weather and the calendar summary | Ids, `kind`, `justification`, `hiddenFromPlayer`, and prompt or blurb wording that adds no fact |',
+        '| intention story notes and event notes | What happens, when and to whom, and the calendar summary | Ids, `kind`, `justification`, `hiddenFromPlayer`, and prompt or blurb wording that adds no fact |',
         '| concept notes | The lore, the `keywords` a note states and the `layer` | Ids, derived keywords, `enabled` |',
         '| character notes, with the cast plan | What the card says of the character, and `type` from `project/plan.md` | `role` wording, `startingInfluence`, `color`, `availableFromDay`, picture paths and generation prompts |',
         '| location notes | What the place looks like | Location names, picture paths and final prompts |',
@@ -1935,7 +1935,7 @@ def test_a_note_type_exported_without_the_tag_is_caught():
 SOURCE_GROUPS = ('project/foundation.md', 'project/direction.md',
                  'story arc notes', 'intention story notes', 'event notes',
                  'concept notes', 'character notes', 'location notes',
-                 'builder-specified', 'standard 13')
+                 'builder-specified', 'standard 13', 'config.json')
 
 
 def which_copy_text(skill):

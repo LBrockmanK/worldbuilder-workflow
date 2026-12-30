@@ -116,13 +116,14 @@ Fields the script does not cover (characters, lore entries, calendar events) are
 |---|---|---|
 | `project/foundation.md`: Setting Summary, Genre and Tone, Inspirations, Tonal Inspirations, Key Tropes and Themes, Community, World Introduction, era | All of it: these fields follow the foundation document | Nothing |
 | `project/foundation.md`: Opening Situation | The situation the player arrives into; once the opening arc note exists, who is involved and what happens in the arc follow that note (below) | An expansion written only for the platform |
-| `project/foundation.md`: art style, expression tier, music reference | The look, the tier and the music the document states | The prompt wording written from them |
+| `project/foundation.md`: art style, expression tier, music reference, weather | The look, the tier, the music and the weather the document states | The prompt wording written from them |
 | `project/direction.md` and story arc notes | The story direction and what each life stage says happens | Keys and wording that only the platform needs |
-| intention story notes and event notes | What happens, when and to whom, weather and the calendar summary | Ids, `kind`, `justification`, `hiddenFromPlayer`, and prompt or blurb wording that adds no fact |
+| intention story notes and event notes | What happens, when and to whom, and the calendar summary | Ids, `kind`, `justification`, `hiddenFromPlayer`, and prompt or blurb wording that adds no fact |
 | concept notes | The lore, the `keywords` a note states and the `layer` | Ids, derived keywords, `enabled` |
 | character notes, with the cast plan | What the card says of the character, and `type` from `project/plan.md` | `role` wording, `startingInfluence`, `color`, `availableFromDay`, picture paths and generation prompts |
 | location notes | What the place looks like | Location names, picture paths and final prompts |
 | builder-specified fields, and standard 13 in `standards.md` | Nothing: no note states them | All of it, except the daily directive (below) |
+| the world's `config.json`: the floor keys of `stage` | `config.json`, a build input | Nothing: the next build replaces it |
 
 `export_diff.py` derives fields from the foundation and direction documents, and each follows its document. An `inspirations` or `tonalInspirations` entry ships as plain text: a link ships as its title, without the address, because the player's world cannot open a project note. The script copies the line as it stands, so replace the link with its title in `world.json` after the field is applied. 3 of those fields can hold both kinds of content.
 
@@ -176,32 +177,13 @@ Read `calendar.md` (this skill's reference file) for design guidance on weather 
 
 The platform still writes a single `calendarConfig.dailyInfluenceCap` field beside the split keys, in a fresh world as well as in older exports. The split keys take precedence; write the split keys and leave the single key as found.
 
-**`calendarConfig.influenceMagnitudeTiers`** (optional, multi-line string) — The influence magnitude ladder: one rung per line, value first, each naming the kind of act worth that many points in this world. The highest rung is the ceiling the AI cannot pass, and each rung spends that many points of the daily cap. Write the rungs in the world's own terms:
-
-```
-±1: A small daily kindness or friction — a compliment on their work, a careless remark
-±2: A meaningful gesture or genuine hurt — a thoughtful gift, a broken confidence
-±3: A life-shaping act — saving someone from danger, a deep betrayal of trust
-```
+**`calendarConfig.influenceMagnitudeTiers`** (optional, multi-line string) — The influence magnitude ladder: one rung per line, value first, each naming the kind of act worth that many points in this world. The highest rung is the ceiling the AI cannot pass, and each rung spends that many points of the daily cap. Write the rungs in the world's own terms; read the example ladder in `calendar.md` before writing them.
 
 **Scene-ending guidance** (optional, integers) — `calendarConfig.earliestClosePrompts` (the earliest prompt count at which a scene may close cleanly), `calendarConfig.minPromptsBeforeTransition` (the usual minimum), and `calendarConfig.usualMaxPrompts` (the usual maximum). Platform defaults are 5, 8 and 12, and a fresh world holds those values. Change them only when the world's scenes should run deliberately shorter or longer.
 
 **`dailyPlannerDirective`** (required for a world with standing daily-structure rules) — Standing rules about daily structure. It is a top-level key of the world file: a fresh world holds it there, and `calendarConfig` has no such key. The platform UI labels it "Daily Directive", and its help text says the AI reads the rules at the start of each day, before that day's events. Examples: "On weekdays, morning and afternoon MUST be classroom lessons. Evenings are free." / "Every day must include at least one scene in the guild hall." / "Weekend days are fully open for character-driven activities."
 
-**`calendarConfig.weatherPools`** (required) — Nested object: season → day segment → string array. Each string is a one-line weather description. 10–16 entries per season/segment. The segments must match the project's `daySegments` configuration. Derive from `project/foundation.md` and the world's setting; see `calendar.md` for writing guidance.
-
-```json
-{
-  "Spring": {
-    "<segment 1>": ["Light fog lifting...", "Crisp clean air..."],
-    "<segment 2>": ["..."],
-    "<segment 3>": ["..."],
-    "<segment 4>": ["..."]
-  }
-}
-```
-
-Every season carries one key per declared segment name (standard 1 in `standards.md`).
+**`calendarConfig.weatherPools`** (required) — Nested object: season → day segment → string array. Each string is a one-line weather description. 10–16 entries per season/segment. The segments must match the project's `daySegments` configuration. Derive from `project/foundation.md` and the world's setting; read `calendar.md`, Weather Pools, for the JSON shape and writing guidance before writing the pools.
 
 **`eventCalendarSummary`** (required) — Prose overview of the event calendar for LLM reference. Summarize the festival calendar and its emotional rhythms after all events are written.
 

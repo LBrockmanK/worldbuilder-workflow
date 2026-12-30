@@ -42,6 +42,18 @@ Derive weather descriptions from `project/foundation.md` and the world's setting
 
 ---
 
+## Influence Magnitude Ladder
+
+An example of `calendarConfig.influenceMagnitudeTiers`, one rung per line:
+
+```
+±1: A small daily kindness or friction — a compliment on their work, a careless remark
+±2: A meaningful gesture or genuine hurt — a thoughtful gift, a broken confidence
+±3: A life-shaping act — saving someone from danger, a deep betrayal of trust
+```
+
+---
+
 ## Festival Calendar Layout
 
 The festival count, the layout and its one worked example are in standard 1 in `standards.md`. Which events may sit on the calendar is set by standard 2.
