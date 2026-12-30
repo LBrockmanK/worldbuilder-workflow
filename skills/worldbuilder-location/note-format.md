@@ -72,6 +72,8 @@ Not every axis applies to every location. Cover the axes that would produce diff
 
 - Fails: "At night the market is quiet and empty." This describes absence. The place is not acting.
 - Passes: "At night the market belongs to the night-watch, who treat any civilian presence as suspicious until proven otherwise. A player arriving after dark will be questioned before anything else happens." The place produces a scene logic that does not apply in daylight.
+- Fails: "At night the market feels tense." This is a mood with nothing that people do because of it.
+- Passes: "At night the market feels tense, and sellers stop haggling with strangers." The mood changes what people there do.
 
 ---
 
@@ -79,7 +81,7 @@ Not every axis applies to every location. Cover the axes that would produce diff
 
 A note is not finalized until each of these is present or waived (`../creative-step.md`, Required entries and waivers).
 
-1. **A scene-logic axis (the push-back standard).** At least one Presence axis specifies a change in scene logic, tone or friction, not only a change in who is present or absent. The push-back test above is how the entry is checked.
+1. **A scene-logic axis (the push-back standard).** At least one Presence axis specifies a change in scene logic or friction, or a change in tone that changes what people there do, not only a change in who is present or absent; a change in tone alone is not enough. The push-back test above is how the entry is checked.
 
 ---
 
@@ -98,7 +100,7 @@ Rules the critic enforces, organized by scope. Each check names the rule and its
 ### Checks
 
 **Document-level:**
-- Required entry present or waived (this document, Required entries). Violation: no Presence axis changes scene logic, tone or friction, and no recorded waiver.
+- Required entry present or waived (this document, Required entries). Violation: no Presence axis changes scene logic or friction, or has a change in tone that changes what people there do, and no recorded waiver.
 - Temporal scope (`skills/worldbuilder-review/SKILL.md`, Phase 2). Every section is checked: a location's crisis circumstance is present-state description.
 - Slop-phrase scan (`docs/slop-phrases.md`). Violation: any listed phrase present.
 - Writing doctrine compliance (`skills/writing-style.md`). Violation: any failure mode listed there.
@@ -115,7 +117,7 @@ Rules the critic enforces, organized by scope. Each check names the rule and its
 - Who-does-what form (this document, Presence — Who Comes Here). Violation: an entry names who is present without saying what they do or want.
 - Tension present (this document, Presence — Who Comes Here). Violation: no tension between visitors, regulars, or the place and its visitors.
 - At least one meaningful variation (this document, Presence — How the Place Behaves). Violation: the section describes no variation.
-- Push-back test (this document, Presence — How the Place Behaves). Violation: an entry describes absence or presence only and the place does nothing.
+- Push-back test (this document, Presence — How the Place Behaves). Violation: an entry describes only absence or presence, or a mood with nothing that people do because of it, and the place does nothing.
 
 **Section placement:**
 - Design Notes content stays in Design Notes (this document, Section-scoped writing rules). Violation: narrative purpose or creative intent in a body section.

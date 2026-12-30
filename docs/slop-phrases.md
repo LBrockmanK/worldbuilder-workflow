@@ -1,8 +1,8 @@
 # Slop Phrases
 
-Review reference for character note output. Not a skill instruction — agents do not load this file.
+Review reference for world notes of every type. The critic loads it at the review step. It is not an instruction for writing notes.
 
-Use this as a checklist when reading generated character notes. Each group names a quality problem, then lists the phrases that signal it.
+Use this as a checklist when reading generated world notes. Each group names a quality problem, then lists the phrases that signal it.
 
 ---
 

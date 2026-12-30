@@ -26,6 +26,10 @@ except ImportError:
           'python -m pip install --user pyyaml', file=sys.stderr)
     sys.exit(2)
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from generate_templates import UNIVERSAL_ORDER  # noqa: E402
+
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULTS_DIR = os.path.join(REPO_ROOT, 'defaults')
 TYPES_FILE = os.path.join(DEFAULTS_DIR, 'types.json')
@@ -58,7 +62,7 @@ def publish_new(temp_path, final_path):
 
 def render_doc(doc_type, title, description, template_content):
     now = datetime.now(timezone.utc)
-    fm_data = {
+    values = {
         'type': doc_type,
         'title': title,
         'description': description,
@@ -66,6 +70,7 @@ def render_doc(doc_type, title, description, template_content):
         'created': f'[[{now.date().isoformat()}]]',
         'resources': [],
     }
+    fm_data = {key: values[key] for key in UNIVERSAL_ORDER}
     fm_text = yaml.safe_dump(fm_data, sort_keys=False, allow_unicode=True).strip()
 
     body = f'\n# {title}\n\n{template_content}' if template_content else f'\n# {title}\n'

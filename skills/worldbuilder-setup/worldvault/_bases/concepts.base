@@ -10,7 +10,6 @@ views:
       - description
       - tags
       - layer
-      - trigger-context
       - modified
   - type: table
     name: Open
@@ -25,7 +24,6 @@ views:
       - description
       - tags
       - layer
-      - trigger-context
       - modified
   - type: table
     name: Complete
@@ -35,5 +33,4 @@ views:
       - description
       - tags
       - layer
-      - trigger-context
       - modified

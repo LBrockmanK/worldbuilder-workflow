@@ -11,6 +11,7 @@ import io
 import json
 import re
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -68,7 +69,6 @@ class RosterTests(unittest.TestCase):
                    'location': {'type': 'text'},
                    'layer': {'type': 'text'}}, 'event.md'),
         'concept': ({'layer': {'type': 'text'},
-                     'trigger-context': {'type': 'text'},
                      'keywords': {'type': 'list', 'required': False}},
                     'concept.md'),
         'story': ({'scope': {'type': 'text', 'required': True},
@@ -401,6 +401,44 @@ class PreservationTests(unittest.TestCase):
         folders = [e['folder'] for e in
                    json.loads(self.get(SETTINGS))['folder_templates']]
         self.assertEqual(folders, ['notes', 'project', 'reference'])
+
+    def test_the_setup_command_keeps_the_shipped_connections_unchanged(self):
+        with open(SHIPPED_SETTINGS, 'rb') as f:
+            raw = f.read()
+        shipped = json.loads(raw)['folder_templates']
+        self.assertEqual([e['folder'] for e in shipped], ['notes', 'project'])
+        with open(os.path.join(ROOT, 'skills', 'worldbuilder-setup',
+                               'SKILL.md'), encoding='utf-8') as f:
+            [line] = [li for li in f if 'generate_templates.py' in li
+                      and '--check' not in li]
+        self.check_setup_command(line, raw)
+        # Without the option, or without the folders of the shipped
+        # connections, the same check fails.
+        for wrong in ('--dir "notes/=character" --dir "project/=plan" '
+                      '--dir "reference/=reference"',
+                      '--dir "reference/=reference" --obsidian'):
+            shutil.rmtree(self.dir)
+            os.mkdir(self.dir)
+            with self.assertRaises(AssertionError):
+                self.check_setup_command(
+                    f'python "x/generate_templates.py" --out "p" {wrong}', raw)
+
+    def check_setup_command(self, line, raw):
+        """Run the command with its own options, on the shipped settings."""
+        options = shlex.split(line)[2:]
+        del options[options.index('--out'):options.index('--out') + 2]
+        self.put(SETTINGS, raw)
+        r = self.run_gen(*options, dirs=())
+        self.assertEqual(r.returncode, 0, r.stderr)
+        connections = json.loads(self.get(SETTINGS))['folder_templates']
+        self.assertEqual(
+            connections,
+            json.loads(raw)['folder_templates']
+            + [{'folder': 'reference',
+                'template': '_templates/new-reference.md'}])
+        for entry in connections:
+            self.assertTrue(os.path.isfile(self.path(entry['template'])),
+                            entry)
 
     def assert_settings_refused(self, raw, *modes, say=''):
         self.put(SETTINGS, raw)
@@ -1128,6 +1166,21 @@ class OpenViewTests(unittest.TestCase):
             self.assertEqual(excluded, self.CLOSURE, name)
             self.assertEqual(len(clauses), 4, name)
 
+    def test_every_base_has_the_same_three_views_and_complete_filter(self):
+        """A guard: the eight copies agree today."""
+        filters = {}
+        for name in sorted(os.listdir(self.BASES)):
+            if not name.endswith('.base'):
+                continue
+            with open(os.path.join(self.BASES, name), encoding='utf-8') as f:
+                views = yaml.safe_load(f)['views']
+            self.assertEqual([v.get('name') for v in views],
+                             ['All', 'Open', 'Complete'], name)
+            filters[name] = views[2].get('filters')
+        self.assertEqual(len(filters), 8, filters)
+        self.assertEqual(set(map(str, filters.values())),
+                         {'tags.contains("complete")'}, filters)
+
 
 class TemplateStructureTests(unittest.TestCase):
     """Presets (the note templates) carry headings and empty placeholders
@@ -1198,6 +1251,102 @@ class TemplateStructureTests(unittest.TestCase):
                 continue
             for line in self.read_template(name):
                 self.assertFalse(self.POINTER.match(line.strip()), name)
+
+
+class UniversalKeyTests(unittest.TestCase):
+    """The generator's UNIVERSAL_ORDER is the one list of universal keys.
+    Each test changes the list in a copy of the plugin and runs both
+    scripts on the copy."""
+
+    # Isolated mode, which puts no script folder on the module search path.
+    # It also hides the user's packages, where PyYAML may live.
+    BOOT = ('import runpy, site, sys; '
+            'site.addsitedir(site.getusersitepackages()); '
+            'del sys.argv[0]; '
+            'runpy.run_path(sys.argv[0], run_name="__main__")')
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp = temp.name
+        self.plugin = os.path.join(self.tmp, 'plugin')
+        self.scripts = os.path.join(self.plugin, 'scripts')
+        os.makedirs(self.scripts)
+        for name in ('generate_templates.py', 'create_project_docs.py'):
+            shutil.copy(os.path.join(ROOT, 'scripts', name), self.scripts)
+        shutil.copytree(os.path.join(ROOT, 'defaults'),
+                        os.path.join(self.plugin, 'defaults'))
+        self.work = os.path.join(self.tmp, 'work')
+        os.mkdir(self.work)
+
+    def replace_list(self, keys):
+        path = os.path.join(self.scripts, 'generate_templates.py')
+        with open(path, encoding='utf-8') as f:
+            text, count = re.subn(r'(?m)^UNIVERSAL_ORDER = \([^)]*\)',
+                                  f'UNIVERSAL_ORDER = {tuple(keys)!r}', f.read())
+        self.assertEqual(count, 1)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+
+    def run_script(self, script, *args):
+        return subprocess.run(
+            [sys.executable, '-I', '-c', self.BOOT,
+             os.path.join(self.scripts, script), *args],
+            cwd=self.work, capture_output=True, text=True)
+
+    def both_runs(self):
+        return (
+            self.run_script('generate_templates.py', '--out', 'templates'),
+            self.run_script('create_project_docs.py', '--project-root',
+                            'docs', '--name', 'Demo'))
+
+    def keys(self, *path):
+        with open(os.path.join(self.work, *path), encoding='utf-8') as f:
+            frontmatter = f.read().split('---\n')[1]
+        return re.findall(r'(?m)^([A-Za-z_-]+):', frontmatter)
+
+    def test_both_scripts_follow_the_one_list(self):
+        order = list(reversed(GEN.UNIVERSAL_ORDER))
+        self.replace_list(order)
+        for result in self.both_runs():
+            self.assertEqual(result.returncode, 0, result.stderr)
+        templates = os.listdir(os.path.join(self.work, 'templates',
+                                            '_templates'))
+        typed = [n for n in templates if n.startswith('type-')]
+        self.assertEqual(len(typed), len(load_roster()['types']))
+        for name in typed:
+            self.assertEqual(
+                self.keys('templates', '_templates', name)[:len(order)],
+                order, name)
+        for doc in ('foundation', 'plan', 'direction'):
+            self.assertEqual(self.keys('docs', 'project', f'{doc}.md'), order,
+                             doc)
+
+    def test_both_scripts_write_the_six_keys_and_their_values(self):
+        for result in self.both_runs():
+            self.assertEqual(result.returncode, 0, result.stderr)
+        with open(os.path.join(self.work, 'templates', '_templates',
+                               'type-character.md'), encoding='utf-8') as f:
+            lines = f.read().split('---\n')[1].splitlines()
+        self.assertEqual(lines[:6], [
+            'type: character', 'title: <% tp.file.title %>', 'description: ""',
+            'tags: []', 'created: "[[<% moment.utc().format("YYYY-MM-DD") %>]]"',
+            'resources: []'])
+        with open(os.path.join(self.work, 'docs', 'project', 'plan.md'),
+                  encoding='utf-8') as f:
+            written = yaml.safe_load(f.read().split('---\n')[1])
+        self.assertRegex(written['created'], r'^\[\[\d{4}-\d\d-\d\d\]\]$')
+        self.assertEqual(list(written.items()), [
+            ('type', 'plan'), ('title', 'Demo Worldbuilding Plan'),
+            ('description', 'Cast plan for Demo'), ('tags', []),
+            ('created', written['created']), ('resources', [])])
+
+    def test_a_listed_key_with_no_value_fails_both_scripts(self):
+        self.replace_list([*GEN.UNIVERSAL_ORDER, 'unvalued'])
+        for result in self.both_runs():
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn('unvalued', result.stderr)
+        self.assertEqual(os.listdir(self.work), [])
 
 
 if __name__ == '__main__':

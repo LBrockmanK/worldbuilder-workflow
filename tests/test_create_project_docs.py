@@ -294,6 +294,41 @@ os.link = link
             self.assertIn('ERROR', r.stderr)
             self.assertEqual(os.listdir(self.root), [])
 
+    def test_the_refusal_says_which_documents_exist_and_which_are_missing(
+            self):
+        self.write(self.doc('plan.md'), b'my own plan\n')
+        r = self.run_script()
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stderr.splitlines(), [
+            f'Already exists: {self.doc("plan.md")}',
+            f'Missing: {self.doc("foundation.md")}',
+            f'Missing: {self.doc("direction.md")}'])
+
+    def test_a_later_template_that_fails_stops_before_the_first_document(self):
+        # The first document's template is good, so a script that reads and
+        # writes one document after another would leave that document behind.
+        folder = os.path.join(self.tmp, 'templates')
+        self.write(os.path.join(folder, 'foundation.md'), self.read(
+            os.path.join(ROOT, 'defaults', 'templates', 'foundation.md')))
+        plan = os.path.join(folder, 'plan.md')
+        fault = f'm.TEMPLATES_DIR = {folder!r}\nreached()'
+        for state in ('missing', 'a folder'):
+            with self.subTest(plan_template=state):
+                if state == 'a folder':
+                    os.makedirs(plan)
+                r = self.run_faulted(fault)
+                self.assertEqual(r.returncode, 2, r.stderr)
+                [error] = [li for li in r.stderr.splitlines()
+                           if li != 'REACHED']
+                self.assertTrue(error.startswith('ERROR'), error)
+                self.assertIn('plan.md', error)
+                self.assertEqual(os.listdir(self.root), [])
+        os.rmdir(plan)
+        self.write(plan, b'## Cast Plan\n')
+        r = self.run_faulted(fault)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.listing(), sorted(DOCS))
+
     def assert_name_refused(self, name):
         for extra in ((), ('--check',)):
             r = self.run_script(*extra, name=name)

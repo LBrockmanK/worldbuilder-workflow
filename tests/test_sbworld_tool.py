@@ -122,6 +122,39 @@ def test_prune_apply_in_place_rewrites_the_manifest(tmp_path):
     assert not list(fx.glob("manifest-pruned-*.json"))
 
 
+def check_mode_descriptions(text):
+    """The opening description says what each writing mode of prune does."""
+    joined = " ".join(text.split())
+    default, rest = joined.split("--apply writes", 1)[1].split("--apply --in-place is", 1)
+    in_place = rest.split("No picture content", 1)[0]
+    assert "dated manifest beside the manifest and moves no picture" in default, default
+    assert "replaces the manifest" in in_place and "renames each dropped picture" in in_place, in_place
+    assert "into assets-pruned-" in in_place, in_place
+    assert "nothing existing is overwritten" not in joined
+
+
+def test_the_description_and_help_say_what_each_prune_mode_does(capsys, monkeypatch):
+    # The behaviour they describe is held by the two tests above.
+    check_mode_descriptions(tool.__doc__)
+    text = ("--apply writes a new, dated manifest beside the manifest and moves no picture. "
+            "--apply --in-place is the one mode that copies pictures into assets-pruned-<time>/, "
+            "replaces the manifest and renames each dropped picture. No picture content leaves.")
+    check_mode_descriptions(text)
+    for old, new in (("moves no picture", "moves the dropped pictures"),
+                     ("replaces the manifest", "keeps the manifest"),
+                     ("assets-pruned-<time>/", "the original assets folder")):
+        assert old in text
+        with pytest.raises(AssertionError):
+            check_mode_descriptions(text.replace(old, new))
+    # A fixed width, or the terminal's own decides where the help text wraps.
+    monkeypatch.setenv("COLUMNS", "200")
+    with pytest.raises(SystemExit):
+        tool.main(["prune", "--help"])
+    printed = " ".join(capsys.readouterr().out.split())
+    assert "without --in-place a new dated file, and no picture moves" in printed
+    assert "with --apply, replace the manifest and move dropped pictures" in printed
+
+
 def test_prune_apply_refuses_when_manifest_target_exists(tmp_path, monkeypatch):
     fx = make_fixture(tmp_path / "fx", referenced=(A1,), missing=0)
     monkeypatch.setattr(tool, "stamp", lambda: "fixed")

@@ -153,7 +153,7 @@ Design Notes holds Session Notes and Builder Context as `../creative-step.md` de
 
 ## Frontmatter and File Naming
 
-Frontmatter and filename follow `../creative-step.md` (the example name here is `notes/Maren Holt.md`). Set the `sex` property to `female`, `male` or a short free-text value; `CONTEXT.md` documents it. The export reads it to keep pronouns right.
+Frontmatter and filename follow `../creative-step.md` (the example name here is `notes/Maren Holt.md`). Set the `sex` property to `female`, `male` or a short free-text value; `../../CONTEXT.md` documents it. The export reads it to keep pronouns right.
 
 **Description field:** the cast navigation summary. Who this character is in the world, their key traits, their place in the social ecosystem. Described, not prescribed: no relationship recommendations, no design rationale. Written last (`../../CONTEXT.md`, Properties).
 

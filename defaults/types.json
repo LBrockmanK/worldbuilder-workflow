@@ -55,9 +55,6 @@
         "layer": {
           "type": "text"
         },
-        "trigger-context": {
-          "type": "text"
-        },
         "keywords": {
           "type": "list",
           "required": false

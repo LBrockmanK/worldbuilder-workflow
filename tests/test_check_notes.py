@@ -200,6 +200,24 @@ class CheckerCase(unittest.TestCase):
         self.assertEqual(self.fails(lines), [])
 
 
+class NoRuleControls(CheckerCase):
+    """Guards: things the script never checked and must not start to fail."""
+
+    def test_a_character_with_no_family_entry_passes(self):
+        code, lines = self.check('Alice', character(
+            relationships='- **Bob:** Argues with him about money.'))
+        self.assertClean(code, lines)
+        self.assertTrue(any('1 note(s) checked, 0 failure(s)' in l
+                            for l in lines), lines)
+
+    def test_a_note_that_still_carries_trigger_context_passes(self):
+        code, lines = self.check('Mill', concept(
+            description='description: "A mill."\ntrigger-context: "Harvest."'))
+        self.assertClean(code, lines)
+        self.assertTrue(any('1 note(s) checked, 0 failure(s)' in l
+                            for l in lines), lines)
+
+
 class CharacterChecks(CheckerCase):
     def test_a_complete_character_passes(self):
         code, lines = self.check('Alice', character())
