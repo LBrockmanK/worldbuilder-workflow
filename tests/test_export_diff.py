@@ -7,19 +7,92 @@ Run: python -m pytest tests/test_export_diff.py
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
+from unittest import mock
+
+from fixture import run_main
+
+import export_diff
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, 'scripts', 'export_diff.py')
+FOUNDATION_SKILL = os.path.join(ROOT, 'skills',
+                                'worldbuilder-world-foundation', 'SKILL.md')
 
 FOUNDATION = (
     '# Foundation\n\n'
     '## Setting Summary\n\nA new summary of the world.\n\n'
     '## Community\n\nA new community blurb.\n'
 )
+
+# The sections of the foundation document, as the foundation skill spells
+# them, each with the key of world.json its value must reach.
+SECTION_KEYS = (
+    ('Setting Summary', 'settingSummary'),
+    ('Genre and Tone', 'genre'),
+    ('Inspirations', 'inspirations'),
+    ('Tonal Inspirations', 'tonalInspirations'),
+    ('Key Tropes and Themes', 'keyTropesAndThemes'),
+    ('Community', 'communityDescription'),
+    ('World Introduction', 'introText'),
+    ('Opening Situation', 'initialStoryArc'),
+)
+LIST_KEYS = ('inspirations', 'tonalInspirations', 'keyTropesAndThemes')
+# The ninth entry of the skill's list says what the document does not hold.
+NOT_A_SECTION = 'Story Direction note'
+# Headings the script reads that the skill's list does not name.
+UNLISTED_HEADINGS = {'Era', 'Daily Directive'}
+
+# Started as its own process by the archive test: an audit hook cannot be
+# removed again. It keeps the path of every file the process opens, puts the
+# named stand-in in the place of `save_world`, runs the script and prints the
+# paths.
+RECORDER = r'''
+import importlib.util, json, os, pathlib, sys, zipfile
+
+opened = []
+
+
+def hook(event, args):
+    if event == 'open' and not isinstance(args[0], int):
+        opened.append(os.fsdecode(args[0]))
+
+
+sys.addaudithook(hook)
+script, fault, root = sys.argv[1:4]
+spec = importlib.util.spec_from_file_location('export_diff', script)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+real_save = module.save_world
+
+
+def save_world(world_path, *rest):
+    real_save(world_path, *rest)
+    archive = os.path.join(os.path.dirname(world_path), 'World.sbworld')
+    if fault == 'add':
+        with zipfile.ZipFile(archive, 'a') as z:
+            z.writestr('added.txt', 'added')
+    elif fault == 'open':
+        open(archive, 'rb').close()
+    elif fault == 'Path.open':
+        pathlib.Path(archive).open('rb').close()
+    elif fault == 'os.open':
+        os.close(os.open(archive, os.O_RDONLY))
+    elif fault == 'zipfile.ZipFile':
+        zipfile.ZipFile(archive).close()
+
+
+if fault != 'none':
+    module.save_world = save_world
+sys.argv = [script, root, '--apply-all']
+module.main()
+print('OPENED ' + json.dumps(opened))
+'''
 
 
 class ExportDiffApplyTests(unittest.TestCase):
@@ -102,9 +175,55 @@ class ExportDiffApplyTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('world.json', r.stderr)
 
+    def apply_all_recorded(self, fault):
+        """(archive bytes before, after, files of the folder before, after,
+        paths the process opened) of one recorded `--apply-all` run."""
+        archive = os.path.join(self.exports, 'World.sbworld')
+        self.write_world(self.world)
+        with zipfile.ZipFile(archive, 'w') as z:
+            z.writestr('world.json', '{}')
+        with open(archive, 'rb') as f:
+            before = f.read()
+        files = sorted(os.listdir(self.exports))
+        r = subprocess.run(
+            [sys.executable, '-c', RECORDER, SCRIPT, fault, self.root],
+            capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        opened = json.loads(r.stdout.splitlines()[-1].split(' ', 1)[1])
+        with open(archive, 'rb') as f:
+            after = f.read()
+        return before, after, files, sorted(os.listdir(self.exports)), opened
+
+    def archives(self, opened):
+        return [p for p in opened if p.lower().endswith('.sbworld')]
+
     def test_the_script_does_not_import_zipfile(self):
-        with open(SCRIPT, encoding='utf-8') as f:
-            self.assertNotIn('import zipfile', f.read())
+        before, after, files, files_after, opened = \
+            self.apply_all_recorded('none')
+        self.assertEqual(after, before)
+        self.assertEqual(files_after, files)
+        self.assertEqual(self.archives(opened), [])
+        # the record is live: it holds a file the run is known to read
+        self.assertTrue([p for p in opened if p.endswith('foundation.md')])
+
+    def test_the_archive_checks_fail_on_a_script_that_changes_or_opens_one(
+            self):
+        before, after, _, _, _ = self.apply_all_recorded('add')
+        self.assertNotEqual(after, before)
+        for way in ('open', 'Path.open', 'os.open', 'zipfile.ZipFile'):
+            with self.subTest(way=way):
+                opened = self.apply_all_recorded(way)[4]
+                self.assertTrue(self.archives(opened))
+
+    def test_a_second_apply_all_finds_nothing_and_writes_nothing(self):
+        first = self.run_diff('--apply-all')
+        self.assertEqual(first.returncode, 0, first.stderr)
+        before = self.read_world_bytes()
+        second = self.run_diff('--apply-all')
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertIn('No differences between source documents and world.json.',
+                      second.stdout)
+        self.assertEqual(self.read_world_bytes(), before)
 
 
 
@@ -138,10 +257,27 @@ class ExportDiffDurabilityAndLayoutTests(unittest.TestCase):
             self.assertEqual(json.load(f)['settingSummary'],
                              'A new summary of the world.')
 
+    def check_applied_summary(self, exports):
+        with open(os.path.join(exports, 'world.json'), encoding='utf-8') as f:
+            self.assertEqual(json.load(f)['settingSummary'],
+                             'A new summary of the world.')
+
     def test_nested_project_is_the_fallback(self):
         root, exports = self.make_root(nested=True)
         r = self.run_diff(root, '--apply', 'settingSummary')
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.check_applied_summary(exports)
+
+    def test_the_nested_check_fails_on_a_script_that_writes_nothing(self):
+        root, exports = self.make_root(nested=True)
+        with mock.patch.object(export_diff, 'save_world') as save:
+            code, out = run_main(export_diff, root, '--apply',
+                                 'settingSummary')
+        # the run is otherwise whole, so only the summary is at fault
+        self.assertEqual(code, 0, out)
+        save.assert_called_once()
+        with self.assertRaises(AssertionError):
+            self.check_applied_summary(exports)
 
     def test_a_failed_replace_leaves_the_original_and_no_temp_file(self):
         import importlib.util
@@ -179,6 +315,61 @@ class ExportDiffDurabilityAndLayoutTests(unittest.TestCase):
         mod.save_world(path, {'a': 1}, chr(10), False)
         with open(other, 'rb') as f:
             self.assertEqual(f.read(), b'another run')
+
+
+class FoundationHandoffTests(unittest.TestCase):
+    """Every section the foundation skill asks for reaches its key of
+    world.json. The list sections are written here with "- " bullets, and
+    this covers the bulleted form only: the script reads no other line of a
+    list section."""
+
+    def check_handoff(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        os.makedirs(os.path.join(tmp.name, 'project'))
+        exports = os.path.join(tmp.name, 'exports', 'ainime')
+        os.makedirs(exports)
+        expected, text = {}, '# Foundation\n'
+        for heading, key in SECTION_KEYS:
+            value = f'The value of {heading}.'
+            expected[key] = [value] if key in LIST_KEYS else value
+            body = f'- {value}' if key in LIST_KEYS else value
+            text += f'\n## {heading}\n\n{body}\n'
+        with open(os.path.join(tmp.name, 'project', 'foundation.md'), 'w',
+                  encoding='utf-8', newline='\n') as f:
+            f.write(text)
+        world_path = os.path.join(exports, 'world.json')
+        with open(world_path, 'w', encoding='utf-8') as f:
+            json.dump({}, f)
+        code, out = run_main(export_diff, tmp.name, '--apply-all')
+        self.assertEqual(code, 0, out)
+        with open(world_path, encoding='utf-8') as f:
+            self.assertEqual(json.load(f), expected)
+
+    def test_the_skill_names_the_eight_sections(self):
+        with open(FOUNDATION_SKILL, encoding='utf-8') as f:
+            listed = f.read().split('### Sections\n')[1].split('\n### ')[0]
+        self.assertEqual(
+            sorted(re.findall(r'^\*\*(.+)\*\*$', listed, re.MULTILINE)),
+            sorted([heading for heading, _ in SECTION_KEYS]
+                   + [NOT_A_SECTION]))
+
+    def test_the_script_reads_the_eight_sections_and_two_more(self):
+        read = {heading for heading, _ in export_diff.FOUNDATION_TEXT_FIELDS
+                + export_diff.FOUNDATION_LIST_FIELDS}
+        named = {heading for heading, _ in SECTION_KEYS}
+        self.assertLessEqual(named, read)
+        self.assertEqual(read - named, UNLISTED_HEADINGS)
+
+    def test_each_section_reaches_its_key(self):
+        self.check_handoff()
+
+    def test_a_renamed_heading_in_the_script_fails_the_handoff(self):
+        renamed = [('Public Blurb' if heading == 'Community' else heading, key)
+                   for heading, key in export_diff.FOUNDATION_TEXT_FIELDS]
+        with mock.patch.object(export_diff, 'FOUNDATION_TEXT_FIELDS', renamed):
+            with self.assertRaises(AssertionError):
+                self.check_handoff()
 
 
 class DailyDirectiveTests(unittest.TestCase):

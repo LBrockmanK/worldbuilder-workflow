@@ -32,45 +32,51 @@ If any prerequisite is incomplete, return to the relevant Wide-phase skill rathe
 
 ## Field Map
 
-Fields are marked **required** or **optional**. Required fields must be present in every export; optional fields are included when the world needs them.
+Each field is marked **req** (required) or **opt** (optional), and a conditionally required field names its condition in parentheses. "Required" is this plugin's standard: the pre-flight check in `export-procedure.md` or the audit script asks for each required field, except for the list `characters[]`, which no gate demands. The platform itself requires fewer fields. Optional fields are included when the world needs them.
 
 **Where the sources live.** All entity notes (character, location, faction, event, concept and story) sit in the project's flat `notes/` folder, and each note's `type` property says which kind it is. The two named documents are `project/foundation.md` and `project/direction.md`. Extracted source material is in `reference/` and is not export input.
 
 | Source | ainime JSON field(s) | Req? |
 |---|---|---|
+| builder-specified | `worldName` | **req** |
 | `project/foundation.md` — Setting Summary | `settingSummary` | **req** |
-| `project/foundation.md` — Genre and Tone | `genre` | opt |
-| `project/foundation.md` — Inspirations | `inspirations[]` | opt |
-| `project/foundation.md` — Tonal Inspirations | `tonalInspirations[]` | opt |
-| `project/foundation.md` — Key Tropes and Themes | `keyTropesAndThemes[]` | opt |
-| `project/foundation.md` — Community | `communityDescription` | opt |
-| `project/foundation.md` — World Introduction | `introText` | opt |
-| `project/foundation.md` — Opening Situation | `initialStoryArc` | opt |
+| `project/foundation.md` — Genre and Tone | `genre` | **req** |
+| `project/foundation.md` — Inspirations | `inspirations[]` | **req** |
+| `project/foundation.md` — Tonal Inspirations | `tonalInspirations[]` | **req** |
+| `project/foundation.md` — Key Tropes and Themes | `keyTropesAndThemes[]` | **req** |
+| `project/foundation.md` — Community | `communityDescription` | **req** |
+| `project/foundation.md` — World Introduction | `introText` | **req** |
+| `project/foundation.md` — Opening Situation | `initialStoryArc` | **req** |
 | builder-specified | `authorCredit` | opt |
-| `project/foundation.md` — era (from story direction or foundation) | `calendarConfig.eraReminder` | opt |
+| `project/foundation.md` — calendar structure | `calendarConfig.seasons`, `daysPerSeason`, `daysOfWeek`, `daySegments` | **req** |
+| `project/foundation.md` — era (from story direction or foundation) | `calendarConfig.eraReminder` | **req** (a world with a technology restriction) |
 | builder-specified | `calendarConfig.startingYear`, `calendarConfig.baseYear` | opt |
 | builder-specified | `calendarConfig.dailyInfluenceCapGain`, `calendarConfig.dailyInfluenceCapLoss` | opt |
 | builder-specified (derived from the world's stakes) | `calendarConfig.influenceMagnitudeTiers` | opt |
 | builder-specified | `calendarConfig.earliestClosePrompts`, `minPromptsBeforeTransition`, `usualMaxPrompts` | opt |
-| builder-specified | `dailyPlannerDirective` (top level of the world file) | opt |
+| builder-specified | `dailyPlannerDirective` (top level of the world file) | **req** (a world with standing daily-structure rules) |
 | `project/direction.md` + story arc notes in `notes/` | `yearContexts` | opt |
-| builder-specified (set in the platform's Adventure tab) | `generateSideCharacterOnNewGame`, `randomizedStart`, `romancePair`, `choices`, `quickSlots`, the world's personas (key unverified) | opt |
-| standard 13 in `standards.md` (new worlds) | `stage.mode`, `stage.spriteFraming`, `stage.spriteShape` | opt |
-| `project/direction.md` | `arcManagerGuidance` | opt |
-| intention story notes + event notes in `notes/` | `storyTriggers[]` (including `hiddenFromPlayer`) | opt |
-| event notes in `notes/` | `calendarConfig.weatherPools`, `eventCalendarSummary` | opt |
-| concept notes in `notes/` | `loreEntries[]` | opt |
+| builder-specified (set in the platform's Adventure tab; preserved on re-export) | `generateSideCharacterOnNewGame`, `randomizedStart`, `romancePair`, `choices`, `quickSlots`, the world's personas (key unverified) | opt |
+| standard 13 in `standards.md` (new worlds) | `stage.mode`, `stage.spriteFraming`, `stage.spriteShape` | **req** (new world; full-body world) |
+| the world's `config.json`, `"stage": {"floor": N}`, which the card builder writes (`build-from-cards.md`); a world with no such block gets no generated floor keys, and a permitted `authored.json` stage is kept as written | `stage.floorOffset`, `stage.phone.floorOffset` | opt |
+| `project/direction.md` | `arcManagerGuidance` | **req** |
+| intention story notes + event notes in `notes/` | `storyTriggers[]` (including `hiddenFromPlayer`) | **req** (a world with festival or observance events, or with a story intention on a concrete day that standard 2 does not keep in a character's Future Storylines) |
+| `project/foundation.md` and the world's setting | `calendarConfig.weatherPools` | **req** |
+| event notes in `notes/` | `eventCalendarSummary` | **req** |
+| concept notes in `notes/` | `loreEntries[]` | **req** |
 | character notes in `notes/` | `characters[]` | **req** |
-| `project/foundation.md` — Art style | `artStyle.background.*`, `artStyle.sprite.*` | opt |
-| `project/foundation.md` — Art style | `artStyle.background.time_contexts` (keyed by day segment, as standard 1 says) | opt |
+| `project/foundation.md` — Art style | the prompt texts (prefix, suffix, negative prompt) of `artStyle.background.*` and `artStyle.sprite.*` | **req** |
+| `project/foundation.md` — Art style | `artStyle.background.time_contexts` (keyed by day segment, as standard 1 says) | **req** |
 | `project/foundation.md` — Art style, character sprites | `artStyle.vnScene` | **req** |
-| `project/foundation.md` — Art style (world-wide dress guidance for invented characters) | `artStyle.sprite.clothingRules[]` | opt |
-| `project/foundation.md` — expression tier | `availableExpressions[]` | opt |
-| location notes in `notes/` (image prompts), builder-specified (names) | `locations` | opt |
+| `project/foundation.md` — Art style (world-wide dress guidance for invented characters) | `artStyle.sprite.clothingRules[]` | **req** (a world with world-wide costume rules) |
+| `project/foundation.md` — expression tier | `availableExpressions[]` | **req** |
+| builder-specified | `locations` (an object keyed by day segment; a segment's list may be empty) | **req** |
+| builder-specified | `locations.<segment>[].name` | **req** (every entry that exists) |
+| location notes in `notes/` (image prompts), builder-specified (picture paths) | `locations.<segment>[].url`, `locations.<segment>[].prompt` | opt |
 | `project/foundation.md` — music reference | `musicStyle.prefix`, `musicStyle.suffix` | opt |
 | builder-specified | `moods` | opt |
-| builder-specified (the platform's UI tab) | `uiTheme`, other `stage` keys | opt |
-| builder-specified | `customPrompts` | opt |
+| builder-specified (the platform's UI tab; preserved on re-export) | `uiTheme`, other `stage` keys (all but the three of standard 13 and the two floor keys) | opt |
+| builder-specified (preserved on re-export) | `customPrompts` | opt |
 
 ---
 
@@ -110,13 +116,14 @@ Fields the script does not cover (characters, lore entries, calendar events) are
 |---|---|---|
 | `project/foundation.md`: Setting Summary, Genre and Tone, Inspirations, Tonal Inspirations, Key Tropes and Themes, Community, World Introduction, era | All of it: these fields follow the foundation document | Nothing |
 | `project/foundation.md`: Opening Situation | The situation the player arrives into; once the opening arc note exists, who is involved and what happens in the arc follow that note (below) | An expansion written only for the platform |
-| `project/foundation.md`: art style, expression tier, music reference | The look, the tier and the music the document states | The prompt wording written from them |
+| `project/foundation.md`: art style, expression tier, music reference, weather | The look, the tier, the music and the weather the document states | The prompt wording written from them |
 | `project/direction.md` and story arc notes | The story direction and what each life stage says happens | Keys and wording that only the platform needs |
-| intention story notes and event notes | What happens, when and to whom, weather and the calendar summary | Ids, `kind`, `justification`, `hiddenFromPlayer`, and prompt or blurb wording that adds no fact |
+| intention story notes and event notes | What happens, when and to whom, and the calendar summary | Ids, `kind`, `justification`, `hiddenFromPlayer`, and prompt or blurb wording that adds no fact |
 | concept notes | The lore, the `keywords` a note states and the `layer` | Ids, derived keywords, `enabled` |
 | character notes, with the cast plan | What the card says of the character, and `type` from `project/plan.md` | `role` wording, `startingInfluence`, `color`, `availableFromDay`, picture paths and generation prompts |
 | location notes | What the place looks like | Location names, picture paths and final prompts |
 | builder-specified fields, and standard 13 in `standards.md` | Nothing: no note states them | All of it, except the daily directive (below) |
+| the world's `config.json`: the floor keys of `stage` | `config.json`, a build input | Nothing: the next build replaces it |
 
 `export_diff.py` derives fields from the foundation and direction documents, and each follows its document. An `inspirations` or `tonalInspirations` entry ships as plain text: a link ships as its title, without the address, because the player's world cannot open a project note. The script copies the line as it stands, so replace the link with its title in `world.json` after the field is applied. 3 of those fields can hold both kinds of content.
 
@@ -134,23 +141,23 @@ Read `project/foundation.md` and extract the following. The section names in the
 
 **`settingSummary`** (required) — The AI's primary reference for every scene. Describe the world in detail: where and when the story takes place, technology level and what exists (and what doesn't), cultural norms, social structure, daily life, and the general feel of the world. The more detail, the more consistent and immersive the AI's scenes. Setting Summary section from the foundation document, verbatim.
 
-**`genre`** (optional) — Genre and Tone section verbatim.
+**`genre`** (required) — Genre and Tone section verbatim.
 
-**`inspirations`** (optional) — Inspirations section as a string array. One entry per line item.
+**`inspirations`** (required) — Inspirations section as a string array. One entry per line item.
 
-**`tonalInspirations`** (optional) — Tonal Inspirations section as a string array. One entry per line item.
+**`tonalInspirations`** (required) — Tonal Inspirations section as a string array. One entry per line item.
 
-**`keyTropesAndThemes`** (optional) — Key Tropes and Themes section as a string array. One entry per line item.
+**`keyTropesAndThemes`** (required) — Key Tropes and Themes section as a string array. One entry per line item.
 
-**`communityDescription`** (optional) — Short blurb shown in the community world list. This is a description for potential players browsing the ainime community, not an in-game description of the setting's social dynamics. Community section from the foundation document, verbatim.
+**`communityDescription`** (required) — Short blurb shown in the community world list. This is a description for potential players browsing the ainime community, not an in-game description of the setting's social dynamics. Community section from the foundation document, verbatim.
 
-**`introText`** (optional) — Shown to players when starting a new game. Set the scene: what do they need to know before they step into the world? World Introduction section from the foundation document, verbatim.
+**`introText`** (required) — Shown to players when starting a new game. Set the scene: what do they need to know before they step into the world? World Introduction section from the foundation document, verbatim.
 
-**`initialStoryArc`** (optional) — Seeds the main plot at game start — the "global adventure arc," a multi-character web of drama that runs for roughly 14 in-game days. The specific story you want to unfold: who is involved, what's the inciting incident, what's the tension. Can be very specific (naming characters, situations) or thematic. Leave empty for a fully randomized opening arc. Opening Situation section from the foundation document on initial export; commonly expanded manually afterward to include the full scripted opening sequence. The diff workflow preserves those expansions.
+**`initialStoryArc`** (required) — Seeds the main plot at game start — the "global adventure arc," a multi-character web of drama that runs for roughly 14 in-game days. The specific story you want to unfold: who is involved, what's the inciting incident, what's the tension. Can be very specific (naming characters, situations) or thematic. On the platform an empty value gives a randomised opening arc; this plugin's exports always write an opening arc. Opening Situation section from the foundation document on initial export; commonly expanded manually afterward to include the full scripted opening sequence. The diff workflow preserves those expansions.
 
 **`authorCredit`** (optional) — Your name or Discord handle, shown when sharing your world in the community.
 
-**`calendarConfig.eraReminder`** (optional) — Injected into AI context every day to keep the technology level consistent. Extract from the foundation document's era description. Leave blank for no restriction.
+**`calendarConfig.eraReminder`** (required for a world with a technology restriction) — Injected into AI context every day to keep the technology level consistent. Extract from the foundation document's era description. Leave blank for no restriction.
 
 **`calendarConfig.seasons`, `daysPerSeason`, `daysOfWeek`, `daySegments`** — Structural calendar configuration. Season length and day segments follow standard 1 in `standards.md`, which also says where the world declares its segment names. Seasons and day names follow the world's own cycle.
 
@@ -170,34 +177,15 @@ Read `calendar.md` (this skill's reference file) for design guidance on weather 
 
 The platform still writes a single `calendarConfig.dailyInfluenceCap` field beside the split keys, in a fresh world as well as in older exports. The split keys take precedence; write the split keys and leave the single key as found.
 
-**`calendarConfig.influenceMagnitudeTiers`** (optional, multi-line string) — The influence magnitude ladder: one rung per line, value first, each naming the kind of act worth that many points in this world. The highest rung is the ceiling the AI cannot pass, and each rung spends that many points of the daily cap. Write the rungs in the world's own terms:
-
-```
-±1: A small daily kindness or friction — a compliment on their work, a careless remark
-±2: A meaningful gesture or genuine hurt — a thoughtful gift, a broken confidence
-±3: A life-shaping act — saving someone from danger, a deep betrayal of trust
-```
+**`calendarConfig.influenceMagnitudeTiers`** (optional, multi-line string) — The influence magnitude ladder: one rung per line, value first, each naming the kind of act worth that many points in this world. The highest rung is the ceiling the AI cannot pass, and each rung spends that many points of the daily cap. Write the rungs in the world's own terms; read the example ladder in `calendar.md` before writing them.
 
 **Scene-ending guidance** (optional, integers) — `calendarConfig.earliestClosePrompts` (the earliest prompt count at which a scene may close cleanly), `calendarConfig.minPromptsBeforeTransition` (the usual minimum), and `calendarConfig.usualMaxPrompts` (the usual maximum). Platform defaults are 5, 8 and 12, and a fresh world holds those values. Change them only when the world's scenes should run deliberately shorter or longer.
 
-**`dailyPlannerDirective`** (optional) — Standing rules about daily structure. It is a top-level key of the world file: a fresh world holds it there, and `calendarConfig` has no such key. The platform UI labels it "Daily Directive", and its help text says the AI reads the rules at the start of each day, before that day's events. Examples: "On weekdays, morning and afternoon MUST be classroom lessons. Evenings are free." / "Every day must include at least one scene in the guild hall." / "Weekend days are fully open for character-driven activities."
+**`dailyPlannerDirective`** (required for a world with standing daily-structure rules) — Standing rules about daily structure. It is a top-level key of the world file: a fresh world holds it there, and `calendarConfig` has no such key. The platform UI labels it "Daily Directive", and its help text says the AI reads the rules at the start of each day, before that day's events. Examples: "On weekdays, morning and afternoon MUST be classroom lessons. Evenings are free." / "Every day must include at least one scene in the guild hall." / "Weekend days are fully open for character-driven activities."
 
-**`calendarConfig.weatherPools`** (optional) — Nested object: season → day segment → string array. Each string is a one-line weather description. 10–16 entries per season/segment. The segments must match the project's `daySegments` configuration. Derive from `project/foundation.md` and the world's setting; see `calendar.md` for writing guidance.
+**`calendarConfig.weatherPools`** (required) — Nested object: season → day segment → string array. Each string is a one-line weather description. 10–16 entries per season/segment. The segments must match the project's `daySegments` configuration. Derive from `project/foundation.md` and the world's setting; read `calendar.md`, Weather Pools, for the JSON shape and writing guidance before writing the pools.
 
-```json
-{
-  "Spring": {
-    "<segment 1>": ["Light fog lifting...", "Crisp clean air..."],
-    "<segment 2>": ["..."],
-    "<segment 3>": ["..."],
-    "<segment 4>": ["..."]
-  }
-}
-```
-
-Every season carries one key per declared segment name (standard 1 in `standards.md`).
-
-**`eventCalendarSummary`** (optional) — Prose overview of the event calendar for LLM reference. Summarize the festival calendar and its emotional rhythms after all events are written.
+**`eventCalendarSummary`** (required) — Prose overview of the event calendar for LLM reference. Summarize the festival calendar and its emotional rhythms after all events are written.
 
 **`storyTriggers[]` (calendar events)** — Which events sit on the calendar, and which character events return with a written justification, is set by standard 2 in `standards.md`, which also sets the `recurrence` every event carries and the `playerBlurb` every event the player can see carries (an event hidden from the player needs none). See `calendar.md` for how to derive `triggerOnDay` and `recurrence` from the timing language that opens each event note's What Happens section, and how to write effective `promptInjection` and `playerBlurb` content.
 
@@ -210,15 +198,16 @@ Every season carries one key per declared segment name (standard 1 in `standards
   "promptInjection": "Active creative direction injected on this day.",
   "playerBlurb": "What the player reads about this event on the in-game calendar.",
   "recurrence": "yearly",
+  "recurring": true,
   "hiddenFromPlayer": false
 }
 ```
 
-**`playerBlurb`** (string) — The player sees each upcoming event's `name` and `playerBlurb` on the in-game calendar; the `promptInjection` stays private. An event with `hiddenFromPlayer: true` is not on the calendar and needs no `playerBlurb`. **`recurrence`** (string) — `once`, `yearly`, `seasonal`, `weekly`, or `interval` with `recurrenceIntervalDays`. The older boolean `recurring` is read by the platform only when `recurrence` is absent; the export writes `recurrence`.
+**`playerBlurb`** (string) — The player sees each upcoming event's `name` and `playerBlurb` on the in-game calendar; the `promptInjection` stays private. An event with `hiddenFromPlayer: true` is not on the calendar and needs no `playerBlurb`. **`recurrence`** (string) — `once`, `yearly`, `seasonal`, `weekly`, or `interval` with `recurrenceIntervalDays`. The older boolean `recurring` is read by the platform only when `recurrence` is absent; the export writes `recurrence`. The export always writes `recurring`, as true for `yearly` and false for every other recurrence, as the card builder's shape check and the audit script ask.
 
 Every trigger declares a `kind`, and a `character` trigger also carries a `justification`. Both are audit-only keys that the build strips (standard 2 in `standards.md`).
 
-`triggerOnDay` is the absolute calendar day (1 to seasons × `daysPerSeason`; see `export-procedure.md` for the year-length rule). `promptInjection` is active direction to the story engine, not a neutral description of the event.
+`triggerOnDay` is the absolute calendar day, counted from day 1 of the first year. Its bounds differ for a trigger that does not repeat and for a repeating trigger: the two pre-flight lines on a trigger's day, under "Story triggers and events" in `export-procedure.md`, give each. `promptInjection` is active direction to the story engine, not a neutral description of the event.
 
 **`hiddenFromPlayer`** (optional, boolean) — Hides the event from the player's calendar entirely. That it still fires and injects its `promptInjection` is inferred from how worlds use it, not confirmed against the platform. Which events may use it, and which character events stay off the calendar, is set by standard 2 in `standards.md`.
 
@@ -285,33 +274,34 @@ For each character note in `notes/`, produce a character record. Process one cha
 
 | Character note field | ainime JSON field | Req? |
 |---|---|---|
-| Character name | `name`, `lastName` | **req** / opt |
-| Major/Supporting (cast plan entry in `project/plan.md`) | `type`: `"main"` or `"side"` | opt |
-| Derived by export skill | `role` | opt |
-| Assembled card prose | `baseProfile` | opt |
+| Character name | `name` | **req** |
+| Character name | `lastName` | opt |
+| Major/Supporting (cast plan entry in `project/plan.md`) | `type`: `"main"` or `"side"` | **req** |
+| Derived by export skill | `role` | **req** |
+| Assembled card prose | `baseProfile` | **req** |
 | Story Seeds, rewritten as Future Storylines | `futureStorySeeds` | **req** |
-| Body preamble | `appearance` | opt |
-| Sprite sets (see below) | `spriteSets[]` | opt |
-| Available Day (see below) | `availableFromDay` | opt |
+| Body preamble | `appearance` | **req** |
+| Sprite sets (see below) | `spriteSets[]` | **req** |
+| Available Day (see below) | `availableFromDay` | **req** |
 | Builder-specified | `startingInfluence` | opt |
-| Builder-specified (from the character's palette) | `color` | opt |
+| Builder-specified (from the character's palette) | `color` | **req** |
 | `sex` frontmatter field | none — read for pronoun accuracy, never exported | — |
 
 **`name`** (required) / **`lastName`** (optional) — Extract from the character note filename.
 
-**`type`** (optional) — `"main"` for major characters, `"side"` for supporting. Mains are optional, and side characters are written at the same depth as mains. The one difference: a main gets a personal story arc from the start, and a side character gets one only when play promotes them, which happens to the characters the player spends time with. All characters are romanceable. Maps from the character's Major/Supporting designation in the cast plan (`project/plan.md`).
+**`type`** (required) — `"main"` for major characters, `"side"` for supporting. Mains are optional, and side characters are written at the same depth as mains. The one difference: a main gets a personal story arc from the start, and a side character gets one only when play promotes them, which happens to the characters the player spends time with. All characters are romanceable. Maps from the character's Major/Supporting designation in the cast plan (`project/plan.md`).
 
-**`role`** (optional) — Not stored in the character note. Derive from the character's function as established by the character note content (their position in the world, their relationship to the player, their narrative role). Write as plain text. Examples: "The player's mysterious neighbor; a hacker with a heart of gold."
+**`role`** (required) — Not stored in the character note. Derive from the character's function as established by the character note content (their position in the world, their relationship to the player, their narrative role). Write as plain text. Examples: "The player's mysterious neighbor; a hacker with a heart of gold." In a world with reference sheets, `role` names every occupation the character's sheet lists, in the sheet's words (the derived-output check in `../source-extraction-standard.md`).
 
-**`baseProfile`** (optional) — The character card prose. Include personality, psychology, backstory, motivations, quirks, speech patterns. Each section opens with a plain-text heading line (no markdown heading marks, no dividers). Shipped profile sections are plain text: the export strips markdown emphasis markers from them, so a relationship name written as `**Eiland:**` on the card ships as `Eiland:`. The profile ends with Voice / Dialogue; Future Storylines ship in `futureStorySeeds` instead. See `card-assembly.md` for full assembly guidance. This is the most complex field; do not attempt it without reading that file.
+**`baseProfile`** (required) — The character card prose. Include personality, psychology, backstory, motivations, quirks, speech patterns. Each section opens with a plain-text heading line (no markdown heading marks, no dividers). Shipped profile sections are plain text: the export strips markdown emphasis markers from them, so a relationship name written as `**Eiland:**` on the card ships as `Eiland:`. The profile ends with Voice / Dialogue; Future Storylines ship in `futureStorySeeds` instead. See `card-assembly.md` for full assembly guidance. This is the most complex field; do not attempt it without reading that file.
 
-**`appearance`** (optional) — Used for sprite generation and as context for all in-game AIs. Use the Body section's appearance preamble of the character note verbatim or lightly condensed. Cover species/type and sex if relevant, apparent age and body type, notable features, clothing style. For a long-lived character state the age they appear to be, never their real age (rule in `../worldbuilder-character/card-format.md`).
+**`appearance`** (required) — Used for sprite generation and as context for all in-game AIs. Copy the Body section's appearance preamble of the character note word for word, in every world. The preamble covers species/type and sex if relevant, apparent age and body type, notable features and clothing style; when it lacks one of them, correct the card and export again. For a long-lived character state the age they appear to be, never their real age (rule in `../worldbuilder-character/card-format.md`).
 
 **`startingInfluence`** (optional, integer) — Initial relationship value for this character, which may be negative (`-10` for a character who starts out hostile to the player). The range is -50 to 100. Omit the key to let the platform assign its default; the UI shows the omitted state as "Auto". Never write the string `"Auto"`.
 
-**`color`** (optional, string) — The character's name color in dialogue, as a Tailwind CSS text-color class of the form `text-<hue>-<shade>`. Pick a hue from the character's own palette (hair, signature garment). The allowed shades, the uniqueness rule and the classes the platform defines are in standard 7 in `standards.md`. Do not write a hex value or a bare color name.
+**`color`** (required, string) — The character's name color in dialogue, as a Tailwind CSS text-color class of the form `text-<hue>-<shade>`. Pick a hue from the character's own palette (hair, signature garment). The allowed shades, the uniqueness rule and the classes the platform defines are in standard 7 in `standards.md`. Do not write a hex value or a bare color name.
 
-**`sex`** (internal, character note only) — The character note's `sex` field records the character's sex so every generated text uses the right pronouns. It is worldbuilder schema, not ainime schema: the export never writes a `sex` key to `world.json`. Read it before writing `appearance`, per-set `appearance` and `futureStorySeeds`, and check that every pronoun in those fields agrees with it. Where the character's sex matters to how they look, state it in `appearance` in plain words.
+**`sex`** (internal, character note only) — The character note's `sex` field records the character's sex so every generated text uses the right pronouns. It is worldbuilder schema, not ainime schema: the export never writes a `sex` key to `world.json`. Read it before writing `appearance`, per-set `appearance` and `futureStorySeeds`, and check that every pronoun in those fields agrees with it. Where the character's sex matters to how they look, state it in the card's Body preamble, which `appearance` copies, in plain words.
 
 **Body preamble → appearance:** The Body appearance preamble provides
 the character's physical description for the appearance field.
@@ -336,7 +326,7 @@ Guidelines:
 - Day 15 to the end of the second season: characters the player needs to seek out or earn access to
 - From the third season on: characters behind story gates or late-world reveals
 
-Check all introduction notes to ensure each character's introduction scene can actually occur before their `availableFromDay`.
+Check all introduction notes to ensure each character's introduction scene can occur on or after the character's `availableFromDay`.
 
 ---
 
@@ -361,7 +351,7 @@ Check all introduction notes to ensure each character's introduction scene can a
 
 Each sprite set carries three fields beyond `name`, `description` and `expressions`:
 
-- **`appearance`** (optional, string) — What the character looks like in this set. Start with the character's physical-features preamble (hair, eyes, skin, build, species features), written identically in every set, then describe this set's outfit. Only the outfit part varies between sets. No personality, story or pose content. The character-level `appearance` equals the default set's `appearance`.
+- **`appearance`** (required, string) — What the character looks like in this set. Start with the character's physical-features preamble (hair, eyes, skin, build, species features), written identically in every set, then describe this set's outfit. Only the outfit part varies between sets. No personality, story or pose content. The character-level `appearance` is the Body preamble word for word; the default set's `appearance` is the physical features and that set's outfit.
 - **`baseImage`** (optional, string) — The set's reference image: the path of a picture file inside the project, as every picture field of the world file holds (never an `asset://` reference; the release command writes those when it builds). Set it to the same path as the set's `expressions.neutral` when that picture exists, so the platform generates the other expressions from the same base.
 - **`basePrompt`** (optional, string) — The image-generation prompt for the set's base image. Not yet seen in an inspected export: the purpose here is read from the field name and its pairing with `baseImage`, and is unverified. Until it is confirmed, write it from the set's `appearance` only when the platform is to generate the base image, and leave it out when `baseImage` points to a bundled asset.
 
@@ -389,25 +379,25 @@ The tier membership, narrative roles, cost table and the hyphen-case to snake_ca
 
 Read the Art style section of `project/foundation.md`. Translate the plain-language reference into prompt-engineering format. These prompts are prepended/appended to every AI-generated image.
 
-### Time-of-Day Lighting (optional)
+### Time-of-Day Lighting (required)
 
 `artStyle.background.time_contexts` is an object keyed by day segment, keyed as standard 1 in `standards.md` says. Its per-segment lighting descriptions are injected into every background prompt between the scene description and the style suffix. The final prompt is: `prefix + scene + lighting + suffix`. One entry per declared day segment (standard 1 in `standards.md`). Leave empty for segments that don't need specific lighting direction. The platform can AI-generate these from the world's setting.
 
 ### Background Generation
 
-**`artStyle.background.style_prefix`** (optional) — Prepended to all background prompts. Should establish the visual style consistently: rendering style, color palette tendencies, era cues. Include ground-level perspective direction (eye-level, first-person viewpoint) — backgrounds are seen from the player's position, not from above.
+**`artStyle.background.style_prefix`** (required) — Prepended to all background prompts. Should establish the visual style consistently: rendering style, color palette tendencies, era cues. Include ground-level perspective direction (eye-level, first-person viewpoint) — backgrounds are seen from the player's position, not from above.
 
-**`artStyle.background.style_suffix`** (optional) — Appended to background prompts. Typically quality modifiers and technical parameters. Reinforce perspective (ground-level shot) and emptiness (no people, uninhabited).
+**`artStyle.background.style_suffix`** (required) — Appended to background prompts. Typically quality modifiers and technical parameters. Reinforce perspective (ground-level shot) and emptiness (no people, uninhabited).
 
-**`artStyle.background.negative_prompt`** (optional) — Elements to suppress across all backgrounds. Only image models that take a negative prompt use it. Always include people/person/figure/crowd/character — location backgrounds are empty scenes with no people unless a specific location is deliberately designed to include them. Suppress aerial perspectives: overhead view, isometric, bird's eye view, top-down, aerial view.
+**`artStyle.background.negative_prompt`** (required) — Elements to suppress across all backgrounds. Only image models that take a negative prompt use it. Always include people/person/figure/crowd/character — location backgrounds are empty scenes with no people unless a specific location is deliberately designed to include them. Suppress aerial perspectives: overhead view, isometric, bird's eye view, top-down, aerial view.
 
 ### Sprite Generation
 
-**`artStyle.sprite.style_prefix`** / **`style_suffix`** / **`negative_prompt`** (optional) — Same structure for character sprites. Sprite style should be consistent with background style but may have different technical requirements (consistent character proportions). Write the `style_suffix` background text from the Background rule in `expression-standard.md`: a transparent background for cut-out sprites, and one fixed two-colour gradient per set for sprites drawn on a backdrop. The exported text is a derived copy of that rule. Only image models that take a negative prompt use it; the others ignore it.
+**`artStyle.sprite.style_prefix`** / **`style_suffix`** / **`negative_prompt`** (required) — Same structure for character sprites. Sprite style should be consistent with background style but may have different technical requirements (consistent character proportions). Write the `style_suffix` background text from the Background rule in `expression-standard.md`: a transparent background for cut-out sprites, and one fixed two-colour gradient per set for sprites drawn on a backdrop. The exported text is a derived copy of that rule. Only image models that take a negative prompt use it; the others ignore it.
 
-**`artStyle.sprite.clothingRules`** (optional, string array) — Clothing directives for sprite generation, one rule per array entry (the UI shows one per line). The platform uses them only when the story generates a portrait for a character it invents; they are not added to every sprite, and canon sprite sets keep their own clothes. Use them as world-wide guidance for such characters: how each role or group dresses, a uniform element a faction always wears, a ban on copying costumes from existing franchises. Derive them from the foundation document's art style reference and the world's setting. The character notes' Body sections do not feed them: canon characters' clothes live in their own sprite sets.
+**`artStyle.sprite.clothingRules`** (required for a world with world-wide costume rules, string array) — Clothing directives for sprite generation, one rule per array entry (the UI shows one per line). The platform uses them only when the story generates a portrait for a character it invents; they are not added to every sprite, and canon sprite sets keep their own clothes. Use them as world-wide guidance for such characters: how each role or group dresses, a uniform element a faction always wears, a ban on copying costumes from existing franchises. Derive them from the foundation document's art style reference and the world's setting. The character notes' Body sections do not feed them: canon characters' clothes live in their own sprite sets.
 
-**`artStyle.sprite.same_character_consistency`** (optional, boolean) — When enabled, the platform appends "Same character, same background." to expression pictures and to Iterate Sprite, and not to New Sprite, to improve visual consistency across expressions.
+**`artStyle.sprite.same_character_consistency`** (optional, boolean) — When enabled, the platform appends "Same character, same background." to expression pictures and to Iterate Sprite, and not to New Sprite, to improve visual consistency across expressions. It is set in the platform and preserved on re-export.
 
 **Style Reference Images** (`artStyle.background.style_reference`, `artStyle.sprite.style_reference`, `artStyle.vnScene.style_reference`, each with a `style_reference_enabled` switch) — A picture in the wanted look, sent with every picture of that kind the world draws. Three portions take a picture: backgrounds, sprites and visual-novel scenes. The export writes them: a world names its pictures under `artStyle.<portion>.style_reference` (`background`, `sprite`, `vnScene`) in its authored settings, as a path inside the world's own folder, and the release command turns each into an `asset://sandboxWorldAssets/<id>` string whose picture sits in the archive as a WebP with manifest kind `style_reference`. The release command always packs them inside the archive, in a linked build as in a packed one (`release-procedure.md`); `style_reference_enabled` is written only when the switch is off, and absent means on. A re-export carries forward any of these assets that the world does not name (`export-procedure.md`, section 2). Not every image model uses them: NovelAI uses one only on V4.5, and not on a background it repaints.
 
@@ -425,7 +415,7 @@ Do not attempt to write `artStyle` content during Wide-phase work — this is a 
 
 ## Locations
 
-Stock locations are optional — when image generation is enabled in-game, the AI creates locations on the fly. Stock locations are used in hybrid mode (AI picks from stock when a match exists, generates when it doesn't) or when image generation is turned off entirely (stock images are the only backgrounds).
+Stock locations are optional — when image generation is enabled in-game, the AI creates locations on the fly. Stock locations are used in hybrid mode (AI picks from stock when a match exists, generates when it doesn't) or when image generation is turned off entirely (stock images are the only backgrounds). The export always writes the `locations` object with one key per declared day segment, and a world with no stock locations writes an empty list under each.
 
 **Naming matters.** The location name is the **only thing the AI sees** when choosing a background — make it descriptive. Use underscores to separate words. Include the place, its vibe or details, and optionally a character owner. Examples: `cafe_cozy_morning`, `hidden_shrine_ruins_morning_mist`, `alex_apartment_livingroom_evening`, `rooftop_bar_cityview_evening`. The more descriptive the name, the better the AI matches scenes to locations.
 
@@ -463,7 +453,7 @@ Visual customization of the game UI. Not world content — purely presentation.
 
 - **Custom Colors** — Primary Accent (borders, glows), Secondary Accent (UI text, labels), textbox gradient colors.
 - **Typography** — custom font for dialogue text. When "Override player font" is on, this font applies to everyone who plays this world.
-- **Stage and text box** — the sprite layout, sprite types, the text box mode (Automatic, Classic or Log) and, for the Portraits layout, a picture size and a frame. Standard 13 sets three of the `stage` keys; the rest are tuned in the platform and preserved on re-export. The stored keys for the text box mode and the Portraits settings are unverified (`../../docs/target-system.md`, UI tab).
+- **Stage and text box** — the sprite layout, sprite types, the text box mode (Automatic, Classic or Log) and, for the Portraits layout, a picture size and a frame. Standard 13 sets three of the `stage` keys, and the card builder writes the two floor keys, `stage.floorOffset` and `stage.phone.floorOffset`, from the world's `config.json`; the rest are tuned in the platform and preserved on re-export. The stored keys for the text box mode and the Portraits settings are unverified (`../../docs/target-system.md`, UI tab).
 
 ---
 

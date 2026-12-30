@@ -38,7 +38,7 @@ The built archive and its record stay out of git: the release command writes the
 
 ### Structural completeness
 
-- [ ] `worldName`, `settingSummary`, `genre`, `inspirations`, `tonalInspirations`, `keyTropesAndThemes`, `communityDescription`, `introText`, `initialStoryArc`, `arcManagerGuidance` and `availableExpressions` are non-empty. A world that deliberately omits an optional field records that in the Export item, and the check passes for that field.
+- [ ] `worldName`, `settingSummary`, `genre`, `inspirations`, `tonalInspirations`, `keyTropesAndThemes`, `communityDescription`, `introText`, `initialStoryArc`, `arcManagerGuidance` and `availableExpressions` are non-empty.
 - [ ] `settingSummary` is detailed and holds at least 20 words (the platform warns below that). `communityDescription` is a player-facing blurb, not an in-game description. `introText` sets the scene for a new player.
 - [ ] `inspirations` and `tonalInspirations` are arrays, one item per source. `keyTropesAndThemes` has 8–12 entries.
 - [ ] `calendarConfig` has `seasons`, `daysPerSeason`, `daysOfWeek` and `daySegments`. `eraReminder` is populated, or blank on purpose for a world with no technology restriction.
@@ -63,7 +63,7 @@ The built archive and its record stay out of git: the release command writes the
 - [ ] `baseImage` matches the set's `expressions.neutral` where both exist.
 - [ ] `color` follows standard 7 in `standards.md`. `startingInfluence` is an integer or absent.
 - [ ] Every pronoun in `appearance`, per-set `appearance` and `futureStorySeeds` agrees with the note's `sex` field.
-- [ ] `baseProfile` prose is complete and in the target range (about 900 tokens supporting, about 1500 major), and all six influence bands are present in it.
+- [ ] `baseProfile` prose is complete and in the target range (about 900 tokens supporting, about 1500 major).
 - [ ] Each `baseProfile` passes the reconciliation comparison in section 5.
 
 ### Story triggers and events
@@ -88,14 +88,15 @@ The built archive and its record stay out of git: the release command writes the
 
 ### Locations
 
-- [ ] `locations` is an object keyed by day segment. Each segment named in `daySegments` has at least one location image.
-- [ ] Location prompts describe a ground-level perspective, not an aerial or establishing shot.
-- [ ] Location names use the slug format, in the order place, time of day, then any version (`cafe_night_rain`).
+- [ ] `locations` is an object keyed by day segment, and a segment's list may be empty.
+- [ ] In a world that ships location pictures, each segment named in `daySegments` has at least one location image.
+- [ ] Location prompts, in a world that ships location pictures, describe a ground-level perspective, not an aerial or establishing shot.
+- [ ] Every location entry has a `name`, and location names use the slug format, in the order place, time of day, then any version (`cafe_night_rain`).
 
 ### Art style
 
 - [ ] `artStyle.background` has `style_prefix`, `style_suffix`, `negative_prompt` and a `time_contexts` entry for every day segment, keyed as standard 1 in `standards.md` says.
-- [ ] `artStyle.background` passes the background check in standard 9 in `standards.md`.
+- [ ] `artStyle.background` passes the background check in standard 9 in `standards.md`. A world that ships no location pictures has no packaged picture to set beside the test sheet, so the world's owner approves the test sheet by itself.
 - [ ] `artStyle.sprite` has `style_prefix`, `style_suffix` and `negative_prompt`, tuned for emergent characters (standard 9 in `standards.md`).
 - [ ] `artStyle.vnScene` is set and approved (standard 10 in `standards.md`).
 - [ ] `artStyle.sprite.clothingRules`, when the world has world-wide costume rules, is a string array with one rule per entry.
@@ -123,7 +124,7 @@ An existing `.sbworld` holds generated pictures (location images, character spri
 
 Run after the pre-flight check passes. It finds content that will never reach the player.
 
-**Lore entry keyword analysis.** Search the keywords in every character's `baseProfile` and `futureStorySeeds`, `settingSummary`, `introText`, `arcManagerGuidance`, `initialStoryArc` and every trigger's `promptInjection`.
+**Lore entry keyword analysis.** Search for each lore entry's keywords in the whole world file, in two parts: outside the lore entries, and in the content of the other lore entries. Neither part counts a keyword list, the entry's own or another entry's.
 
 *Will never fire (CRITICAL):*
 - Keywords that appear nowhere else in the export. If no in-world content would naturally mention the term, the player never meets it and the entry is dead content.
@@ -228,7 +229,7 @@ Every export, for a full world as for a quick world, passes the audit in standar
   python -I "<worldbuilder>/scripts/audit_world.py" check-model --file "<project-root>/exports/ainime/world.json"
   ```
 
-  The first command stores the report in the same `audit/` folder, opening with the digest of the file it read. `check-model` exits with status 1 and names each finding that has no disposition. Dispositions go in `audit/dispositions.json`, keyed by the finding's first quoted text, one full sentence each.
+  The first command stores the report in the same `audit/` folder, opening with the digest of the file it read. `check-model` exits with status 1 and names each finding that has no disposition. Dispositions go in `audit/dispositions.json`, one full sentence each, of at least six words and with a full stop at the end, keyed by the finding's quote key: the first text between straight or curly double quotation marks, or, for a finding that quotes nothing, its text up to the first full stop that a space follows, with the spaces at its ends removed (the whole text when there is no such full stop). When two or more findings of the report share a quote key, the value under that key is a JSON object with one sentence per finding under the sub-key `<place>: <text>`: the place counts the findings that share the key from 1 in report order, and the text is the finding's text without its number, its lines joined by one space. A sentence stored under the key itself then clears none of them, and `check-model` prints each missing sub-key ready to paste.
 
 The audit passes when the script report shows no failure and the model report is current for the file's digest, with every finding fixed or carrying a recorded disposition. Record both reports and the dispositions in the Export item (with the option there is no model report to record: the package report's line with the reason is the evidence). A failure in either part blocks the build, except that `build --without-model-read "<reason>"` records a reason in place of the model read (standard 12). The release command's `build` (section 7) runs the script check on the world file again with the settings file (`config.json`) alone, and checks that the model read is current for the file's digest, so a world that has not passed them is never packed (with the option, only the script check is required). The run of the script check with `--patterns`, `--segments` or another settings file stays a manual step: the build does not repeat it.
 
