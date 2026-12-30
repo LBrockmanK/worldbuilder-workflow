@@ -663,6 +663,31 @@ def test_the_lore_day_paragraph_points_at_the_export_rule():
         'worldbuilder-ainime-export/calendar.md'), skill_file)
 
 
+# -- 01-L825: a concept that has a layer gets its day at export -------------
+# The case without a layer is checked in test_instruction_consistency.py.
+
+def check_each_layer_gets_a_day(export_skill, context):
+    listed = the_entry(context, '- `layer`').split('knowledge layer:')[1]
+    layers = re.findall(r'\w+', listed.split('.')[0].replace(' or ', ', '))
+    assert layers, listed
+    lore = section(export_skill, '## Lorebook Entries')
+    the_entry(lore, "**`availableFromDay`** — Set based on the note's `layer`")
+    for layer in layers:
+        day = the_entry(lore, f'- `{layer}` — ')
+        assert day.startswith(f'- `{layer}` — active from '), day
+
+
+def test_the_export_gives_each_layer_a_day():
+    export_skill = skill_file('worldbuilder-ainime-export/SKILL.md')
+    context = read('CONTEXT.md')
+    check_each_layer_gets_a_day(export_skill, context)
+    rejects(check_each_layer_gets_a_day, changed(
+        export_skill, '`mid` — active from half a season in',
+        '`mid` — carries no day'), context)
+    rejects(check_each_layer_gets_a_day, changed(
+        export_skill, '- `deep` — active from', '- active from'), context)
+
+
 # -- 01-L826: the phase map agrees with the export skill's Field Map --------
 
 # What a source cell of the Field Map holds -> what the opening must name.

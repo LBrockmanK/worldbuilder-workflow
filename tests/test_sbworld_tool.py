@@ -122,6 +122,31 @@ def test_prune_apply_in_place_rewrites_the_manifest(tmp_path):
     assert not list(fx.glob("manifest-pruned-*.json"))
 
 
+def check_mode_descriptions(text):
+    """The opening description says what each writing mode of prune does."""
+    joined = " ".join(text.split())
+    default, rest = joined.split("--apply writes", 1)[1].split("--apply --in-place is", 1)
+    in_place = rest.split("No picture content", 1)[0]
+    assert "dated manifest beside the manifest and moves no picture" in default, default
+    assert "replaces the manifest" in in_place and "renames each dropped picture" in in_place, in_place
+    assert "nothing existing is overwritten" not in joined
+
+
+def test_the_description_and_help_say_what_each_prune_mode_does(capsys):
+    # The behaviour they describe is held by the two tests above.
+    check_mode_descriptions(tool.__doc__)
+    joined = " ".join(tool.__doc__.split())
+    for old, new in (("moves no picture", "moves the dropped pictures"), ("replaces the manifest", "keeps the manifest")):
+        assert old in joined
+        with pytest.raises(AssertionError):
+            check_mode_descriptions(joined.replace(old, new))
+    with pytest.raises(SystemExit):
+        tool.main(["prune", "--help"])
+    printed = " ".join(capsys.readouterr().out.split())
+    assert "without --in-place a new dated file, and no picture moves" in printed
+    assert "with --apply, replace the manifest and move dropped pictures" in printed
+
+
 def test_prune_apply_refuses_when_manifest_target_exists(tmp_path, monkeypatch):
     fx = make_fixture(tmp_path / "fx", referenced=(A1,), missing=0)
     monkeypatch.setattr(tool, "stamp", lambda: "fixed")

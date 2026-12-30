@@ -401,6 +401,25 @@ class PreservationTests(unittest.TestCase):
                    json.loads(self.get(SETTINGS))['folder_templates']]
         self.assertEqual(folders, ['notes', 'project', 'reference'])
 
+    def test_the_setup_command_keeps_the_shipped_connections_unchanged(self):
+        with open(SHIPPED_SETTINGS, 'rb') as f:
+            raw = f.read()
+        shipped = json.loads(raw)['folder_templates']
+        self.assertEqual([e['folder'] for e in shipped], ['notes', 'project'])
+        self.put(SETTINGS, raw)
+        with open(os.path.join(ROOT, 'skills', 'worldbuilder-setup',
+                               'SKILL.md'), encoding='utf-8') as f:
+            [line] = [li for li in f if 'generate_templates.py' in li
+                      and '--check' not in li]
+        dirs = [a for spec in re.findall(r'--dir "([^"]+)"', line)
+                for a in ('--dir', spec)]
+        r = self.run_gen('--obsidian', dirs=dirs)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(
+            json.loads(self.get(SETTINGS))['folder_templates'],
+            shipped + [{'folder': 'reference',
+                        'template': '_templates/new-reference.md'}])
+
     def assert_settings_refused(self, raw, *modes, say=''):
         self.put(SETTINGS, raw)
         for mode in modes or ((),):
