@@ -18,12 +18,14 @@
 
 - **Narrative purpose:** what the existence of this thing makes impossible, costly or inevitable in any scene that touches it. A note that cannot answer this question is description, not a constraint. Write the answer here before drafting Lore and Implications: it shapes what to include and what to cut.
 - **Why this is its own note:** why this knowledge warrants a standalone note and is not embedded in a character, location or faction note.
-- **Layer rationale:** why the note is classified surface, mid or deep, and what would be lost one layer higher or lower.
+- **Layer rationale:** for a concept with a `layer`, why it is classified surface, mid or deep, and what would be lost one layer higher or lower. A concept with no `layer` gets none.
 - **Open questions:** unresolved details that may affect how this note is written or how it interacts with other notes.
 
 ### Frontmatter
 
-`layer` takes `surface` (freely shareable), `mid` (contextual) or `deep` (revealed late). `aliases` is the most important field of a concept note: the export skill derives keyword triggers from it, and aliases become lorebook keyword candidates at export. See Alias writing below.
+`layer` is optional. When set, it takes `surface` (freely shareable), `mid` (contextual) or `deep` (revealed late). `aliases` is the most important field of a concept note: the export skill derives keyword triggers from it, and aliases become lorebook keyword candidates at export. See Alias writing below.
+
+**Description.** 1–2 sentences covering what this piece of world knowledge is and when it matters in scenes. A description that does not say when the lore activates is incomplete. Written last (`../../CONTEXT.md`, Properties).
 
 ---
 
@@ -32,6 +34,8 @@
 Lore holds what is true about this thing in the world. It is the main exportable content. Imported lorebook entries marked `constant` describe standing setting state: that is foundation material for `project/foundation.md`, not a concept note.
 
 ### The three-layer structure
+
+The tones below apply to a concept that has a `layer`.
 
 The setting deepens as the player invests. Do not front-load. Surface entries establish a mundane world with texture. Mid-layer entries acknowledge the old stories. Deep entries confirm what the hints implied. Jumping straight to deep lore in early entries kills the effect.
 
@@ -107,7 +111,7 @@ A note is not finalized until each of these is present or waived (`../creative-s
 1. **Costs and limits, for a rule-bearing concept.** A rule-bearing concept covers a magic system, institution, cultural practice, belief system, or anything with internal logic that scenes must respect. Document what the concept cannot do, what it costs or demands, and what makes it fail, break or produce unexpected results. A concept documented only by what it can do cannot constrain a scene. One documented by its limits and costs can.
    - Does not constrain: "healers can mend wounds and cure illness."
    - Constrains: the same concept plus "healing draws from the healer's own vitality — serious wounds leave the healer bedridden for an equal period, and healing the dying risks the healer's own death."
-2. **`layer`, `aliases` and `description` filled.**
+2. **`aliases` and `description` filled.**
 
 ---
 
@@ -141,13 +145,17 @@ Rules the critic enforces, organized by scope. Each check names the rule and its
 ### Checks
 
 **Document-level:**
-- Required entries present or waived (this document, Required entries). Violation: a rule-bearing concept with no Costs and limits, or `layer`, `aliases` or `description` empty, with no recorded waiver.
+- Required entries present or waived (this document, Required entries). Violation: a rule-bearing concept with no Costs and limits, or `aliases` or `description` empty, with no recorded waiver.
 - Temporal scope (`skills/worldbuilder-review/SKILL.md`, Phase 2). Every section is checked.
 - Slop-phrase scan (`docs/slop-phrases.md`). Violation: any listed phrase present.
 - Writing doctrine compliance (`skills/writing-style.md`). Violation: any failure mode listed there.
 
+**Frontmatter:**
+- Description (this document, Note structure — Frontmatter), unless `concept-description` is waived. Violation: more than 2 sentences, or it does not say what the knowledge is, or it does not say when it matters in scenes.
+
 **Lore:**
-- Content written at the correct layer tone (this document, Lore — The three-layer structure). Violation: a hint of deeper lore in a surface entry, or a confirmed reveal in a mid entry.
+- Lore content written (this document, Lore). Violation: no statement of what is true about the thing.
+- Layer tone, for a concept with a `layer` (this document, Lore — The three-layer structure). A concept with no `layer` is not judged. Violation: a hint of deeper lore in a surface entry, or a confirmed reveal in a mid entry.
 - Iceberg split present where the belief/truth gap is live (this document, Lore — The iceberg split). Violation: a gap the note treats as live, with only one side written.
 
 **Implications:**
@@ -165,7 +173,7 @@ Rules the critic enforces, organized by scope. Each check names the rule and its
 ### Exempt
 
 - **Design Notes:** exempt from all review checks (`../creative-step.md`, Design Notes).
-- **In-world quoted text:** exempt from the writing-style checks, including the hedged mid-layer speech ("They say...") that the layer tone calls for.
+- **In-world quoted text:** exempt from the writing-style checks, including the hedged speech ("They say...") that the layer tone calls for in a concept with a `layer` of `mid`.
 - **Story-content sections:** none. Lore and Implications describe the world at the declared starting point, and the temporal-scope check covers both.
 
 ### Judgment calls
@@ -173,7 +181,7 @@ Rules the critic enforces, organized by scope. Each check names the rule and its
 Classify as `skills/worldbuilder-review/SKILL.md`, Phase 3, sets out. Concept-specific guidance:
 
 - A rule-bearing concept with no costs and limits: escalate. The limits are a creative choice.
-- A surface entry that hints at deeper lore: auto-fix when removing the hint sentence leaves the entry whole. Escalate when the hint carries the entry's content.
+- An entry of a `surface` concept that hints at deeper lore: auto-fix when removing the hint sentence leaves the entry whole. Escalate when the hint carries the entry's content.
 - An alias list with plural or possessive forms of aliases already present missing: auto-fix. A generic single-word alias: escalate, since the multi-word replacement must be chosen.
 - Narrative purpose written into a body section: auto-fix by moving it to Builder Context when the sentence stands alone. Escalate when the section depends on it.
 - An Implications section that lists restrictions only: escalate. The behavioral consequences must be sourced.

@@ -13,11 +13,11 @@ A faction note is not a roster — it is a shared behavioral specification. The 
 
 When a faction is underspecified, the engine defaults to making every member a generic instance of their surface role — every guard gruff, every merchant greedy, faction identity invisible across scenes. The faction note exists to prevent this. The section that carries the specification is Collective Behavior. Origin & Structure is supporting context.
 
-The faction note is the comprehensive Wide-phase single source of truth for any named group. Export skills derive their output from this note.
+The faction note is the comprehensive Wide-phase single source of truth for any named group. Faction notes are not exported yet.
 
 `note-format.md` is the governing document for the note structure, entry formats, required entries and section-scoped writing rules. Read it before writing any section.
 
-**Description field:** the world navigation summary — what this group is, what it does to scenes, and what a player can expect from any member they encounter. 1–2 sentences, behavioral rather than descriptive, written last (`../../CONTEXT.md`, Properties): a reader who sees only this field should know what to expect when the faction enters a scene.
+**Description field:** the world navigation summary. Its rule is in `note-format.md`, Note structure — Frontmatter.
 
 ---
 
@@ -59,13 +59,13 @@ Frontmatter and filename follow `../creative-step.md` (the example name here is 
 
 ## Self-Check Before Marking Complete
 
-Mark the note `complete` when every item passes (`../creative-step.md`, Closure).
+A note that passes every item is ready for the critic and takes `complete` later (`../creative-step.md`, Closure).
 
 **Frontmatter**
 - [ ] Fields match the type's entry in the plugin's type roster; `members` links to member character notes
 
 **Description**
-- [ ] Written per `../../CONTEXT.md`, Properties; 1–2 sentences; behavioral, describing what a player encounters with any member, not what the faction is in the abstract
+- [ ] Written per `note-format.md`, Note structure — Frontmatter
 
 **Design Notes**
 - [ ] Present with both subsections; narrative engine stated (`note-format.md`, Design Notes)

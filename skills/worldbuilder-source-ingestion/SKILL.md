@@ -130,7 +130,7 @@ tags:
   - todo
 created: "[[<YYYY-MM-DD>]]"
 sources:
-  - <source path, inside a vault>
+  - "[<source name>](<source file path or web address>)"
 ---
 ```
 
@@ -138,7 +138,9 @@ Name the file `<Topic> — <Source Label>.md`, with no date prefix. If
 that name is taken, use the lowest free counter suffix
 (`<Topic> — <Source Label> (1).md`). Place it in `<world root>/reference`.
 
-Record source paths in the frontmatter `sources` field. The reference
+Write each source in the frontmatter `sources` field as a link to its
+file or web page. A path that holds a space goes between angle brackets
+inside the link. The reference
 sheet has a fixed name (see `../source-extraction-standard.md`, Where
 files live).
 
@@ -300,7 +302,7 @@ The reference documents are a deliverable of ingestion. The scraibe adversarial-
 
 - **Deliverable:** the reference documents this skill writes.
 - **Shape:** document — the rounds are capped and the human's approval is the gate.
-- **Criteria:** The No-Inference Principle and the Reference Document Structure sections of this skill.
+- **Criteria:** The No-Inference Principle and the Reference Document Structure sections of this skill; per-piece provenance (Extraction Guidance) and the Source Absence Notes; and for a character corpus, the source map, the asset inventory and that the sweep is complete (`../source-extraction-standard.md`).
 - **Scope:** named files — the reference documents written in this run.
 - **Reference inputs:** the source material that was ingested.
 - **Stakes default:** durable.

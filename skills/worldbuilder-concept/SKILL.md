@@ -17,7 +17,7 @@ Good concept notes give the engine exactly what it needs at the moment a topic a
 
 `note-format.md` is the governing document for the note structure, entry formats, required entries and section-scoped writing rules. Read it before writing any section.
 
-**Description field:** the world navigation summary — 1–2 sentences covering what this piece of world knowledge is and when it matters in scenes. Written last (`../../CONTEXT.md`, Properties); a description that does not say when the lore activates is incomplete.
+**Description field:** the world navigation summary. Its rule is in `note-format.md`, Note structure — Frontmatter.
 
 ---
 
@@ -30,7 +30,7 @@ The definer draws on this section and follows `../creative-step.md`, Interview. 
 **Design Notes.**
 1. What is this piece of world knowledge, and why does it warrant its own note?
 2. What does its existence make impossible, costly, or inevitable in any scene that touches it?
-3. At which layer does it sit (surface, mid, deep), and what would be lost one layer higher or lower?
+3. Does it sit at a layer (surface, mid, deep), and if so, what would be lost one layer higher or lower?
 
 **Lore.**
 4. What is true about it? If people believe something different from the truth, what do they believe?
@@ -49,7 +49,7 @@ The definer draws on this section and follows `../creative-step.md`, Interview. 
 
 Work through the sections in the order `note-format.md` gives. Write the narrative purpose in Design Notes before drafting Lore and Implications.
 
-Frontmatter and filename follow `../creative-step.md` (the example name here is `notes/The Old Fire.md`). `layer` is set and `aliases` is complete; other fields follow the concept entry in the plugin's type roster.
+Frontmatter and filename follow `../creative-step.md` (the example name here is `notes/The Old Fire.md`). `aliases` is complete and `layer` is set when the concept has one; other fields follow the concept entry in the plugin's type roster.
 
 Location notes have their own skill, `worldbuilder-location`. Event notes (festivals, seasonal observances, recurring world events) have theirs, `worldbuilder-event`.
 
@@ -62,7 +62,7 @@ World knowledge is a living collection, not a phase that opens and closes. Any s
 **During active development:** When any working session produces a fact or implication that belongs in the lorebook, propose the concept note as a spin-off, with the fact as the idea and the working session as its context — a sentence or two of Lore is enough to anchor the thought. Flesh it out in a concept item when you have more context.
 
 **At project completion:** Run a validation pass across all concept notes:
-- Verify every note has `layer`, `aliases`, and `description` filled in
+- Verify every note has `aliases` and `description` filled or waived (`layer` is optional)
 - Check for contradictions across layers — surface notes should not imply what deep notes are supposed to reveal
 - Cross-reference with completed character notes: any implied lore in those notes that has no concept note?
 - Check that each note's Implications section includes specific activation context
@@ -73,19 +73,20 @@ World knowledge is a living collection, not a phase that opens and closes. Any s
 
 ## Self-Check Before Marking Complete
 
-Mark the note `complete` when every item passes (`../creative-step.md`, Closure). The note is ready when it can constrain or shape any scene that touches the concept: a scene author reading it knows what is impossible, what costs something, and what is inevitable because this thing exists.
+A note that passes every item is ready for the critic and takes `complete` later (`../creative-step.md`, Closure). It is ready when it can constrain or shape any scene that touches the concept: a scene author reading it knows what is impossible, what costs something, and what is inevitable because this thing exists.
 
 **Frontmatter**
-- [ ] `layer` set and `aliases` complete (`note-format.md`, Alias writing), or waived in the Specification (waiver: `../creative-step.md`, Required entries and waivers); other fields per the concept entry in the plugin's type roster
+- [ ] `aliases` complete (`note-format.md`, Alias writing), or waived in the Specification (waiver: `../creative-step.md`, Required entries and waivers); `layer` set when the concept has one; other fields per the concept entry in the plugin's type roster
 
 **Description**
-- [ ] Written per `../../CONTEXT.md`, Properties, or waived in the Specification (waiver: `../creative-step.md`, Required entries and waivers); 1–2 sentences; covers what this knowledge is and when it matters
+- [ ] Written per `note-format.md`, Note structure — Frontmatter, or waived in the Specification (waiver: `../creative-step.md`, Required entries and waivers)
 
 **Design Notes**
-- [ ] Present with both subsections; narrative purpose and layer rationale stated (`note-format.md`, Design Notes)
+- [ ] Present with both subsections; narrative purpose stated, and a layer rationale for a concept with a `layer` (`note-format.md`, Design Notes)
 
 **Lore**
-- [ ] Content written at the correct layer tone; iceberg split present if the belief/truth gap is narratively live (`note-format.md`, Lore)
+- [ ] The Lore section is written (`note-format.md`, Lore)
+- [ ] For a concept with a `layer`, content written at that layer tone; iceberg split present if the belief/truth gap is narratively live (`note-format.md`, Lore)
 
 **Implications**
 - [ ] Behavioral and social consequences, not just restrictions; activation context stated (`note-format.md`, Implications)

@@ -7,7 +7,7 @@ description: Use when exporting a completed Wide-phase worldbuilding project to 
 
 ## Overview
 
-This skill is the only one in the worldbuilder workflow that knows ainime-games field names. Every skill before this phase writes platform-agnostic notes. This skill reads those notes and packages them into the ainime `world.json` format.
+This skill is the only one in the worldbuilder workflow that writes ainime-games field names into a world's files. Another instruction may name a field to explain what the export does with a section. Every skill before this phase writes platform-agnostic notes. This skill reads those notes and packages them into the ainime `world.json` format.
 
 Full JSON schema reference: `../../docs/target-system.md`.
 
@@ -19,10 +19,12 @@ The export standards (calendar defaults, what may sit on a calendar, colours, em
 
 This skill is the builder's instruction for the Export work item. Before running export, verify:
 - [ ] `project/foundation.md` tagged `complete` (all sections present)
-- [ ] Every character note in `notes/` is tagged `complete`
-- [ ] Concept notes in `notes/` written with `layer` set
-- [ ] `project/direction.md` and the story notes (arcs, key intentions) in `notes/` tagged `complete`
+- [ ] `project/direction.md` tagged `complete`
+- [ ] Every note in `notes/` of a type the Field Map names as a source (character, concept, event, location and story notes) is tagged `complete`
+- [ ] Once the opening arc note is `complete`, `project/direction.md` holds no sketch of the opening arc (`../worldbuilder-story/SKILL.md`, Opening arc sketch)
 - [ ] Every character has an Introduction entry in Story Seeds
+
+A `complete` tag counts only with a review behind it. Where the item that wrote or last changed a note holds no critic's report and no review of the note, the critic reads the note first, and the tag counts after the corrections.
 
 If any prerequisite is incomplete, return to the relevant Wide-phase skill rather than exporting a partial world.
 
@@ -74,7 +76,7 @@ Fields are marked **required** or **optional**. Required fields must be present 
 
 ## Updating an Existing Export
 
-Every Ainime project exports by one method. The project keeps `exports/ainime/world.json` under version control, with a `config.json` beside it, a `release.json` at the project root and the picture files the world file names. Each picture field of the world file is a path to a picture file inside the project; the world file holds no `asset://` reference, and the project keeps no manifest and no asset ids. `export-procedure.md` ("What the export keeps") lists the files. The `.sbworld` archive and the scratch folders of the extract and prune commands are git-ignored. The versioned `world.json` is the source of truth: every edit is made to it, and the archive is built from it and the picture files, never edited in place. The archive is what the ainime platform consumes.
+Every Ainime project exports by one method. The project keeps `exports/ainime/world.json` under version control, with a `config.json` beside it, a `release.json` at the project root and the picture files the world file names. Each picture field of the world file is a path to a picture file inside the project; the world file holds no `asset://` reference, and the project keeps no manifest and no asset ids. `export-procedure.md` ("What the export keeps") lists the files. The `.sbworld` archive and the scratch folders of the extract and prune commands are git-ignored. The archive is built from the versioned `world.json` and the picture files, never edited in place. The archive is what the ainime platform consumes. Where a correction is made first is set under Which copy counts, below.
 
 An exported world accumulates manual tweaks: expanded opening arcs, rewritten lore entries, adjusted character cards. A re-export must never overwrite those changes silently.
 
@@ -93,11 +95,36 @@ python "<worldbuilder>/scripts/export_diff.py" "<project-root>" --apply communit
 python "<worldbuilder>/scripts/export_diff.py" "<project-root>" --apply-all
 ```
 
-Fields the script does not cover (characters, lore entries, calendar events) are edited in `world.json` directly, never by regenerating the whole file.
+Fields the script does not cover (characters, lore entries, calendar events) are changed in `world.json` one field at a time, never by regenerating the whole file. Which copy counts, below, says when a note or sheet is corrected first.
 
 **Build the archive last.** After the checks in `export-procedure.md` pass, build with the release command, `python "<worldbuilder>/scripts/world_release.py" build --world "<project-root>" --content main --pictures packed --tag <tag>`, as `export-procedure.md` section 7 gives. The release command's `build` runs the audit gate, refuses to overwrite an existing archive and writes the archive under `exports/releases/<tag>/`, so a build always lands under a new tag. An edit that stops at `world.json` has changed nothing the platform will see until the archive is rebuilt.
 
 **World repositories.** A world kept as a world repository builds its releases per content version and picture mode with `scripts/world_release.py`, the same command the build above uses; `release-procedure.md` gives the steps. A world made from existing fan settings is built, checked and exported with the plugin's tools as `build-from-cards.md` describes.
+
+### Which copy counts
+
+- Content that states a fact of the world has its home in the note. Where `../source-extraction-standard.md`, One home for a fact, gives the fact its home in a reference sheet, the sheet is that home. A correction goes to the home first and is then carried to `world.json`.
+- Content that exists only for the platform has its home in `world.json` and is edited there. A world built from fan settings (`build-from-cards.md`, which says which input holds what) makes that edit in the build's inputs (`authored.json`, `events.json`, `config.json`, the locations file that `build-from-cards.md` names for the world's layout, or `storylines/<game>/<character id>.txt`), never in the built `world.json`, because the next build replaces it.
+
+| Source in the Field Map | Corrected at its home first | Edited in `world.json` |
+|---|---|---|
+| `project/foundation.md`: Setting Summary, Genre and Tone, Inspirations, Tonal Inspirations, Key Tropes and Themes, Community, World Introduction, era | All of it: these fields follow the foundation document | Nothing |
+| `project/foundation.md`: Opening Situation | The situation the player arrives into; once the opening arc note exists, who is involved and what happens in the arc follow that note (below) | An expansion written only for the platform |
+| `project/foundation.md`: art style, expression tier, music reference | The look, the tier and the music the document states | The prompt wording written from them |
+| `project/direction.md` and story arc notes | The story direction and what each life stage says happens | Keys and wording that only the platform needs |
+| intention story notes and event notes | What happens, when and to whom, weather and the calendar summary | Ids, `kind`, `justification`, `hiddenFromPlayer`, and prompt or blurb wording that adds no fact |
+| concept notes | The lore, the `keywords` a note states and the `layer` | Ids, derived keywords, `enabled` |
+| character notes, with the cast plan | What the card says of the character, and `type` from `project/plan.md` | `role` wording, `startingInfluence`, `color`, `availableFromDay`, picture paths and generation prompts |
+| location notes | What the place looks like | Location names, picture paths and final prompts |
+| builder-specified fields, and standard 13 in `standards.md` | Nothing: no note states them | All of it, except the daily directive (below) |
+
+`export_diff.py` derives fields from the foundation and direction documents, and each follows its document. An `inspirations` or `tonalInspirations` entry ships as plain text: a link ships as its title, without the address, because the player's world cannot open a project note. The script copies the line as it stands, so replace the link with its title in `world.json` after the field is applied. 3 of those fields can hold both kinds of content.
+
+- **The opening story arc (`initialStoryArc`).** The situation the player arrives into follows the foundation document's Opening Situation section. Once the opening arc note exists, who is involved and what happens in the arc follow that note. A manual expansion written only for the platform stays in the world file. Once the field holds an expansion, correct a fact at its home first (the foundation document or the arc note), then in the affected passage of the world file. Do not apply the field whole from the document, because that overwrites the expansion.
+- **The daily directive (`dailyPlannerDirective`).** It follows the foundation document when that document has a Daily Directive section. When it has none, the directive is platform-only content and is edited in the world file. Where the field holds the document's text and an addition made only for the platform, the rule for the opening story arc applies: correct the document first, then the affected passage of the world file, and do not apply the field whole.
+- **The story direction (`arcManagerGuidance`).** It follows `project/direction.md`, and at export it also carries the intentions with no concrete trigger day (Story Direction and Triggers), and the home of each is its intention story note. Correct the direction text in the document and a carried intention in its note, then the affected passage of the world file. While the field holds a carried intention, do not apply it whole.
+
+While any of these 3 fields holds such an expansion, addition or carried intention, do not run `--apply-all`: it writes every differing field that it would not clear, these among them. Name the other fields with `--apply`.
 
 ---
 
@@ -244,7 +271,7 @@ fall back to the derivation rules below.
 - `surface` — active from day 1
 - `mid` — active from half a season in (compute the day from the world's season length)
 - `deep` — active from two seasons in (compute the day from the world's season length)
-Adjust thresholds based on world pacing if these defaults don't fit.
+Adjust thresholds based on world pacing if these defaults don't fit. A concept with no `layer` gets no `availableFromDay`, so the game may use the entry from the first day. Name each such concept in the export report, so that a forgotten secret is seen before release.
 
 **Enabled** — All entries default to `true`. Set `false` only for entries that should exist in the export but never activate.
 
@@ -469,8 +496,8 @@ The exported world file is a deliverable of the Export item. The scraibe adversa
 
 - **Deliverable:** the exported `.sbworld` file, built from the versioned `world.json`.
 - **Shape:** document — the rounds are capped and the human's approval is the gate.
-- **Criteria:** the pre-flight check and the can-this-ever-fire detection in `export-procedure.md`.
+- **Criteria:** the pre-flight check, the can-this-ever-fire detection, the derived-output check and the two-part audit in `export-procedure.md`.
 - **Scope:** named file — the exported `.sbworld`, reviewed through the versioned `world.json` it was built from.
-- **Reference inputs:** the Wide-phase notes the export was built from; `../../docs/target-system.md`.
+- **Reference inputs:** the Wide-phase notes the export was built from; the reference sheets; the audit settings (`config.json`), the current audit reports and `audit/dispositions.json` (`export-procedure.md`, sections 6 and 6a); the Export item's record (recorded omissions, waivers and justifications) and the export report; `../../docs/target-system.md`.
 - **Stakes default:** durable.
 - **Overrides:** none.

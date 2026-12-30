@@ -3,8 +3,9 @@
 
 Reads the project's source documents (foundation.md, direction.md), generates
 candidate field values, and diffs them against the project's versioned
-exports/ainime/world.json.  That file is the source of truth; the .sbworld
-archive is built from it (with the release command's `build`, world_release.py) and is never edited here.
+exports/ainime/world.json.  That is the versioned file the archive is built from
+(with the release command's `build`, world_release.py); the .sbworld archive is never edited here.
+Which copy a correction goes to first is stated in the export skill, "Which copy counts".
 This script writes world.json only and never reads or writes an archive.
 
 Changes are never applied silently -- the diff is shown first, and only
