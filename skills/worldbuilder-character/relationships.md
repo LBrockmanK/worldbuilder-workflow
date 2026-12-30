@@ -16,7 +16,7 @@ A relationship defined by emotional tone gives the LLM nothing actionable. A rel
 
 **No relationship requires a complement.** A character who sees someone as an Authority does not oblige a Charge on that person's side. The complement may even be true and still not belong: a teacher who shaped a student profoundly may see one student among many, formative to no particular degree. The story pressure runs from the student's end, and that is enough to write. What the card fixes is the starting state — the other character may grow into the relationship later, and that is a story event rather than a card entry.
 
-**Perspective-focus and cross-character capture apply simultaneously.** "Write only what this character experiences" governs the relationship entry — it keeps the voice consistent and prevents the LLM from acting on unverifiable claims about another character's interior. It does not mean that insights about the other character are discarded. When writing a relationship entry reveals something true about the other person — a behavioral pattern, a motivation, a likely reaction — that insight goes into that character's cast plan entry as a Blueprint note in the cast plan in `project/plan.md`. The two rules do not conflict: the relationship entry stays perspective-focused, and the insight finds a home where it can be acted on later.
+**Perspective-focus and cross-character capture apply simultaneously.** "Write only what this character experiences" governs the relationship entry — it keeps the voice consistent and prevents the LLM from acting on unverifiable claims about another character's interior. It does not mean that insights about the other character are discarded. When writing a relationship entry reveals something true about the other person — a behavioral pattern, a motivation, a likely reaction — that insight is displaced content: return it with your step's results (Displaced content, below). The two rules do not conflict: the relationship entry stays perspective-focused, and the insight finds a home where it can be acted on later.
 
 ---
 
@@ -62,9 +62,11 @@ Counts are per-character. A relationship in A's list does not require a matching
 
 ## Archetype Distribution
 
-**Variety is a property of the relationships, not of the labels.** A character whose relationships are all Community Thread, Kin, and Confidant will produce narrow, repetitive LLM output however well each label fits. The fix is never to relabel. An archetype that does not describe the relationship makes the entry wrong, and the behavior generated from it wrong with it. A narrow spread means the relationships themselves are too alike: go back and change what one of them is — who the person is to this character, and what the character wants from them. Label each relationship as what it actually is, and read a monotonous distribution as the symptom that sends you back to the relationship.
+**Variety is a property of the relationships, not of the labels.** A character whose relationships are all Community Thread, Kin, and Confidant will produce narrow, repetitive LLM output however well each label fits. The fix is never to relabel. An archetype that does not describe the relationship makes the entry wrong, and the behavior generated from it wrong with it. A narrow spread means the relationships themselves are too alike. The writer keeps each relationship as it is and returns the lack of variety to the human as a question, with a proposed change. Label each relationship as what it actually is.
 
-**The ideal is no repeats.** No archetype should appear twice across a character's full relationship list, counting every tag on every entry. With 12 archetypes and 8 named relationships for a major character, one tag per entry leaves room to spare. Two tags on every entry does not: 16 tags against a pool that Community Thread's single-use cap already narrows will force repeats. Give an entry a second archetype only where the second one earns its place. Treat every repeat as a signal to reconsider the relationship before accepting it: is the framing too loose, or is this relationship doing the same work as another one in the set? Where a repeat survives that check, no archetype may appear more than twice.
+**The ideal is no repeats.** No archetype should appear twice across a character's full relationship list, counting every tag on every entry. With 12 archetypes and 8 named relationships for a major character, one tag per entry leaves room to spare. Two tags on every entry does not: 16 tags against a pool that Community Thread's single-use cap already narrows will force repeats. Give an entry a second archetype only where the second one earns its place. Treat every repeat as a signal to check the framing: is it too loose, or is this relationship doing the same work as another one in the set?
+
+**Limits.** No archetype more than twice for one character, and Community Thread once. A count over a limit flags the likeness for the human's decision: return it as a question with a proposed change. It does not fail the card, and neither the writer nor the session repairs it without that decision. A likeness the human keeps is recorded in the item with the answer and passes the check from then on.
 
 **Community Thread is a last resort.** It is the lowest-generativity archetype and the easiest one to over-apply because it fits almost any low-intensity relationship. Use it only for relationships where no higher-generativity archetype is even partially applicable. If you find yourself reaching for Community Thread more than once on a single character, stop — the relationship likely has a more specific texture worth naming.
 
@@ -84,7 +86,7 @@ Each entry states the behavioral dynamic of one relationship in 1-3 sentences. O
 
 **Not a scene narration.** Do not recount specific exchanges, quote dialogue, or narrate what happened in a particular conversation. The entry describes repeatable behavioral patterns, not events. Specific interactions are evidence for the writer; they do not appear in the output. The LLM needs to know what the character does whenever this person appears, not what happened one time.
 
-**Not a neutral description.** A relationship entry is not an objective account of what two people do together. It is one character's experience of the other. This character's interpretations of what they observe are legitimate content. "She reads his visits as excuses to check on her" is perspective. "He visits with invented ailments" is neutral narration that belongs on his card, not hers.
+**Not a neutral description.** A relationship entry is not an objective account of what two people do together. It is one character's experience of the other. This character's feelings about the other person and interpretations of what they observe are legitimate content, under the condition in `../writing-style.md`, Style Model. "She takes his visits as excuses to check on her" is perspective. "He visits with invented ailments" is neutral narration that belongs on his card, not hers.
 
 **The swap test:** if you can swap the two names and use the entry on the other character's card, the perspective is too neutral. Rewrite it.
 
@@ -127,7 +129,7 @@ Bullet list. One entry per relationship. Bold `**Name:**` prefix inline on the b
 
 After drafting each entry, run three checks:
 
-**1. Internal-state check:** Does any sentence describe what the other character thinks, feels, or concludes internally? If yes, that content does not belong here. Log it as a Blueprint note for the other character's card.
+**1. Internal-state check:** Does any sentence describe what the other character thinks, feels, or concludes internally? If yes, that content does not belong here. Treat it as displaced content (below).
 
 **2. Swap check:** Could you swap the two names and use this entry on the other character's card? If yes, it has no perspective. Rewrite it.
 
@@ -140,7 +142,9 @@ Each entry describes only what *this* character experiences. The other character
 - is motivated by something internally (unless they've stated it aloud)
 - feels something toward this character that hasn't been expressed behaviorally
 
-**Displaced content** — anything you remove — should be logged as a Blueprint note in the other character's entry in the cast plan in `project/plan.md`, not simply deleted.
+### Displaced content
+
+Anything you remove is not simply deleted. Return it with your step's results as a Blueprint note that names the other character. A worker writes nothing outside its own notes. The session that dispatched the workers writes the returned items into that character's entry of the cast plan once, after all workers of the batch have returned. A person with no entry in the cast plan gets none made: the session keeps the note in the item's record and lists it for the human.
 
 ---
 
@@ -150,10 +154,10 @@ Before marking the relationships section complete:
 
 1. **Behavioral coverage check:** "If this character appeared in a scene with any named cast member, does the card give the LLM a specific behavioral instruction for that interaction?"
 
-2. **Archetype distribution scan:** Count how many times each archetype appears across the full relationship list, reading from the working annotations on each entry. The ideal is no repeats: flag every repeat and reconsider the relationship behind it, not the annotation on it. No archetype may appear more than twice — fix any that does. Flag any Community Thread entry beyond the first — these are the lowest-value entries and should be replaced with something more specific when possible.
+2. **Archetype distribution scan:** Count how many times each archetype appears across the full relationship list, reading from the working annotations on each entry. The ideal is no repeats: flag every repeat and check the relationship behind it, not the annotation on it. A count over a limit (Archetype Distribution, Limits) goes to the human as a question with a proposed change.
 
 3. **Cast web check:** At least 2 relationships should be with other named cast members (not offscreen figures), keeping the cast's social web interconnected.
 
-4. **Archetype fit check:** Read each entry's archetype annotation against the relationship it tags: does that archetype's behavioral signature describe what this relationship actually does? An annotation that does not fit is a defect however well it serves the distribution — fix it by changing the archetype to the one that fits, or by changing the relationship so the archetype is earned. Where a relationship the Q&A established has no entry carrying it, that is a gap worth flagging. This check imposes no list of its own: the session decides what should be present.
+4. **Archetype fit check:** Read each entry's archetype annotation against the relationship it tags: does that archetype's behavioral signature describe what this relationship actually does? An annotation that does not fit is a defect however well it serves the distribution — fix it by changing the archetype to the one that fits. A change to the relationship itself is the human's decision: propose it. Where a relationship the Q&A established has no entry carrying it, that is a gap worth flagging. This check imposes no list of its own: the session decides what should be present.
 
 > **Community Thread is a last resort**, not a gap-filler. It provides the least behavioral specificity of any archetype. Prefer any other archetype — including Friction, Obligation, or even a weak Unease — over defaulting to Community Thread.

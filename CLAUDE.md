@@ -2,7 +2,9 @@
 
 Craft skills and type roster for building player world visions for the
 ainime-games.com world builder platform. Runs on the scraibe base plugin
-(hard dependency): scraibe owns file management.
+(hard dependency): scraibe owns file management — frontmatter enforcement,
+status lifecycle, inbox, triage, audit. Skills in this plugin write notes
+directly, with the frontmatter the roster defines.
 
 ## Working in this repo
 

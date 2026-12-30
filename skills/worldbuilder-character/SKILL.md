@@ -32,7 +32,9 @@ Process:
 2. Form your understanding of the character from the raw evidence.
 3. Work through the questions section by section, translating your answers into entries.
 4. For Relationships specifically: write entries as 1-3 sentence behavioral specifications per `relationships.md`.
-5. Complete the Completion Checklist and hand on to the critic.
+5. Run the verification pass, then hand on to the critic.
+
+Isolation binds the drafting of entries. After the entries are drafted, a verification pass reads the whole card for the Completion Checklist and the evidence readback, and does not rewrite the Core sections.
 
 ---
 
@@ -66,7 +68,7 @@ Before the character questions, determine which addon blocks to include. Record 
 
 **Relationships:** Ask whether the character is part of a cast. If yes, include the Relationships block.
 
-**Intimate Dynamics:** Check the project-plan flag. If the flag is set, include the block. If absent, do not raise it or ask about it.
+**Intimate Dynamics:** Include the block only when the human asks for it for this character, and record the request in the item's Specification. Never raise it or ask about it.
 
 **Voice / Dialogue:** Recommend when the character will be exported to platforms that support example dialogue or when voice distinctiveness matters for the project. The human decides.
 
@@ -161,7 +163,7 @@ Frontmatter and filename follow `../creative-step.md` (the example name here is 
 
 Story possibilities for this character live in separate story notes, not in the character note. When you have enough clarity on a character's arc, propose a story note with intention scope as a spin-off (see `../creative-step.md`). See `worldbuilder-story` for story note structure. What a Story Seed is, and where it stops and a story note starts: `card-format.md`, Story Seeds.
 
-The introduction note is also a story note (introduction scope). Propose it as a spin-off when you have enough character clarity to know where and how the player first meets this character.
+The introduction note is also a story note (introduction scope). It is optional, and the Introduction entry decides the first meeting (`card-format.md`, Story Seeds). Propose it as a spin-off when you have enough character clarity to know where and how the player first meets this character.
 
 ---
 
@@ -173,13 +175,14 @@ After completing a household group or batch of characters, run the cross-card pa
 
 ## Completion Checklist
 
-Mark the note `complete` when every item below passes (`../creative-step.md`, Closure).
+A note that passes every item below is ready for the critic. It takes `complete` later (`../creative-step.md`, Closure).
 
 - [ ] All required doctrine entries present or waived (`../creative-step.md`, Required entries and waivers)
 - [ ] Each Core section (Background, Body, Soul) has at least one entry. Target ranges in `card-format.md` are guidance, not gates
 - [ ] Reference documents from a prior ingestion run read when working from source material
 - [ ] When working from source material: the coverage ledger, the evidence readback and the checker run are done as `../source-extraction-standard.md` sets out in The coverage ledger, The evidence readback and The checker
-- [ ] Story Seeds section present with entries (every character; target range in `card-format.md`)
+- [ ] Story Seeds section present with its Introduction entry, both unless `introduction` is waived; the waiver does not reach the export (`card-format.md`, Story Seeds; target range there)
+- [ ] Every invented seed marked and listed in the step's return; the answer comes before `complete` (`card-format.md`, Story Seeds)
 - [ ] Other selected addon blocks completed (Relationships, Intimate Dynamics, Voice / Dialogue as determined in the Specification)
 - [ ] Entries follow section-appropriate writing rules per `card-format.md`, including the rules it takes from `../writing-style.md`
 - [ ] Design Notes present with both subsections (`../creative-step.md`, Design Notes)

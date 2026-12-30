@@ -53,8 +53,7 @@
     "concept": {
       "fields": {
         "layer": {
-          "type": "text",
-          "required": true
+          "type": "text"
         },
         "trigger-context": {
           "type": "text"

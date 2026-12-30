@@ -13,7 +13,7 @@ This skill serves two related purposes:
 
 **The direction document (Foundation phase):** `project/direction.md` is the world's standing creative brief and the story engine's primary guard rail. It is a project document, written by the Foundation item's builder using this skill's section templates as guidance. It is outside the creative step and is not governed by `../creative-step.md`. See the Ongoing Story Direction section below for its complete structure.
 
-**Arc, intention, and introduction notes (Wide phase):** Once the direction document exists, this skill creates the story notes that extend it. Story notes link to their parent via the `up` field. Read the direction document before writing an arc note.
+**Arc, intention, and introduction notes (Wide phase):** Once the direction document is tagged `complete`, this skill creates the story notes that extend it. That the file exists is not enough, because setup creates it empty. Story notes link to their parent via the `up` field. Read the direction document before writing an arc note.
 
 Story note types:
 
@@ -21,7 +21,7 @@ Story note types:
 
 **Intention** (scope: intention) — A specific story possibility within an arc. Not a scripted outcome: a soft target the world is set up to enable.
 
-**Introduction** (scope: introduction) — First-contact scene for a specific character. Created during or after character note work, not during the story notes phase.
+**Introduction** (scope: introduction) — First-contact scene for a specific character, an optional working-out of the Introduction entry in the character note (`note-format.md`, Frontmatter). Created during or after character note work, not during the story notes phase.
 
 `note-format.md` is the governing document for the note structure, scope values, the `up` field, the description, section contents, required entries and section-scoped writing rules. Read it before writing any section.
 
@@ -70,7 +70,7 @@ Frontmatter and filename follow `../creative-step.md` (the example name here is 
 
 ## Self-Check Before Marking Complete (arc, intention, introduction notes)
 
-Mark the note `complete` when every item passes (`../creative-step.md`, Closure).
+A note that passes every item is ready for the critic and takes `complete` later (`../creative-step.md`, Closure).
 
 **Frontmatter**
 - [ ] `scope` and `up` set; description written last (`note-format.md`, Frontmatter)
@@ -80,13 +80,13 @@ Mark the note `complete` when every item passes (`../creative-step.md`, Closure)
 - [ ] Not padded
 
 **Situation**
-- [ ] State of affairs before player involvement stated; preconditions named (`note-format.md`, Situation)
+- [ ] State of affairs before player involvement stated; preconditions named for arc and intention notes only; for an introduction note, each of its elements present and agreement with the character's Introduction entry (`note-format.md`, Situation; Note structure — Frontmatter)
 
 **Story Possibilities**
 - [ ] Every required entry present or waived (`note-format.md`, Required entries)
 - [ ] All entries phrased as possibility (`note-format.md`, Story Possibilities)
 
-**Hand on.** When every item passes, hand the note on as `../creative-step.md`, Hand on, says.
+**Hand on.** When every item passes, hand the note on as `../creative-step.md`, Hand on, says. Completing the opening arc note also changes `project/direction.md` (Opening arc sketch, below).
 
 ---
 
@@ -126,11 +126,19 @@ Adapt the bracketed terms to the setting. If the setting has no supernatural ele
 
 After the first full year, if characters with strong chemistry have not moved toward formal romantic or close-friendship commitment, the engine should let that natural pull become more visible. Do not force outcomes — let the existing dynamic mature without manufactured escalation.
 
+### Quiet scenes
+
+Always include this section. Say that quiet scenes are valid and desirable: a scene does not need to be emotionally meaningful.
+
+### Opening arc sketch
+
+The direction document holds a broad sketch of the opening arc until the opening arc note is complete. Both take the situation the player arrives into from the foundation document's Opening Situation, and once the arc note exists, who is involved and what happens in the arc follow it (`../worldbuilder-ainime-export/SKILL.md`, Which copy counts). The completion action that completes that note removes the sketch from `project/direction.md` and lists the removal among its changes. That action is the revision step of the entity item, or, for a note written in bulk, the corrections after that item's review of the note (`../creative-step.md`, Closure). Removing the sketch does not take the `complete` tag off `project/direction.md`: the arc note that replaces the sketch has been reviewed, and the rest of the document is unchanged.
+
 ---
 
 ## Common Failure Modes
 
-**Scenes feel samey.** The direction document should explicitly say quiet scenes are valid and desirable — not every scene needs to be emotionally meaningful. If this isn't said, the engine treats every scene as an opportunity for significance.
+**Scenes feel samey.** The direction document lacks the Quiet scenes section above. Without it, the engine treats every scene as an opportunity for significance.
 
 **Dark content feels gratuitous.** "Handle with care and weight, not for shock value" combined with "the player is a witness, not a savior" addresses the most common failures.
 

@@ -203,7 +203,7 @@ and lore data already covers.
 | `mes_example` | Derived | Character note Influence Thresholds (reformatted as example dialogue) |
 | `system_prompt` | Derived | `project/direction.md` (requires target-specific transformation, not verbatim) |
 | `post_history_instructions` | Constructed | No current note source |
-| `alternate_greetings[]` | Derived | Character note Story Beats scenario prose, adapted to greeting format; trigger conditions degraded to narrative framing when not mechanically enforceable |
+| `alternate_greetings[]` | Derived | Character note Story Seeds scenario prose, adapted to greeting format; trigger conditions degraded to narrative framing when not mechanically enforceable |
 | `creator_notes` | Constructed | Export-time metadata |
 | `creator` | Constructed | Export-time metadata |
 | `character_version` | Constructed | Export-time metadata |

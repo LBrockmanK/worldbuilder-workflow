@@ -18,6 +18,10 @@ A location note holds all its content in one note. There are no sub-files. Work 
 
 `../creative-step.md`, Design Notes, defines the record. For a location, Builder Context holds the narrative function (what the location uniquely contributes), the intended scene types (what kinds of scenes can only happen here), inspirations (real or fictional) with what is drawn from each, design decisions and open questions. Narrative purpose and creative intent go here and nowhere in the body sections.
 
+### Frontmatter
+
+**Description.** 1–2 sentences on what this place is, what makes it distinctive and what role it plays in the setting's social and narrative life. It is not a physical description, which goes in Form & History, and it holds no design rationale and no export recommendation. Written last (`../../CONTEXT.md`, Properties).
+
 ---
 
 ## Form & History
@@ -98,6 +102,9 @@ Rules the critic enforces, organized by scope. Each check names the rule and its
 - Temporal scope (`skills/worldbuilder-review/SKILL.md`, Phase 2). Every section is checked: a location's crisis circumstance is present-state description.
 - Slop-phrase scan (`docs/slop-phrases.md`). Violation: any listed phrase present.
 - Writing doctrine compliance (`skills/writing-style.md`). Violation: any failure mode listed there.
+
+**Frontmatter:**
+- Description (this document, Note structure — Frontmatter). Violation: more than 2 sentences, a physical description in place of what makes the place distinctive, design rationale or an export recommendation.
 
 **Form & History:**
 - Physical Form entry format (this document, Form & History — Physical Form). Violation: more than 3 sentences, no concrete detail, or a floor plan.

@@ -11,11 +11,11 @@ description: Use when creating or deepening a location note for an AI-powered na
 
 A location for an LLM-powered narrative game is not a description — it is a behavioral specification. The engine handles generic scene-setting; the location note supplies the specific: who comes here and why, what the place does to the people in it, how it reads differently at different moments. A location that only answers "what does it look like?" is a backdrop. One that answers "what happens here, and how does this place push back on a scene?" is an actor. The sections that carry this specification are Form & History (physical reality and what the place carries) and Presence (who comes here and how the place behaves across different circumstances).
 
-The location note is the comprehensive Wide-phase single source of truth for a named place. It covers everything true about the location that shapes how the engine writes scenes set there. Export skills derive their output from this note.
+The location note is the comprehensive Wide-phase single source of truth for a named place. It covers everything true about the location that shapes how the engine writes scenes set there. The export reads a location note for its picture prompts. Its other text is not exported yet.
 
 `note-format.md` is the governing document for the note structure, entry formats, required entries and section-scoped writing rules. Read it before writing any section.
 
-**Description field:** the world navigation summary — what this place is, what makes it distinctive, and what role it plays in the setting's social and narrative life; not a physical description, which goes in Form & History. 1–2 sentences, written last (`../../CONTEXT.md`, Properties).
+**Description field:** the world navigation summary. Its rule is in `note-format.md`, Note structure — Frontmatter.
 
 ---
 
@@ -53,14 +53,13 @@ Frontmatter and filename follow `../creative-step.md` (the example name here is 
 
 ## Self-Check Before Marking Complete
 
-Mark the note `complete` when every item passes (`../creative-step.md`, Closure).
+A note that passes every item is ready for the critic and takes `complete` later (`../creative-step.md`, Closure).
 
 **Frontmatter**
 - [ ] Fields match the type's entry in the plugin's type roster; `region` and `primary-characters` link to their notes
 
 **Description**
-- [ ] Written per `../../CONTEXT.md`, Properties; 1–2 sentences; says what makes the location distinctive, not its physical form
-- [ ] No design rationale, no export recommendations
+- [ ] Written per `note-format.md`, Note structure — Frontmatter
 
 **Design Notes**
 - [ ] Present with both subsections; narrative function and intended scene types named (`note-format.md`, Design Notes)
