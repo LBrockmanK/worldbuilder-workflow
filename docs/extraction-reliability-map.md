@@ -18,8 +18,9 @@ in the Anima vault's worldbuilder-workflow domain.
 
 - Every field the export workflow writes appears exactly once.
 - Compound fields (storyTriggers[], loreEntries[], characters[],
-  calendarConfig.weatherPools, artStyle.*, spriteSets[], moods[]) are
-  classified at leaf-field granularity — each child gets its own row.
+  calendarConfig.weatherPools, artStyle.*, spriteSets[], moods[],
+  yearContexts) are classified at leaf-field granularity — each child
+  gets its own row.
 - Categories are mutually exclusive. When a field has a primary path
   and a fallback (e.g., keywords: explicit field or derived from
   body), classify by the primary path and note the fallback in the
@@ -87,7 +88,17 @@ in the Anima vault's worldbuilder-workflow domain.
 | `calendarConfig.minPromptsBeforeTransition` | Constructed | builder-specified |
 | `calendarConfig.usualMaxPrompts` | Constructed | builder-specified |
 | `dailyPlannerDirective` | Constructed | builder-specified (top level of the world file) |
-| `yearContexts` | Derived | `project/direction.md` and story arc notes |
+| `yearContexts.<year>.name` | Derived | `project/direction.md` and story arc notes |
+| `yearContexts.<year>.transition_warning_days` | Derived | `project/direction.md` and story arc notes |
+| `yearContexts.<year>.world_context` | Derived | `project/direction.md` and story arc notes |
+| `yearContexts.<year>.player_context` | Derived | `project/direction.md` and story arc notes |
+| `yearContexts.<year>.schedule_context` | Derived | `project/direction.md` and story arc notes |
+| `yearContexts.<year>.npc_concerns` | Derived | `project/direction.md` and story arc notes |
+| `yearContexts.<year>.world_pressures` | Derived | `project/direction.md` and story arc notes |
+| `yearContexts.<year>.sprite_set_guidance` | Derived | `project/direction.md` and story arc notes |
+| `yearContexts.<year>.transition_context` | Derived | `project/direction.md` and story arc notes |
+| `yearContexts.<year>.arc_resolution_guidance` | Derived | `project/direction.md` and story arc notes |
+| `yearContexts.<year>.next_year_preview` | Derived | `project/direction.md` and story arc notes |
 
 ## Lore fields
 

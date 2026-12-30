@@ -8,6 +8,7 @@ text and expects the check to fail. Expected values are constants here.
 import json
 import os
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -152,6 +153,10 @@ REQUIRED = (
 
 SPRITE_SET_APPEARANCE = (CHARACTERS, 'Every sprite set has its own `appearance`')
 
+# The list of calendar events is required in two cases, and each has its own pre-flight line below.
+TRIGGER_CONDITION = ('a world with festival or observance events, or with a story intention on a concrete day that '
+                     "standard 2 does not keep in a character's Future Storylines")
+
 # (name in the field table, condition in its cell, subsection of section 1, words the demanding line holds)
 CONDITIONAL = [
     (key, 'new world; full-body world', CHARACTERS,
@@ -162,8 +167,9 @@ CONDITIONAL = [
      '`eraReminder` is populated, or blank on purpose for a world with no technology restriction'),
     ('dailyPlannerDirective', 'a world with standing daily-structure rules', STRUCTURAL,
      '`dailyPlannerDirective` is set if the world has standing daily-structure rules'),
-    ('storyTriggers[]', 'a world with festival or observance events', STORY,
-     'All festival and observance events have `storyTriggers` entries'),
+    ('storyTriggers[]', TRIGGER_CONDITION, STORY, 'All festival and observance events have `storyTriggers` entries'),
+    ('storyTriggers[]', TRIGGER_CONDITION, STORY,
+     'Story intention notes with concrete triggers have `storyTriggers` entries, or stay in the'),
     ('artStyle.sprite.clothingRules[]', 'a world with world-wide costume rules', ART,
      '`artStyle.sprite.clothingRules`, when the world has world-wide costume rules, is a string array'),
 ]
@@ -334,6 +340,15 @@ class OldConflictsInACopyFail(unittest.TestCase):
         old = changed(sprites, '**`appearance`** (required', '**`appearance`** (optional')
         self.assert_fails(check_labels, changed(skill, sprites, old))
         self.assert_fails(check_labels, changed(skill, '**`genre`** (required)', '**`genre`** (optional)'))
+
+    def test_the_calendar_events_row_names_both_cases_that_demand_it(self):
+        skill, procedure = skill_text(), procedure_text()
+        for dropped in (', or with a story intention on a concrete day that standard 2 does not keep in a '
+                        "character's Future Storylines", 'festival or observance events, or with '):
+            self.assert_fails(check_required_fields, changed(skill, dropped, ''), procedure)
+        for words in ('All festival and observance events have', 'Story intention notes with concrete triggers'):
+            line = demanding_line(procedure, STORY, [words])
+            self.assert_fails(check_required_fields, skill, changed(procedure, line + '\n', ''))
 
     def test_the_written_omission_and_the_location_demand_put_back(self):
         procedure = procedure_text()
@@ -881,10 +896,19 @@ def under(parent, *leaves):
 
 ART_TEXT = ('style_prefix', 'style_suffix', 'negative_prompt', 'style_reference')
 
+# The fields of one year of `yearContexts`, held against the entry shape in life-stages-and-prompts.md.
+YEAR_FIELDS = ('name', 'transition_warning_days', 'world_context', 'player_context', 'schedule_context',
+               'npc_concerns', 'world_pressures', 'sprite_set_guidance', 'transition_context',
+               'arc_resolution_guidance', 'next_year_preview')
+
+
+def life_stages_text():
+    return read(*EXPORT, 'life-stages-and-prompts.md')
+
 # Every name in the key cells of the skill's two field tables, with the leaf paths the map must hold for it.
 SKILL_LEAVES = dict(
     same('worldName', 'settingSummary', 'genre', 'communityDescription', 'introText', 'initialStoryArc',
-         'authorCredit', 'arcManagerGuidance', 'eventCalendarSummary', 'dailyPlannerDirective', 'yearContexts',
+         'authorCredit', 'arcManagerGuidance', 'eventCalendarSummary', 'dailyPlannerDirective',
          'calendarConfig.eraReminder', 'calendarConfig.startingYear', 'calendarConfig.baseYear',
          'calendarConfig.dailyInfluenceCapGain', 'calendarConfig.dailyInfluenceCapLoss',
          'calendarConfig.influenceMagnitudeTiers', 'calendarConfig.earliestClosePrompts',
@@ -900,6 +924,7 @@ SKILL_LEAVES = dict(
                                 'recurring', 'recurrenceIntervalDays', 'playerBlurb', 'hiddenFromPlayer', 'kind',
                                 'justification'),
        'hiddenFromPlayer': [],
+       'yearContexts': under('yearContexts.<year>', *YEAR_FIELDS),
        'loreEntries[]': under('loreEntries[]', 'id', 'keywords[]', 'content', 'enabled', 'availableFromDay'),
        'characters[]': [],
        'spriteSets[]': under('characters[].spriteSets[]', 'name', 'description', 'expressions.*', 'appearance',
@@ -988,6 +1013,21 @@ def check_map_coverage(skill, text):
             assert field != key, field
             # The stage keys that standard 13 sets have rows; the row "other `stage` keys" speaks for the rest.
             assert key == 'stage' or not field.startswith(key + '.'), field
+
+
+def check_year_rows(life, text):
+    """Each field of the entry shape has its own row, and the rules name the year contexts as compound."""
+    shape = re.findall(r'^```json\n(.*?)^```', section(life, '## Life Stages (`yearContexts`, optional)'),
+                       re.M | re.S)
+    assert len(shape) == 1, 'expected one entry shape, found %d' % len(shape)
+    fields = list(json.loads(shape[0]))
+    assert sorted(fields) == sorted(YEAR_FIELDS), sorted(set(fields) ^ set(YEAR_FIELDS))
+    for field in fields:
+        r = map_row(text, 'yearContexts.<year>.' + field)
+        assert r['category'] == 'Derived', r['line']
+        assert '`project/direction.md`' in r['source'] and 'arc notes' in r['source'], r['line']
+    rules = flat(section(text, '## Classification rules'))
+    assert 'yearContexts' in rules.split('are classified at leaf-field granularity')[0]
 
 
 def check_mood_leaves(skill, reference, text):
@@ -1112,9 +1152,10 @@ class ReliabilityMap(unittest.TestCase):
     def test_the_author_and_card_id_rows_are_what_the_card_builder_writes(self):
         cfg = {'author': 'synthetic-author', 'games': {'g': {'worldName': 'W', 'main': []}},
                'cards': {'Ann.png': {'as': 'character', 'id': 'ann', 'name': 'Ann', 'role': 'r', 'color': '#336699'}}}
-        nowhere = Path('nonexistent-world')
-        draft, _ = build_world.build(nowhere, 'g', cfg, {'Ann.png': {'name': 'Ann', 'description': 'd'}}, [], [])
-        packaged = world_release.select(nowhere, draft, {}, None, None)
+        with tempfile.TemporaryDirectory() as folder:  # an empty world folder of the test's own
+            world = Path(folder)
+            draft, _ = build_world.build(world, 'g', cfg, {'Ann.png': {'name': 'Ann', 'description': 'd'}}, [], [])
+            packaged = world_release.select(world, draft, {}, None, None)
         self.assertEqual((draft['author'], packaged['author']), ('synthetic-author', 'synthetic-author'))
         self.assertEqual(draft['characters'][0]['cardId'], 'ann')
         self.assertNotIn('cardId', packaged['characters'][0])
@@ -1154,6 +1195,17 @@ class ReliabilityMap(unittest.TestCase):
                 check_map_coverage(skill_text(), copy)  # the row is still there: only its source is wrong
                 with self.subTest(leaf + ': ' + name):
                     self.assert_fails(check_stage_sources, copy)
+
+    def test_each_field_of_a_year_has_its_own_row(self):
+        life, text = life_stages_text(), map_text()
+        check_year_rows(life, text)
+        longer = changed(life, '"next_year_preview": "..."', '"next_year_preview": "...",\n  "festival_notes": "..."')
+        self.assert_fails(check_year_rows, longer, text)
+        line = map_row(text, 'yearContexts.<year>.world_context')['line']
+        for copy in (changed(text, line + '\n', ''),
+                     changed(text, line, '| `yearContexts` | Derived | `project/direction.md` and story arc notes |\n'
+                                         + line)):
+            self.assert_fails(check_map_coverage, skill_text(), copy)
 
     def test_each_mood_leaf_has_its_category_and_source(self):
         check_mood_leaves(skill_text(), reference_text(), map_text())

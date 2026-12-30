@@ -60,7 +60,7 @@ Each field is marked **req** (required) or **opt** (optional), and a conditional
 | standard 13 in `standards.md` (new worlds) | `stage.mode`, `stage.spriteFraming`, `stage.spriteShape` | **req** (new world; full-body world) |
 | the world's `config.json`, `"stage": {"floor": N}`, which the card builder writes (`build-from-cards.md`); a world with no such block gets no generated floor keys, and a permitted `authored.json` stage is kept as written | `stage.floorOffset`, `stage.phone.floorOffset` | opt |
 | `project/direction.md` | `arcManagerGuidance` | **req** |
-| intention story notes + event notes in `notes/` | `storyTriggers[]` (including `hiddenFromPlayer`) | **req** (a world with festival or observance events) |
+| intention story notes + event notes in `notes/` | `storyTriggers[]` (including `hiddenFromPlayer`) | **req** (a world with festival or observance events, or with a story intention on a concrete day that standard 2 does not keep in a character's Future Storylines) |
 | `project/foundation.md` and the world's setting | `calendarConfig.weatherPools` | **req** |
 | event notes in `notes/` | `eventCalendarSummary` | **req** |
 | concept notes in `notes/` | `loreEntries[]` | **req** |
