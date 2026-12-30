@@ -53,7 +53,8 @@
   "optional": {
     "top": [
       "authorCredit",
-      "stage"
+      "stage",
+      "dailyPlannerDirective"
     ],
     "character": [
       "startingInfluence",
