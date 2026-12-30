@@ -9,11 +9,17 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
+from fixture import run_main
+
+import create_project_docs
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, 'scripts', 'create_project_docs.py')
+DOCUMENTS = ('foundation', 'plan', 'direction')
 
 
 def run(project_root):
@@ -61,9 +67,63 @@ class ProjectRootTests(unittest.TestCase):
         self.assertIn('## Cast Plan', text)
         self.assertNotIn('## Phase Status', text)
 
+    def write_sentinels(self):
+        paths = {name: os.path.join(self.root, 'project', f'{name}.md')
+                 for name in DOCUMENTS}
+        for name, path in paths.items():
+            with open(path, 'wb') as f:
+                f.write(f'sentinel of {name}'.encode())
+        return paths
+
+    def check_sentinels(self, paths):
+        for name, path in paths.items():
+            with open(path, 'rb') as f:
+                self.assertEqual(f.read(), f'sentinel of {name}'.encode(),
+                                 name)
+
+    def changed_documents(self, paths):
+        found = []
+        for name, path in paths.items():
+            with open(path, 'rb') as f:
+                if f.read() != f'sentinel of {name}'.encode():
+                    found.append(name)
+        return found
+
     def test_a_second_run_refuses_rather_than_overwriting(self):
-        second = run(self.root)
-        self.assertEqual(second.returncode, 1)
+        """Each document holds a sentinel; after the second run it holds
+        the same bytes, and the run has refused."""
+        paths = self.write_sentinels()
+        self.assertEqual(run(self.root).returncode, 1)
+        self.check_sentinels(paths)
+
+    def test_the_second_run_check_fails_on_a_script_that_overwrites(self):
+        # The script renders each document before it looks whether the file
+        # exists, so a stand-in that overwrites there leaves the script's
+        # own refusal, and its exit code 1, in place.
+        real_render = create_project_docs.render_doc
+        for overwritten in (DOCUMENTS, ('foundation',), ('plan',),
+                            ('direction',)):
+            reached = []
+
+            def render_doc(doc_type, *rest):
+                reached.append(doc_type)
+                if doc_type in overwritten:
+                    path = os.path.join(self.root, 'project', f'{doc_type}.md')
+                    with open(path, 'w', encoding='utf-8') as f:
+                        f.write('overwritten')
+                return real_render(doc_type, *rest)
+
+            with self.subTest(overwritten=overwritten), mock.patch.object(
+                    create_project_docs, 'render_doc', render_doc):
+                paths = self.write_sentinels()
+                code = run_main(create_project_docs, '--project-root',
+                                self.root, '--name', 'Test World')[0]
+                self.assertEqual(reached, list(DOCUMENTS))
+                self.assertEqual(self.changed_documents(paths),
+                                 list(overwritten))
+                self.assertEqual(code, 1)
+                with self.assertRaises(AssertionError):
+                    self.check_sentinels(paths)
 
 
 # Runs the script in a child process with one step replaced, so a test can

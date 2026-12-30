@@ -1,6 +1,7 @@
 """Shared test fixture: a tiny world in a temporary folder with tiny generated PNGs. Never the real art, never the image service."""
-import json, sys
+import contextlib, io, json, sys
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -26,6 +27,17 @@ CONFIG = {"segments": SEGMENTS, "cards": {"Aa.png": {"as": "character", "id": "a
                     "Fold.png": {"as": "fold", "into": "setting"}},
           "games": {"g": {"worldName": "Test World"}}}
 EXPRESSIONS = ["neutral", "happy", "sad"]
+
+
+def run_main(module, *argv):
+    """(exit code, output) of a script's `main`, run in this process so that a test can put a stand-in in its place."""
+    out = io.StringIO()
+    with mock.patch.object(sys, "argv", [module.__name__, *argv]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        try:
+            code = module.main() or 0
+        except SystemExit as stop:
+            code = 0 if stop.code is None else stop.code if isinstance(stop.code, int) else 1
+    return code, out.getvalue()
 
 
 def png(path: Path, size=(8, 6), colour=(10, 20, 30)):

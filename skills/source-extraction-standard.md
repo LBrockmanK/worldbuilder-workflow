@@ -14,7 +14,7 @@ The no-inference principle in `worldbuilder-source-ingestion` binds stage one: t
 
 **Stage two, distillation.** Its own step, run by one worker at the builder role, separate from the sweep workers. It reads only the sweep's documents and writes the reference sheets. It is permitted to settle contradictions, as the reference sheets section sets out. The no-inference principle of the ingestion skill covers the sweep only; distillation is not ingestion, and nothing in the sweep settles anything.
 
-**Card writing.** Each card is written from its reference sheet by the creative step, which reads the sheet and does not build it. Each card carries a coverage ledger. A claim the writer infers from the sheet facts and the anime or manga is recorded as inferred in the coverage ledger. After a group of cards is written, the cross-card pass and the checker run.
+**Card writing.** Each card is written from its reference sheet by the creative step, which reads the sheet and does not distil it. Each card carries a coverage ledger. A claim the writer infers from the sheet facts and the anime or manga is recorded as inferred in the coverage ledger. After a group of cards is written, the cross-card pass and the checker run.
 
 ## Where files live
 
@@ -22,6 +22,7 @@ A world holds all extracted material in `reference/` at the world root, never un
 
 - Sweep documents: any name the ingestion skill's naming rule gives, directly in `reference/`.
 - The source map: `reference/Source map.md`.
+- The sweep's asset inventory: `reference/Asset inventory — <source label>.md`, laid out as the asset inventory section below says.
 - The reference sheets: `reference/sheets/`, described in the reference sheets section below. The names there are fixed, because the checker finds the sheets by folder and name. These names do not follow the ingestion skill's naming rule.
 - A character's coverage ledger: the `### Coverage ledger` subsection under `## Design Notes` in the character's note. The export excludes Design Notes, so the ledger never ships.
 
@@ -29,11 +30,15 @@ A world holds all extracted material in `reference/` at the world root, never un
 
 The sweep opens with a complete inventory of the corpus: every file and page, grouped by the source's own structure (folder, site section, data file). The map names every file that sits outside the pattern its neighbours follow. Examples: a loose file beside season folders, a single-variant character beside four-variant ones, a character with no folder of its own. A stray file is recorded before any extraction starts, so no later step has to notice it.
 
+The session that runs the sweep writes the source map before any sweep worker starts, and only it changes the map afterwards. A sweep worker writes its own reference documents and nothing else; it returns its asset inventory rows and any stray file it met in its reply, and the session adds them. A stray file found after extraction has started is recorded in the map by the session at once, and the sweep does not count as complete until the file is extracted or the map records it as left out.
+
 ## The asset inventory
 
 For every image or media file the sweep lists, the inventory records the path, the variant the filename or metadata names, and a content hash of the file. The sweep worker computes the hash with a shell hash command. It interprets no image.
 
 Files with identical hashes under different names or variants are one set. The inventory records that set once, with its duplicate names. A character whose four seasonal sets are the same images has one set.
+
+The inventory file holds, under one heading per folder of the source, one table with the columns `Set`, `File` and `Hash`. Distillation copies each character's rows into the `## Asset inventory` section of that character's sheet.
 
 ## The reference sheets
 
@@ -76,7 +81,7 @@ The ledger covers every section a card can have, taken from `worldbuilder-charac
 When the reference sheets lack a fact the card needs, the writer does not guess. The writer follows these steps in order:
 
 1. Re-read the sweep documents for the character.
-2. Read the source itself for the character, fresh in the new context, for things the sweep overlooked. Record anything found in the sheet with its provenance.
+2. Read the source itself for the character, fresh in the new context, for things the sweep overlooked. Record anything found in the sheet with its provenance. A world that keeps extraction files records it in four acts. First add the row to the character's extraction file, as the last row of its section, because the sheet tool numbers the rows in the order of the file and a row put earlier would change every later id. A Facts row takes its batch from the heading above it, both the kind, `Launch` or `Sweep`, and the number. So write it under a heading that carries the kind and the number of the batch that covers its source, `### Launch batch <n>` or `### Sweep batch <n>`, and add that heading again at the end of the section when another batch stands last. Then write the sheet line with the row's id. Then correct the two figures of the sheet's Provenance section that the addition changes: the counts of the `Facts:` line and the number of the `Sheet size:` line. Last, run the sheet tool on the sheet and go on only when the run completes with exit code 0 and prints no FAIL line. Exit code 2 means that the run did not finish, so it gives no result to go on with; the settings file or the rules module is wrong. A `HOLD` line is an open contradiction, which stays `OPEN` for the human as `## Contradictions` above says.
 3. If the fact is still missing, ask the human.
 
 An inference rests on the sheet facts and the anime or manga addresses its `inferred:` cell names, and is recorded as `inferred:` in the ledger. A claim with no evidence to rest on is a gap, and the gap rule applies. The writer never fills a gap from invention, with one exception: a Story Seed may be invented, marked and listed for the human as `worldbuilder-character/card-format.md`, Story Seeds, sets out.
