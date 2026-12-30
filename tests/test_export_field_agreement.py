@@ -809,7 +809,7 @@ class OtherPassages(unittest.TestCase):
             reference, tab, '| `calendarConfig.weatherPools` | Weather Pools | object | `worldbuilder-calendar` → '
                             '`notes/` (event notes) |'))
         self.assert_fails(check_weather_source, skill,
-                          changed(reference, tab, changed(tab, "and the world's setting", 'and the intention notes')))
+                          changed(reference, tab, tab.rstrip(' |') + ' and the intention notes |'))
         event_line = [l for l in reference.splitlines() if l.startswith('notes/ (event) ')][0]
         in_events = changed(reference, event_line, 'notes/ (event)         → calendarConfig.weatherPools,')
         self.assert_fails(check_weather_source, skill, in_events)
