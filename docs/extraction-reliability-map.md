@@ -87,7 +87,7 @@ in the Anima vault's worldbuilder-workflow domain.
 | `calendarConfig.earliestClosePrompts` | Constructed | builder-specified |
 | `calendarConfig.minPromptsBeforeTransition` | Constructed | builder-specified |
 | `calendarConfig.usualMaxPrompts` | Constructed | builder-specified |
-| `dailyPlannerDirective` | Constructed | builder-specified (top level of the world file) |
+| `dailyPlannerDirective` | Structural | `project/foundation.md` — Daily Directive section (verbatim) when the document has one, at the top level of the world file; fallback: Constructed, builder-specified |
 | `yearContexts.<year>.name` | Derived | `project/direction.md` and story arc notes |
 | `yearContexts.<year>.transition_warning_days` | Derived | `project/direction.md` and story arc notes |
 | `yearContexts.<year>.world_context` | Derived | `project/direction.md` and story arc notes |

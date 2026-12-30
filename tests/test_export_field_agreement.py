@@ -11,12 +11,14 @@ import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import fixture
 from fixture import SEGMENTS, clean_world_json, with_coupled_fields
 
 import audit_world
 import build_world
+import export_diff
 import fullbody_build
 import world_release
 
@@ -1119,10 +1121,33 @@ def check_stage_sources(text):
         assert 'only' not in source, source
 
 
+def check_directive_row(text):
+    """The daily directive follows the foundation document when that has its section, else it is built by hand."""
+    headings = {field: heading for heading, field in export_diff.FOUNDATION_TEXT_FIELDS}
+    assert headings.get('dailyPlannerDirective') == 'Daily Directive', headings
+    r = map_row(text, 'dailyPlannerDirective')
+    assert r['category'] == 'Structural', r['line']
+    for words in ('`project/foundation.md` — Daily Directive section (verbatim) when the document has one',
+                  'fallback: Constructed, builder-specified', 'top level of the world file'):
+        assert words in r['source'], (words, r['source'])
+
+
 class ReliabilityMap(unittest.TestCase):
     def assert_fails(self, check, *args):
         with self.assertRaises(AssertionError):
             check(*args)
+
+    def test_the_daily_directive_row_names_its_section_and_its_fallback(self):
+        text = map_text()
+        check_directive_row(text)
+        line = map_row(text, 'dailyPlannerDirective')['line']
+        former = '| `dailyPlannerDirective` | Constructed | builder-specified (top level of the world file) |'
+        self.assert_fails(check_directive_row, changed(text, line, former))
+        no_fallback = changed(line, '; fallback: Constructed, builder-specified', '')
+        self.assert_fails(check_directive_row, changed(text, line, no_fallback))
+        unread = [pair for pair in export_diff.FOUNDATION_TEXT_FIELDS if pair[1] != 'dailyPlannerDirective']
+        with mock.patch.object(export_diff, 'FOUNDATION_TEXT_FIELDS', unread):
+            self.assert_fails(check_directive_row, text)
 
     def test_every_field_the_skill_writes_has_one_leaf_row(self):
         check_map_coverage(skill_text(), map_text())
