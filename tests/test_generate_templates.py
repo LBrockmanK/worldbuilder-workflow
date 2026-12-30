@@ -1214,5 +1214,82 @@ class TemplateStructureTests(unittest.TestCase):
                 self.assertFalse(self.POINTER.match(line.strip()), name)
 
 
+class UniversalKeyTests(unittest.TestCase):
+    """The generator's UNIVERSAL_ORDER is the one list of universal keys.
+    Each test changes the list in a copy of the plugin and runs both
+    scripts on the copy."""
+
+    # Isolated mode, which puts no script folder on the module search path.
+    # It also hides the user's packages, where PyYAML may live.
+    BOOT = ('import runpy, site, sys; '
+            'site.addsitedir(site.getusersitepackages()); '
+            'del sys.argv[0]; '
+            'runpy.run_path(sys.argv[0], run_name="__main__")')
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.tmp = temp.name
+        self.plugin = os.path.join(self.tmp, 'plugin')
+        self.scripts = os.path.join(self.plugin, 'scripts')
+        os.makedirs(self.scripts)
+        for name in ('generate_templates.py', 'create_project_docs.py'):
+            shutil.copy(os.path.join(ROOT, 'scripts', name), self.scripts)
+        shutil.copytree(os.path.join(ROOT, 'defaults'),
+                        os.path.join(self.plugin, 'defaults'))
+        self.work = os.path.join(self.tmp, 'work')
+        os.mkdir(self.work)
+
+    def replace_list(self, keys):
+        path = os.path.join(self.scripts, 'generate_templates.py')
+        with open(path, encoding='utf-8') as f:
+            text, count = re.subn(r'(?m)^UNIVERSAL_ORDER = \([^)]*\)',
+                                  f'UNIVERSAL_ORDER = {tuple(keys)!r}', f.read())
+        self.assertEqual(count, 1)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.write(text)
+
+    def run_script(self, script, *args):
+        return subprocess.run(
+            [sys.executable, '-I', '-c', self.BOOT,
+             os.path.join(self.scripts, script), *args],
+            cwd=self.work, capture_output=True, text=True)
+
+    def both_runs(self):
+        return (
+            self.run_script('generate_templates.py', '--out', 'templates'),
+            self.run_script('create_project_docs.py', '--project-root',
+                            'docs', '--name', 'Demo'))
+
+    def keys(self, *path):
+        with open(os.path.join(self.work, *path), encoding='utf-8') as f:
+            frontmatter = f.read().split('---\n')[1]
+        return re.findall(r'(?m)^([A-Za-z_-]+):', frontmatter)
+
+    def test_both_scripts_follow_the_one_list(self):
+        order = list(reversed(GEN.UNIVERSAL_ORDER))
+        self.replace_list(order)
+        for result in self.both_runs():
+            self.assertEqual(result.returncode, 0, result.stderr)
+        templates = os.listdir(os.path.join(self.work, 'templates',
+                                            '_templates'))
+        typed = [n for n in templates if n.startswith('type-')]
+        self.assertEqual(len(typed), len(load_roster()['types']))
+        for name in typed:
+            self.assertEqual(
+                self.keys('templates', '_templates', name)[:len(order)],
+                order, name)
+        for doc in ('foundation', 'plan', 'direction'):
+            self.assertEqual(self.keys('docs', 'project', f'{doc}.md'), order,
+                             doc)
+
+    def test_a_listed_key_with_no_value_fails_both_scripts(self):
+        self.replace_list([*GEN.UNIVERSAL_ORDER, 'unvalued'])
+        for result in self.both_runs():
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn('unvalued', result.stderr)
+        self.assertEqual(os.listdir(self.work), [])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

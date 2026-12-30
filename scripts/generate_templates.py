@@ -100,13 +100,13 @@ def empty_value(ftype):
 
 def type_template(config, tname):
     spec = config['types'][tname]
-    lines = ['---',
-             f'type: {tname}',
-             'title: <% tp.file.title %>',
-             'description: ""',
-             'tags: []',
-             f'created: "[[{MOMENT_DATE}]]"',
-             'resources: []']
+    values = {'type': tname,
+              'title': '<% tp.file.title %>',
+              'description': '""',
+              'tags': '[]',
+              'created': f'"[[{MOMENT_DATE}]]"',
+              'resources': '[]'}
+    lines = ['---'] + [f'{key}: {values[key]}' for key in UNIVERSAL_ORDER]
     for fname, fspec in (spec.get('fields') or {}).items():
         if fname in UNIVERSAL_ORDER:
             continue
