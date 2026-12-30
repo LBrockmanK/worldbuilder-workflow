@@ -379,6 +379,124 @@ class WorldModeTests(CheckerCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(self.fails(result), [])
 
+    def test_an_invented_story_seed_row_is_a_written_claim(self):
+        for cell in ('invented', 'Invented'):
+            with self.subTest(cell=cell):
+                ledger = ALICE_LEDGER.replace(
+                    '| Story Seeds | 1 | claim | alice-source.md |',
+                    f'| Story Seeds | 1 | claim | {cell} |')
+                self.put('notes/Alice.md', alice_note(ledger=ledger))
+                result = self.world()
+                self.assertEqual(result.returncode, 0, result.stdout)
+                self.assertIn('0 failure(s), 0 flagged, 0 pending',
+                              result.stdout)
+
+    def test_invented_outside_story_seeds_fails(self):
+        ledger = ALICE_LEDGER.replace(
+            '| Soul | 1 | claim | alice-source.md |',
+            '| Soul | 1 | claim | invented |')
+        self.put('notes/Alice.md', alice_note(ledger=ledger))
+        result = self.world()
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(any('Soul 1' in l and 'only a Story Seeds row' in l
+                            for l in self.fails(result)), result.stdout)
+
+    def struck_seed_world(self, later_entry):
+        """Three seeds with the second struck: its two rows are gone, and the
+        third seed's row carries `later_entry`."""
+        seeds = ("**Introduction**\n\nCondition: arrival. She waves.\n\n"
+                 "**The well**\n\nCondition: drought. She draws water.")
+        ledger = ALICE_LEDGER + (
+            f"\n| Story Seeds | {later_entry} | claim | alice-source.md | |")
+        self.put('notes/Alice.md', alice_note(ledger=ledger, seeds=seeds))
+        return self.world()
+
+    def test_a_struck_seed_with_its_rows_removed_and_renumbered_passes(self):
+        result = self.struck_seed_world('2')
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_a_struck_seed_with_the_later_rows_not_renumbered_fails(self):
+        result = self.struck_seed_world('3')
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(any('Story Seeds 3' in l and 'no such entry' in l
+                            for l in self.fails(result)), result.stdout)
+        self.assertTrue(any('Story Seeds 2 has no ledger row' in l
+                            for l in self.fails(result)), result.stdout)
+
+    def three_seed_world(self, seeds, rows):
+        """Alice's note with `seeds` and one ledger row per key in `rows`."""
+        ledger = ALICE_LEDGER
+        for key in rows:
+            ledger += f"\n| Story Seeds | {key} | claim | alice-source.md | |"
+        base = ALICE_LEDGER.count('| Story Seeds |')
+        self.assertEqual(base, 1, 'the base ledger holds the first seed only')
+        self.put('notes/Alice.md', alice_note(ledger=ledger, seeds=seeds))
+        return self.world()
+
+    def introduction_world(self, seeds, rows):
+        """Alice's note with `seeds` and the Story Seeds ledger rows `rows`,
+        each an (entry key, source) pair."""
+        ledger = ALICE_LEDGER.replace(
+            '| Story Seeds | 1 | claim | alice-source.md | |',
+            '\n'.join(f'| Story Seeds | {key} | claim | {source} | |'
+                      for key, source in rows))
+        self.put('notes/Alice.md', alice_note(ledger=ledger, seeds=seeds))
+        return self.world()
+
+    def check_alice(self, *args):
+        return subprocess.run(
+            [sys.executable, '-X', 'utf8',
+             os.path.join(ROOT, 'scripts', 'check_notes.py'),
+             '--world-root', self.root, *args,
+             os.path.join(self.root, 'notes', 'Alice.md')],
+            capture_output=True, text=True, encoding='utf-8')
+
+    INVENTED = ("**Introduction** *(invented)*\n\nCondition: arrival. She "
+                "waves.")
+    LATER = "**The well**\n\nCondition: drought. She draws water."
+    INVENTED_ROWS = (('1.a', 'invented'), ('1.b', 'invented'),
+                     ('2', 'alice-source.md'))
+
+    def assert_passes(self, result):
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_a_struck_invented_introduction_that_is_replaced(self):
+        before = self.introduction_world(
+            f'{self.INVENTED}\n\n{self.LATER}', self.INVENTED_ROWS)
+        self.assert_passes(before)
+        self.assert_passes(self.check_alice())
+        replaced = self.introduction_world(
+            "**Introduction**\n\nCondition: the first morning. She calls her "
+            f"price.\n\n{self.LATER}",
+            (('1', 'alice-source.md'), ('2', 'alice-source.md')))
+        self.assert_passes(replaced)
+        self.assert_passes(self.check_alice())
+
+    def test_a_struck_invented_introduction_under_the_waiver(self):
+        rows = (('1', 'alice-source.md'),)
+        self.assert_passes(self.introduction_world(self.LATER, rows))
+        unwaived = self.check_alice()
+        self.assertEqual(unwaived.returncode, 1, unwaived.stdout)
+        self.assertIn('Story Seeds has no Introduction entry', unwaived.stdout)
+        self.assert_passes(self.check_alice('--waive', 'introduction'))
+        stale = self.introduction_world(self.LATER, self.INVENTED_ROWS)
+        self.assertEqual(stale.returncode, 1, stale.stdout)
+
+    def test_striking_a_seed_with_several_rows(self):
+        first = "**Introduction**\n\nCondition: arrival. She waves."
+        struck = "**The well**\n\nCondition: drought. She draws water."
+        third = "**The fair**\n\nCondition: autumn. She sells cheese."
+        before = self.three_seed_world(
+            "\n\n".join((first, struck, third)), ('2.a', '2.b', '3'))
+        self.assertEqual(before.returncode, 0, before.stdout)
+        kept = "\n\n".join((first, third))
+        renumbered = self.three_seed_world(kept, ('2',))
+        self.assertEqual(renumbered.returncode, 0, renumbered.stdout)
+        stale = self.three_seed_world(kept, ('3',))
+        self.assertEqual(stale.returncode, 1)
+        self.assertTrue(any('Story Seeds 2 has no ledger row' in line
+                            for line in self.fails(stale)), stale.stdout)
+
     def test_a_clean_world_with_a_one_sided_relationship_has_a_zero_summary(self):
         self.put('notes/Bob.md', bob_note(
             ledger="| Background | 1 | claim | bob-source.md | |\n"
@@ -789,6 +907,479 @@ class ExportIdentityTests(CheckerCase):
         chars[2]['spriteSets'][0]['description'] = 'Pet of Mary, sitting'
         result = self.export(chars)
         self.assertEqual(result.returncode, 0, result.stdout)
+
+
+LEDGER_TABLE = ('| Section | Entry | Claim | Source | Derived copies |\n'
+                '|---|---|---|---|---|\n' + ALICE_LEDGER + '\n')
+
+
+class RepeatedHeadingTests(CheckerCase):
+    def assert_repeat(self, result, file, heading):
+        self.assertEqual(result.returncode, 1, result.stdout)
+        lines = self.fails(result)
+        self.assertEqual(len(lines), 1, result.stdout)
+        self.assertIn(file, lines[0])
+        self.assertIn(heading, lines[0])
+
+    def test_a_repeated_card_section_fails_and_the_ledger_is_not_checked(self):
+        self.put('notes/Alice.md', alice_note() + '\n## Soul\n\n- Other.\n')
+        result = self.world()
+        self.assert_repeat(result, 'notes/Alice.md', '## Soul')
+        self.assertIn('ledger', self.fails(result)[0])
+
+    def test_a_repeated_design_notes_fails(self):
+        self.put('notes/Alice.md', alice_note() + '\n## Design Notes\n\n'
+                 '### Coverage ledger\n\n' + LEDGER_TABLE)
+        self.assert_repeat(self.world(), 'notes/Alice.md', '## Design Notes')
+
+    def test_a_repeated_coverage_ledger_fails(self):
+        self.put('notes/Alice.md', alice_note().replace(
+            '## Background',
+            '### Coverage ledger\n\n' + LEDGER_TABLE + '\n## Background'))
+        self.assert_repeat(self.world(), 'notes/Alice.md',
+                           '### Coverage ledger')
+
+    def test_a_repeated_table_section_of_a_sheet_fails(self):
+        for title in ('Occupations', 'Connections', 'Contradictions',
+                      'Asset inventory'):
+            with self.subTest(title=title):
+                self.put('reference/sheets/1001 Alice.md',
+                         ALICE_SHEET + '\n## ' + title + '\n')
+                self.assert_repeat(self.world(), '1001 Alice.md',
+                                   '## ' + title)
+
+
+class UnreadableFrontmatterTests(CheckerCase):
+    BROKEN = {
+        'invalid': ('---\ntype: [character\ntags: []\n---\n', 'not valid YAML'),
+        'unclosed': ('---\ntype: character\ntags: []\n', 'never closed'),
+        'list': ('---\n- character\n---\n', 'not a list of properties'),
+        'longer run': ('---\ntype: character\n----\n', 'never closed'),
+    }
+
+    def broken_note(self, front, mark=''):
+        text = alice_note()
+        rest = text[text.index('## Design Notes'):]
+        self.put('notes/Alice.md', mark + front + rest)
+
+    def assert_unreadable(self, result, file, reason):
+        self.assertEqual(result.returncode, 1, result.stdout)
+        lines = self.fails(result)
+        self.assertEqual(len(lines), 1, result.stdout)
+        self.assertIn(file, lines[0])
+        self.assertIn(reason, lines[0])
+
+    def test_unreadable_frontmatter_of_a_note_fails(self):
+        for mark in ('', '\ufeff'):
+            for case, (front, reason) in self.BROKEN.items():
+                with self.subTest(case=case, mark=bool(mark)):
+                    self.broken_note(front, mark)
+                    self.assert_unreadable(self.world(), 'notes/Alice.md',
+                                           reason)
+
+    def test_unreadable_frontmatter_fails_in_export_mode_too(self):
+        self.broken_note(self.BROKEN['invalid'][0])
+        result = self.export([{'name': 'Alice', 'role': 'x'}])
+        self.assert_unreadable(result, 'notes/Alice.md', 'not valid YAML')
+
+    def test_unreadable_frontmatter_of_a_sheet_fails(self):
+        self.put('reference/sheets/Rex.md', REX_SHEET.replace(
+            'type: reference', 'type: [reference'))
+        self.assert_unreadable(self.world(), 'reference/sheets/Rex.md',
+                               'not valid YAML')
+
+    def test_a_note_with_a_byte_order_mark_is_checked(self):
+        self.put('notes/Alice.md', '\ufeff' + alice_note(ledger=''))
+        result = self.world()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertTrue(any('Alice: Soul 1 has no ledger row' in l
+                            for l in self.fails(result)), result.stdout)
+
+    def test_control_white_space_after_the_dashes_is_allowed(self):
+        self.put('notes/Alice.md', alice_note().replace('---\n', '---  \n'))
+        result = self.world()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+
+class FrontmatterShapeTests(CheckerCase):
+    def note_with(self, front):
+        self.put('notes/Alice.md', alice_note().replace(
+            'type: character\ntitle: Alice\ntags: []', front))
+        return self.world()
+
+    def test_a_repeated_key_fails_and_is_named(self):
+        for front, key in (('type: character\ntype: event', 'type'),
+                           ('type: character\nextra:\n  - mood: a\n    mood: b', 'mood'),
+                           ('base: &b {x: 1, x: 2}\n<<: *b\ntype: character', 'x')):
+            with self.subTest(front=front):
+                result = self.note_with(front)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertTrue(any('notes/Alice.md' in l and 'not valid YAML' in l
+                                    and f'"{key}"' in l for l in self.fails(result)), result.stdout)
+
+    def test_a_value_that_is_no_mapping_fails(self):
+        for front in ('null', '~', '[a]', 'text'):
+            with self.subTest(front=front):
+                result = self.note_with(front)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertTrue(any('notes/Alice.md' in l and 'not a list of properties' in l
+                                    for l in self.fails(result)), result.stdout)
+
+    def test_control_an_empty_block_is_an_empty_mapping(self):
+        for front in ('', '# only a comment'):
+            with self.subTest(front=front):
+                result = self.note_with(front)
+                self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_control_merge_keys_keep_working(self):
+        result = self.note_with('a: &a {type: event, k: 1}\nb: &b\n  <<: *a\n  k: 2\n<<: *b\ntype: character')
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+
+class UnreadSheetTests(CheckerCase):
+    """A sheet with unreadable frontmatter supplies no fact, and what cannot
+    be settled without it is not reported."""
+
+    ALICE = {'name': 'Alice', 'appearance': 'Red hair. Green eyes.', 'role': 'none of them'}
+
+    def break_sheet(self, rel, text):
+        self.put(rel, text.replace('type: reference', 'type: reference\nbad: [', 1))
+
+    def only_the_sheet_fails(self, result, file):
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual(len(self.fails(result)), 1, result.stdout)
+        self.assertIn(file, self.fails(result)[0])
+
+    def test_its_occupations_are_not_used(self):
+        self.break_sheet('reference/sheets/1001 Alice.md', ALICE_SHEET)
+        self.only_the_sheet_fails(self.export([self.ALICE]), '1001 Alice.md')
+
+    def test_a_name_it_may_hold_is_not_called_unknown(self):
+        self.break_sheet('reference/sheets/1001 Alice.md', ALICE_SHEET)
+        self.only_the_sheet_fails(self.export([{'name': 'Ally'}]), '1001 Alice.md')
+
+    def test_an_owner_it_may_list_is_not_reported(self):
+        self.break_sheet('reference/sheets/1002 Bob.md', BOB_SHEET)
+        rex = {'name': 'Rex', 'spriteSets': [{'name': 's', 'description': 'A dog owned by Bob.'}]}
+        self.put('notes/Rex.md', bob_note().replace('title: Bob', 'title: Rex'))
+        self.only_the_sheet_fails(self.export([rex]), '1002 Bob.md')
+
+    def test_its_name_claim_is_not_counted(self):
+        self.break_sheet('reference/sheets/Rex.md',
+                         char_sheet('Rex', aliases=['Bob']))
+        result = self.world()
+        self.only_the_sheet_fails(result, 'Rex.md')
+
+    def test_control_readable_sheets_still_report_the_role(self):
+        self.break_sheet('reference/sheets/Rex.md', REX_SHEET)
+        result = self.export([self.ALICE])
+        self.assertTrue(any('occupation "gardener"' in l for l in self.fails(result)), result.stdout)
+
+    def test_control_an_unread_world_file_hides_no_unknown_name(self):
+        self.break_sheet('reference/sheets/world 1 town.md', WORLD_SHEET)
+        result = self.export([{'name': 'Nobody'}])
+        self.assertTrue(any('Nobody' in l and 'no character note' in l
+                            for l in self.fails(result)), result.stdout)
+
+
+class MarkdownFormTests(CheckerCase):
+    def test_a_repeated_merge_key_fails(self):
+        self.put('notes/Alice.md', alice_note().replace(
+            'type: character', '<<: {type: character}\n<<: {type: event}'))
+        result = self.world()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('"<<" stands twice', self.fails(result)[0])
+
+    def test_every_spelling_of_a_heading_is_the_same_heading(self):
+        for again in ('## Soul ##', '##  Soul', '##\tSoul', '  ## Soul  ', 'Soul\n---'):
+            with self.subTest(again=again):
+                self.put('notes/Alice.md', alice_note() + f'\n{again}\n\n- Other.\n')
+                result = self.world()
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertTrue(any('"## Soul" stands twice' in l for l in self.fails(result)),
+                                result.stdout)
+
+    def test_control_a_heading_in_a_fenced_block_is_text(self):
+        for block in ('```\n## Soul\n```', '~~~~md\n## Soul\n~~~~', '- ```\n  ## Soul\n  ```'):
+            with self.subTest(block=block):
+                self.put('notes/Alice.md', alice_note() + f'\n## Extra\n\n{block}\n')
+                result = self.world()
+                self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_two_notes_of_one_cast_member_fail_in_both_modes(self):
+        self.put('reference/sheets/1001 Alice.md',
+                 ALICE_SHEET.replace('title: Alice\n', 'title: Alice\naliases: [Al]\n'))
+        self.put('notes/Al.md', alice_note(ledger=''))
+        for result in (self.world(), self.export([])):
+            lines = [l for l in self.fails(result) if 'notes/Al.md' in l and 'notes/Alice.md' in l]
+            self.assertEqual(len(lines), 1, result.stdout)
+        self.assertIn('Al: Soul 1 has no ledger row', self.world().stdout)
+
+    def test_a_value_that_cannot_be_constructed_fails(self):
+        for value in ('!!bool xyz', '!!timestamp no', '!!int ""', '!!float ""', '!!int x'):
+            with self.subTest(value=value):
+                self.put('notes/Alice.md', alice_note().replace(
+                    'type: character', f'type: character\nbad: {value}'))
+                result = self.world()
+                self.assertNotIn('Traceback', result.stderr)
+                self.assertEqual(len(self.fails(result)), 1, result.stdout)
+                self.assertIn('not valid YAML', self.fails(result)[0])
+
+    def test_an_unread_sheet_gives_one_line_and_no_owner_reading(self):
+        self.put('reference/sheets/1002 Bob.md', BOB_SHEET.replace(
+            'type: reference', 'type: reference\nbad: [', 1) + '\n## Connections\n')
+        self.put('reference/sheets/Little.md', char_sheet('Little'))
+        self.put('notes/Rex.md', bob_note().replace('title: Bob', 'title: Rex'))
+        result = self.export([{'name': 'Rex', 'spriteSets': [
+            {'name': 's', 'description': "Little Rose's dog."}]}])
+        self.assertEqual(len(self.fails(result)), 1, result.stdout)
+        self.assertNotIn('PENDING', result.stdout)
+
+
+class SemicolonPreambleTests(CheckerCase):
+    PREAMBLE = 'Red hair; long. Green eyes.'
+
+    def test_a_semicolon_does_not_end_a_sentence(self):
+        self.put('notes/Alice.md', alice_note(preamble=self.PREAMBLE))
+        result = self.world()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_a_row_for_the_part_after_a_semicolon_has_no_entry(self):
+        ledger = (ALICE_LEDGER
+                  + '\n| Body | preamble 3 | claim | alice-source.md | |')
+        self.put('notes/Alice.md',
+                 alice_note(ledger=ledger, preamble=self.PREAMBLE))
+        lines = self.fails(self.world())
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn('preamble 3: no such entry', lines[0])
+
+    def test_control_two_sentences_with_one_row_each_pass(self):
+        self.put('notes/Alice.md',
+                 alice_note(preamble='Red hair, long. Green eyes.'))
+        result = self.world()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+
+class EmptyClaimTests(CheckerCase):
+    def test_an_empty_claim_cell_fails_naming_the_row(self):
+        self.put('notes/Alice.md', alice_note(ledger=ALICE_LEDGER.replace(
+            '| Soul | 1 | claim |', '| Soul | 1 |  |')))
+        result = self.world()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        lines = self.fails(result)
+        self.assertEqual(len(lines), 1, result.stdout)
+        self.assertIn('Soul 1', lines[0])
+        self.assertIn('empty Claim', lines[0])
+
+
+class OwnerReadingTests(CheckerCase):
+    good = ExportModeTests.good
+
+    def setUp(self):
+        super().setUp()
+        self.put('notes/Rex.md', NOTE.format(
+            name='Rex', ledger='', background='', preamble='', body='',
+            soul='', relationships='', voice='', seeds=''))
+
+    def owners(self, *names):
+        """Make `names` the owners the Connections tables list for Rex."""
+        rows = '\n'.join(f'| ownership | {n} | Rex | owns Rex | bob-source.md '
+                         '| 1 |' for n in names)
+        self.put('reference/sheets/1002 Bob.md', BOB_SHEET.replace(
+            '| ownership | Bob | Rex | Bob owns Rex | bob-source.md | 1 |',
+            rows))
+
+    def cast(self, *names):
+        for i, name in enumerate(names):
+            self.put(f'reference/sheets/{2000 + i} {name}.md',
+                     char_sheet(name))
+
+    def run_owner(self, description):
+        chars = self.good()
+        chars[2]['spriteSets'][0]['description'] = description
+        result = self.export(chars)
+        pending = [l for l in result.stdout.splitlines()
+                   if l.startswith('PENDING')]
+        self.assertIn(f'{len(pending)} pending', result.stdout)
+        return result, pending
+
+    def left_out(self, owner, word):
+        return (f'PENDING Rex: sprite set "default": owner read as {owner}; '
+                f'the word "{word}" is left out as the first word of a '
+                'sentence; confirm that it is not part of the name')
+
+    def both(self, owner, other, word):
+        return (f'PENDING Rex: sprite set "default": owner read as {owner}, '
+                f'and {other} is a known name too; confirm that "{word}" is '
+                'part of the name')
+
+    def assert_pass(self, result):
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def assert_owner_fail(self, result, owner):
+        self.assertEqual(result.returncode, 1, result.stdout)
+        lines = self.fails(result)
+        self.assertEqual(len(lines), 1, result.stdout)
+        self.assertIn(f'names {owner} as owner', lines[0])
+
+    def test_first_word_left_out_when_only_the_rest_is_known(self):
+        self.cast('Celine')
+        for text in ("Meet Celine's dog", "Sits. Meet Celine's dog",
+                     "Why? Meet Celine's dog", '"Meet Celine\'s dog'):
+            with self.subTest(text=text):
+                self.owners('Celine')
+                result, pending = self.run_owner(text)
+                self.assert_pass(result)
+                self.assertEqual(pending, [self.left_out('Celine', 'Meet')])
+                self.owners('Bob')
+                result, pending = self.run_owner(text)
+                self.assert_owner_fail(result, 'Celine')
+                self.assertEqual(pending, [self.left_out('Celine', 'Meet')])
+
+    def test_one_word_at_most_is_left_out_with_a_mark_in_front(self):
+        self.cast('Watson')
+        self.owners('Watson')
+        for mark in ('"', '(', '*'):
+            with self.subTest(mark=mark):
+                result, pending = self.run_owner(
+                    mark + "Mary Jane Watson's dog")
+                self.assert_owner_fail(result, 'Mary Jane Watson')
+                self.assertEqual(pending, [])
+
+    def test_control_one_word_at_most_is_left_out_with_no_mark(self):
+        self.cast('Watson')
+        self.owners('Watson')
+        result, pending = self.run_owner("Mary Jane Watson's dog")
+        self.assert_owner_fail(result, 'Mary Jane Watson')
+        self.assertEqual(pending, [])
+
+    def test_shorter_reading_known_with_and_without_a_mark_in_front(self):
+        self.cast('Jane Watson')
+        self.owners('Jane Watson')
+        for mark in ('', '"', '(', '*'):
+            with self.subTest(mark=mark):
+                result, pending = self.run_owner(
+                    mark + "Mary Jane Watson's dog")
+                self.assert_pass(result)
+                self.assertEqual(pending,
+                                 [self.left_out('Jane Watson', 'Mary')])
+
+    def test_mark_in_front_of_the_possessive_word_keeps_the_whole_name(self):
+        self.owners('Mary Jane')
+        result, pending = self.run_owner('Mary "Jane\'s dog')
+        self.assert_pass(result)
+        self.assertEqual(pending, [])
+
+    def test_mark_in_front_of_the_possessive_word_with_the_rest_known(self):
+        self.cast('Jane')
+        self.owners('Jane')
+        result, pending = self.run_owner('Mary "Jane\'s dog')
+        self.assert_pass(result)
+        self.assertEqual(pending, [self.left_out('Jane', 'Mary')])
+
+    def test_two_known_readings_keep_the_whole_name_and_say_so(self):
+        self.cast('Little Rose', 'Rose')
+        line = self.both('Little Rose', 'Rose', 'Little')
+        self.owners('Little Rose')
+        result, pending = self.run_owner("Little Rose's dog")
+        self.assert_pass(result)
+        self.assertEqual(pending, [line])
+        self.owners('Rose')
+        result, pending = self.run_owner("Little Rose's dog")
+        self.assert_owner_fail(result, 'Little Rose')
+        self.assertEqual(pending, [line])
+
+    def test_control_one_known_whole_name_adds_no_line(self):
+        self.cast('Little Rose')
+        self.owners('Little Rose')
+        result, pending = self.run_owner("Little Rose's dog")
+        self.assert_pass(result)
+        self.assertEqual(pending, [])
+
+    def test_control_a_word_in_mid_sentence_is_never_left_out(self):
+        self.cast('Celine')
+        self.owners('Celine')
+        result, pending = self.run_owner("Today, Old Celine's dog")
+        self.assert_owner_fail(result, 'Old Celine')
+        self.assertEqual(pending, [])
+
+
+class MissingPyYAMLTests(unittest.TestCase):
+    """A stand-in yaml module that fails to import is found before the real one."""
+
+    def test_a_missing_pyyaml_is_one_error_line_and_exit_2(self):
+        with tempfile.TemporaryDirectory() as stand_in:
+            write(os.path.join(stand_in, 'yaml.py'),
+                  "raise ImportError('stand-in: no yaml')\n")
+            env = dict(os.environ, PYTHONPATH=stand_in,
+                       PYTHONDONTWRITEBYTECODE='1')
+            result = subprocess.run(
+                [sys.executable, SCRIPT, 'world', '--world-root', stand_in],
+                env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            'ERROR PyYAML is not installed; install it with: '
+            'python -m pip install --user pyyaml'])
+
+
+class HeadingRuleTests(CheckerCase):
+    def assert_second_soul_fails(self, between):
+        note = alice_note().replace(
+            '## Design Notes', between + '\n\n- Uncovered.\n\n## Design Notes')
+        self.put('notes/Alice.md', note)
+        result = self.world()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertTrue(any('"## Soul" stands twice' in l
+                            for l in self.fails(result)), result.stdout)
+
+    def test_a_repeated_heading_with_a_comment_fails(self):
+        self.assert_second_soul_fails('## Soul <!-- revision -->')
+
+    def test_a_fence_under_a_list_item_hides_no_later_heading(self):
+        self.assert_second_soul_fails('- item\n\n  ```\n  x\n    ```\n\n## Soul')
+
+
+class TableThenRuleTests(CheckerCase):
+    def test_control_a_rule_right_under_a_table_drops_no_row(self):
+        self.put('notes/Alice.md', alice_note().rstrip('\n') + '\n---\n')
+        result = self.world()
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+
+class UndecodableFileTests(CheckerCase):
+    def spoil(self, rel):
+        with open(os.path.join(self.root, *rel.split('/')), 'wb') as f:
+            f.write(b'---\ntype: character\ntitle: \xff\n---\n')
+
+    def assert_one_line(self, result, rel, reason):
+        self.assertNotIn('Traceback', result.stderr)
+        lines = [l for l in self.fails(result) if rel in l]
+        self.assertEqual(len(lines), 1, result.stdout + result.stderr)
+        self.assertIn(reason, lines[0])
+
+    def test_a_note_or_sheet_that_is_not_utf8_is_one_line_in_both_modes(self):
+        self.spoil('notes/Alice.md')
+        self.spoil('reference/sheets/Rex.md')
+        self.put('notes/Bob.md', bob_note(ledger=''))
+        world = self.world()
+        for result in (world, self.export([{'name': 'Alice', 'role': 'x'}])):
+            self.assert_one_line(result, 'notes/Alice.md', 'not valid UTF-8')
+            self.assert_one_line(result, 'reference/sheets/Rex.md', 'not valid UTF-8')
+        self.assertIn('Bob:', world.stdout)  # the other files are still checked
+
+    def test_a_note_that_cannot_be_read_is_one_line(self):
+        os.makedirs(os.path.join(self.root, 'notes', 'Folder.md'))
+        self.assert_one_line(self.world(), 'notes/Folder.md', 'cannot be read')
+
+
+class ValueKeyTests(CheckerCase):
+    def test_the_value_key_is_read_as_safe_load_reads_it(self):
+        for front in ('type: character\n=: foo', 'type: character\nx:\n  =: foo'):
+            with self.subTest(front=front):
+                self.put('notes/Alice.md', alice_note().replace(
+                    'type: character\ntitle: Alice\ntags: []', front))
+                result = self.world()
+                self.assertEqual(result.returncode, 0, result.stdout)
 
 
 if __name__ == '__main__':

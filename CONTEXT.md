@@ -34,7 +34,7 @@ Defined in `defaults/types.json`, this plugin's internal roster. Entity types li
 
 **event** — a recurring world event (festival, observance, ritual) and what it does to scenes. Timing lives in the opening of its What Happens section, not in frontmatter.
 
-**concept** — a discrete piece of world knowledge, layer-tagged (surface, mid, deep); packaged as a lorebook entry at export. _Avoid_: lorebook entry (for the Wide-phase artifact).
+**concept** — a discrete piece of world knowledge, optionally layer-tagged (surface, mid, deep); packaged as a lorebook entry at export. _Avoid_: lorebook entry (for the Wide-phase artifact).
 
 **story** — a narrative note with a `scope` of arc, intention, or introduction, linked to its parent via `up`.
 
@@ -52,7 +52,7 @@ A world property enters use only after it is designed, approved and documented h
 
 - `type` — the note's type, from the roster; written by the generated template.
 - `title` — the note's title; written by the generated template.
-- `description` — a one-line summary of the note, written last by the creative step.
+- `description` — a summary of the note in one or two sentences, written last by the creative step.
 - `tags` — the status tag list; born empty, and a closure tag closes the note.
 - `created` — the creation date as a date link; written by the generated template.
 - `resources` — links or paths to the sources the note draws on.
@@ -65,16 +65,16 @@ A world property enters use only after it is designed, approved and documented h
 - `members` (faction, list) — links to the member character notes.
 - `characters` (event, list) — links to the characters the event involves.
 - `location` (event, text) — the place the event happens.
-- `layer` (event, concept, text) — the knowledge layer: surface, mid or deep. Required on a concept.
+- `layer` (event, concept, text) — the knowledge layer: surface, mid or deep. Optional on both.
 - `keywords` (concept, list) — explicit keywords the export uses for the lorebook entry. A filled list is used whole in place of the keywords the export otherwise derives from the note's `aliases` and from key terms in the note body, so that neither source is then read for keywords.
 - `scope` (story, text, required) — arc, intention or introduction.
-- `up` (story, text) — the parent story note.
+- `up` (story, text) — the parent note: the direction document for an arc, the arc for an intention, the character's own note for an introduction.
 
 ## Status lifecycle
 
 A typed document is open while it carries no status tag, and born open with an empty `tags` list. It carries at most one status tag, and that tag closes it: `complete`, `deprecated`, `abandoned` or `archived` (`priority` and `deferred` are behavioral, not statuses).
 
-For creative notes: a note stays open (no status tag) while it is being built and takes `complete` when its skill's self-check passes. Export gates on this — `project/foundation.md` must be tagged `complete`, and every exported character note must be tagged `complete`.
+For creative notes: a note stays open (no status tag) while it is being built and reviewed. An entity note takes `complete` after the critic has read it and the corrections are applied, and loses it at a substantive edit (`skills/creative-step.md`, Closure). `project/foundation.md` and `project/direction.md` take it when the human confirms them. Export gates on the tag (`skills/worldbuilder-ainime-export/SKILL.md`, Prerequisites).
 
 ## Phases
 

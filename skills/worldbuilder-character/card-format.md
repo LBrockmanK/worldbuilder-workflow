@@ -17,8 +17,8 @@ Facts and formative events. What is true about the character. No behavioral fram
 **Target range:** 4-8 entries.
 
 **Example entries:**
-- Grew up working-class in a trade city, left at 18 → never returned to the neighborhood, never explained why
-- Trained as a scribe for 6 years → can read legal documents but has never written one for pay
+- Grew up working-class in a trade city, left at 18 → her last visit to the old neighborhood was the day she left
+- Trained as a scribe for 6 years → holds a scribe's licence and reads legal documents in 2 languages
 
 ### Body
 
@@ -43,8 +43,8 @@ physical behavior that can be observed.
 **Target range:** 3-5 entries. Thin Body sections are acceptable when nothing about the character's physicality is distinctive. Do not force entries.
 
 **Example entries:**
-- When she enters a room she does not know, she finds a wall or corner first. She positions herself to watch before anyone watches her.
-- He talks with his hands when he is confident and folds his arms when he is not.
+- When she enters an unfamiliar room, she finds a wall or corner and watches before anyone watches her.
+- He talks with his hands when he explains his trade and folds his arms when someone questions his work.
 
 ### Soul
 
@@ -102,7 +102,7 @@ Named dynamics with specific other characters. One entry per relationship. Relev
 
 ### Intimate Dynamics
 
-Optional. The user decides at project planning whether a character includes this block. Entries are behavioral prose in the same format as Soul (When/Behavior/Because embedded naturally). Three coverage areas with 1-2 entries each:
+Optional. Written only when the human asks for it for this character, and the item's Specification records the request. Never raise it or ask about it. Entries are behavioral prose in the same format as Soul (When/Behavior/Because embedded naturally). Three coverage areas with 1-2 entries each:
 
 - Attraction expression: how they show interest
 - Hesitation and limits: what makes them slow down or hold a boundary
@@ -125,7 +125,7 @@ Each snippet includes enough scene context to establish the situation. The worki
 
 ### Story Seeds
 
-Every character should have Story Seeds — narrative setups the target
+Every character has Story Seeds — narrative setups the target
 platform can grow in any direction.
 They provide the character's stake in a scenario and the conditions
 that could trigger it, not a scripted outcome. Labeled prose blocks:
@@ -154,6 +154,19 @@ family, referenced figures) describe how the player first learns
 about them — through another character's mention, a letter, or a
 photograph.
 
+The Introduction entry decides the first meeting. An introduction story
+note is an optional, longer working-out of it
+(`../worldbuilder-story/note-format.md`) and must agree with the entry.
+When the first meeting changes, correct the entry first and the story
+note after it.
+
+**The `introduction` waiver:** under a recorded `introduction` waiver,
+neither the Introduction entry nor the Story Seeds section is required,
+and the critic raises neither as missing. The waiver lets the note pass
+its check and its review. It does not reach the export: the export
+requires an Introduction entry for every character it ships, so a waived
+character gets its entry before the export.
+
 **Sources for Story Seeds:**
 - **Explicit:** events defined in source material (heart events,
   quest progressions, story milestones).
@@ -165,6 +178,35 @@ photograph.
 - **Invented:** scenarios that serve the character's arc even when
   no source material exists. Every character has developmental
   potential; Story Seeds make it available to the platform.
+
+**Invented seeds:** an invented seed is the one claim a writer may make
+with no source and no answer behind it
+(`../source-extraction-standard.md`, The gap rule).
+
+- Mark it with the working annotation `*(invented)*` after the seed's
+  title.
+- In a note with a coverage ledger, the seed's row reads `invented` in
+  the Source cell.
+- Every invented seed goes to the human as one list, as a question to
+  keep or strike each, and the answer comes before the note takes
+  `complete`. For an entity item, the creative step returns the list and
+  the human answers in the revision step. For a note written in bulk, the
+  session that dispatched the writer puts the list to the human and
+  applies the answers with the corrections after that item's review of
+  the note.
+- A struck seed is removed with all its ledger rows; a seed with several
+  claims has several rows. The ledger numbers entries by position, so
+  renumber the rows of every later seed to the new positions.
+- When the struck seed is an invented Introduction entry, replace the
+  entry, or have the item's Specification waive `introduction` with a
+  recorded reason, before the note takes `complete`.
+- After a strike, run the check scripts on the final state, with the
+  replacement or the waiver in place: `check_notes.py` always (with
+  `--waive introduction` where it is waived), and `check_coverage.py`
+  when the note has a coverage ledger.
+- A replacement Introduction entry is new text. The critic reads it
+  against this document's Checks, and an existing introduction note is
+  brought into agreement with it, before the note takes `complete`.
 
 **Writing for freeform play:** The target platform is freeform —
 events can diverge from any scripted path. Write Story Seeds as
@@ -178,7 +220,7 @@ in it, not a sequence of scripted events.
 stake in a scenario. Factual context that supports the scenario
 (lore, mechanics, history) belongs in lorebook entries (location,
 concept, or event documents), not in the Story Seed itself. A Story
-Beat can reference lorebook by name without reproducing it.
+Seed can reference lorebook by name without reproducing it.
 
 When a Story Seed requires lorebook that does not yet exist,
 propose it as a spin-off, as `../creative-step.md` describes: do not
@@ -191,7 +233,7 @@ character's Design Notes so it is not forgotten.
   characters already present before the story begins. Interactions
   with characters who arrive during the story are Story Seeds.
 - vs. Voice/Dialogue: Voice/Dialogue shows speech patterns. Story
-  Beats describe specific events that could unfold.
+  Seeds describe specific events that could unfold.
 - vs. calendar events: calendar events are scheduled
   occurrences. Story Seeds are one-time or progression-gated.
   A dated one-time event with character-specific narrative (e.g. a
@@ -239,7 +281,7 @@ Four interview prompts shape character entries. Each has one home, stated here.
 The temporal-scope rule is stated once, in `../worldbuilder-review/SKILL.md`, Phase 2. For a character card:
 
 - **Pre-story sections:** Background, Body, Soul and Relationships describe who the character is at the project's declared starting point.
-- **Story sections:** Story Seeds holds the events, outcomes and characters that arrive after that point. Voice / Dialogue scenes are composites illustrating the character's voice. They depict situations plausible at the starting state, not scenes from specific story events.
+- **Story sections:** Story Seeds holds the setups for the events and characters that arrive after that point. Voice / Dialogue scenes are composites illustrating the character's voice. They depict situations plausible at the starting state, not scenes from specific story events.
 
 ## Player references
 
@@ -263,7 +305,7 @@ Entries accumulate under section headings as bullet points. The document may car
 
 Two recognized exceptions to the all-bullets convention: the Body
 appearance preamble (prose before the first bullet point) and Story
-Beats entries (labeled prose blocks with bold title, em-dash
+Seeds entries (labeled prose blocks with bold title, em-dash
 condition, and scenario prose). Export strips working annotations
 but preserves both formats.
 
@@ -288,6 +330,12 @@ violation pattern — it does not reproduce the full rule text.
 - Writing doctrine compliance (`skills/writing-style.md`, including its
   Style Model section, which holds the action-line style decision).
   Violation: any failure mode listed in that document.
+- Evidence readback, for a note with a coverage ledger
+  (`skills/source-extraction-standard.md`, The evidence readback).
+  Violation: an entry that says more than the evidence its row cites.
+- Story Seeds section and its Introduction entry present (this document,
+  Addon blocks — Story Seeds), both unless `introduction` is waived.
+  Violation: missing section or entry with no recorded waiver.
 - Temporal scope (`skills/worldbuilder-review/SKILL.md`, Phase 2;
   this document, Starting world state section for the section
   mapping). Violation: as that rule states.
@@ -305,6 +353,10 @@ violation pattern — it does not reproduce the full rule text.
 - Orwell co-anchor (`skills/writing-style.md`, Style Model).
 - Trait-word ban (`skills/writing-style.md`, Content Standards).
   Violation: trait adjective anywhere in a Background entry.
+- Positive statements (`skills/writing-style.md`, Write positive
+  statements and Four Failure Modes). Violation: either half of the pair
+  says what is not there or does not happen ("not", "never", "without")
+  instead of what is or does.
 
 **Body preamble:**
 - Short descriptive prose before the first bullet (this document,
@@ -354,6 +406,9 @@ violation pattern — it does not reproduce the full rule text.
 - Coverage requirements (`relationships.md`, Coverage Requirements
   section). Violation: count below the minimum for the character's
   role.
+- Archetype limits (`relationships.md`, Archetype Distribution, Limits).
+  Violation: a count over a limit with no recorded answer of the human;
+  always `escalate`.
 
 **Intimate Dynamics entries (when included):**
 - When/Behavior/Because format, same as Soul (this document, Addon
@@ -375,7 +430,17 @@ violation pattern — it does not reproduce the full rule text.
   a specific progression-gated story event rather than a
   starting-state situation.
 
-**Story Seeds entries (when included):**
+**Story Seeds entries:**
+- Block form, a short title (this document, Addon blocks — Story Seeds).
+  Violation: a seed with no title.
+- Block form, a trigger/condition note (same section). Violation: a seed
+  with no trigger or condition.
+- Block form, 2-4 sentences of scenario prose (same section). Violation:
+  no scenario prose, 1 sentence, or more than 4.
+- Mark of an invented seed (same section, Invented seeds), read against
+  the `invented` rows of the ledger where the note has one. Violation: a
+  row reads `invented` and the seed has no `*(invented)*` mark, or a
+  marked seed's row cites a source.
 - Action-line convention, staging test, Orwell co-anchor
   (`skills/writing-style.md`, Style Model), applied as this document's
   Addon blocks — Story Seeds section says.

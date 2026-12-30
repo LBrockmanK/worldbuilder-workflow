@@ -372,9 +372,33 @@ class StoryChecks(CheckerCase):
             'Int B', story(scope='intention', up='"[c](Int%20C.md)"'))
         self.assertFails(lines, 'up', 'does not point to an arc')
 
-    def test_an_introduction_checks_only_that_up_is_a_link(self):
+    def test_an_introduction_pointing_at_a_character_note_passes(self):
+        self.note('Alice', character())
         self.assertClean(*self.check(
-            'Intro', story(scope='introduction', up='"[x](Anything.md)"')))
+            'Intro', story(scope='introduction', up='"[Alice](Alice.md)"')))
+
+    def test_an_introduction_pointing_at_another_type_of_file_fails(self):
+        self.note('Arc - A', story())
+        self.note('Lore', concept())
+        self.note('Bare', 'No frontmatter.\n')
+        self.note('Untyped', front_note('title: x'))
+        for link, name in (('../project/direction.md', 'direction.md'),
+                           ('Arc%20-%20A.md', 'Arc - A.md'),
+                           ('Lore.md', 'Lore.md'), ('Bare.md', 'Bare.md'),
+                           ('Untyped.md', 'Untyped.md')):
+            with self.subTest(link=link):
+                code, lines = self.check(
+                    'Intro', story(scope='introduction', up=f'"[x]({link})"'))
+                self.assertEqual(code, 1, lines)
+                self.assertFails(lines, 'up', name,
+                                 "parent of an introduction is the "
+                                 "character's note")
+
+    def test_an_introduction_pointing_at_a_missing_file_fails(self):
+        code, lines = self.check(
+            'Intro', story(scope='introduction', up='"[x](Nowhere.md)"'))
+        self.assertEqual(code, 1)
+        self.assertFails(lines, 'up', 'cannot be found', 'Nowhere.md')
 
     def test_an_introduction_with_a_text_up_fails(self):
         code, lines = self.check(
@@ -434,14 +458,11 @@ class ConceptChecks(CheckerCase):
     def test_a_complete_concept_passes(self):
         self.assertClean(*self.check('Idea', concept()))
 
-    def test_a_missing_layer_fails(self):
-        code, lines = self.check('Idea', concept(layer=''))
-        self.assertEqual(code, 1)
-        self.assertFails(lines, 'property layer is empty')
+    def test_a_missing_layer_passes(self):
+        self.assertClean(*self.check('Idea', concept(layer='')))
 
-    def test_an_empty_layer_fails(self):
-        code, lines = self.check('Idea', concept(layer='layer: ""'))
-        self.assertFails(lines, 'property layer is empty')
+    def test_an_empty_layer_passes(self):
+        self.assertClean(*self.check('Idea', concept(layer='layer: ""')))
 
     def test_a_layer_with_another_value_fails(self):
         code, lines = self.check('Idea', concept(layer='layer: shallow'))
@@ -620,23 +641,26 @@ class WaiverChecks(CheckerCase):
         self.assertIn('WAIVED Fest: scene-effects', lines)
 
     def test_each_concept_waiver_stands_alone(self):
-        for prop, key in (('layer', 'concept-layer'),
-                          ('aliases', 'concept-aliases'),
-                          ('description', 'concept-description')):
+        for prop, key, other in (
+                ('aliases', 'concept-aliases', 'concept-description'),
+                ('description', 'concept-description', 'concept-aliases')):
             text = concept(**{prop: ''})
             code, lines = self.check('Idea', text, '--waive', key)
             self.assertClean(code, lines)
             self.assertIn(f'WAIVED Idea: {key}', lines)
-            other = 'concept-aliases' if prop == 'layer' else 'concept-layer'
             code, lines = self.check('Idea', text, '--waive', other)
             self.assertEqual(code, 1)
 
     def test_a_bad_layer_value_fails_whatever_is_waived(self):
         code, lines = self.check('Idea', concept(layer='layer: shallow'),
-                                 '--waive', 'concept-layer')
+                                 '--waive', 'concept-aliases')
         self.assertEqual(code, 1)
         self.assertFails(lines, 'property layer', 'shallow')
-        self.assertIn('WAIVED Idea: concept-layer', lines)
+
+    def test_the_retired_layer_waiver_is_refused(self):
+        code, lines = self.check('Idea', concept(), '--waive', 'concept-layer')
+        self.assertEqual(code, 2, lines)
+        self.assertTrue(lines[0].startswith('ERROR '), lines)
 
     def test_a_waiver_for_another_type_prints_nothing(self):
         code, lines = self.check('Alice', character(), '--waive',
@@ -1323,6 +1347,24 @@ class FixWaveThree(CheckerCase):
         code, lines = self.with_ann()
         self.assertFails(lines, 'forbidden player name "Ann"')
         self.assertFalse(any('lists no name' in l for l in lines), lines)
+
+
+class MissingPyYAML(unittest.TestCase):
+    """A stand-in yaml module that fails to import is found before the real one."""
+
+    def test_a_missing_pyyaml_is_one_error_line_and_exit_2(self):
+        with tempfile.TemporaryDirectory() as stand_in:
+            with open(os.path.join(stand_in, 'yaml.py'), 'w') as f:
+                f.write("raise ImportError('stand-in: no yaml')\n")
+            env = dict(os.environ, PYTHONPATH=stand_in,
+                       PYTHONDONTWRITEBYTECODE='1')
+            result = subprocess.run(
+                [sys.executable, SCRIPT, 'x.md'], env=env,
+                capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            'ERROR PyYAML is not installed; install it with: '
+            'python -m pip install --user pyyaml'])
 
 
 if __name__ == '__main__':

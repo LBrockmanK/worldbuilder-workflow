@@ -23,6 +23,8 @@ _Format and rules: `skills/worldbuilder-character/card-format.md`, Core block, B
 
 _Format and rules: `skills/worldbuilder-character/card-format.md`, Core block, Body._
 
+_Appearance preamble, as prose, before the first entry: `skills/worldbuilder-character/card-format.md`, Core block, Body, Appearance preamble._
+
 -
 
 ## Soul

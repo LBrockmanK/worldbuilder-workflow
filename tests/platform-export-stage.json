@@ -1,0 +1,17 @@
+{
+  "vnReferenceFraming": "full",
+  "phone": {
+    "spriteFraming": "full",
+    "floorOffset": 0
+  },
+  "spriteFraming": "full",
+  "spriteShape": "portrait",
+  "cutoutSprites": true,
+  "mode": "stage",
+  "characters": {
+    "Kalliope": {
+      "scale": 1.24
+    }
+  },
+  "floorOffset": -0.01
+}

@@ -12,7 +12,7 @@ The interview does not happen in the creative step. The definer ran it in rounds
 
 ## How a creative step starts
 
-1. Read the whole item: its Specification, its Work section and the entity notes written so far.
+1. Read the whole item: its Specification, its Work section and the entity notes written so far, except as the character skill's Source isolation says.
 2. Take the interview answers from the Specification. Do not ask the human questions in the creative step. Source material named in the Specification replaces answers: extract the behavioral content from the material and translate it as you would translate an answer.
 3. Read the governing format document for each entity type in the item and `writing-style.md`.
 4. If the Specification leaves a point open that the notes cannot be written without, stop and return that point as a question. Do not guess.
@@ -25,9 +25,11 @@ Write the entity notes of the item. The notes are the item's outputs. Write them
 
 The revision step reads the critic's report. The report is the section named `## Critic report` in the critic's callout (see `worldbuilder-review`). Every finding in it carries four fields: **Rule**, **Quoted text**, **Class** and **Repair text**.
 
-- For each finding whose **Class** is `auto-fix`, replace the **Quoted text** in the entity note with the **Repair text**, exactly as written, without asking. Replace it only when the **Quoted text** occurs exactly once in the note. When it occurs nowhere or more than once, return the finding as a question. A **Quoted text** that begins `ABSENT:` names a missing entry or section, not text to replace; it normally has **Class** `escalate`. If one is classed `auto-fix`, insert the **Repair text** under the named heading.
+- For each finding whose **Class** is `auto-fix`, replace the **Quoted text** in the entity note with the **Repair text**, exactly as written, without asking. Findings that share both texts are one replacement. Replace it only when the **Quoted text** occurs exactly once in the note. When it occurs nowhere or more than once, return the finding as a question. A **Quoted text** that begins `ABSENT:` names a missing entry or section, not text to replace; it normally has **Class** `escalate`. If one is classed `auto-fix`, insert the **Repair text** under the named heading.
 - For each finding whose **Class** is `escalate`, change nothing. Return the finding as a question for the human: the **Rule**, the **Quoted text**, the reason it escalated, and the proposed repair when the critic offered one. The orchestrator puts these questions on the answer page. When the human answers, apply the answer.
+- Apply the human's answer on each invented Story Seed, a struck seed included, as `worldbuilder-character/card-format.md`, Story Seeds, sets out.
 - Return the list of changes made, so the human sees every change at the item's final review.
+- When the report is applied and no escalated finding is open, each note takes `complete` (`## What every entity note shares`, Closure).
 
 ## Spin-offs
 
@@ -41,7 +43,7 @@ The orchestrator writes each proposal as a seed note in the world's Anima domain
 
 ## Hand on
 
-The creative step ends by returning: the paths of the notes it wrote or changed, any questions, and the spin-off proposals. Before the critic step, the session checks each drafted or revised entity note with the script `scripts/check_notes.py` in the worldbuilder plugin folder: `python -X utf8 "<worldbuilder>/scripts/check_notes.py" --world-root <world root> [--type <type>] [--waive <check>]... NOTE...`. It names as waived (`--waive`) the checks that the note's work item waives in its Specification: `introduction`, `scene-effects`, `concept-layer`, `concept-aliases` and `concept-description`. A waiver applies to every note of one run, so the session runs the script once per set of the same waivers and the same `--type`. It passes `--type` for a note that carries no `type` property. A writer brief names the plugin folder and, per note, the waived checks and the `--type` of a note with no `type` property. A note that fails goes back to the creative step for correction, and the script runs on it again. An exit code of 2 means nothing was checked: the session corrects the call or puts the `ERROR` line to the human, and never starts the critic on a note the script has not checked. A `SKIPPED` line for an entity note (for example a mistyped `--type`) means the script made no check on it: the session resolves it before the critic, by correcting the call and running the script again. The critic starts only on notes that pass. A world keeps its forbidden player names in the section `## Forbidden player names` of `project/foundation.md`, one bullet per name; a world with no such list gets the other checks and one `NOTE` line. After the first creative step and that check, the critic step runs next: `worldbuilder-review` with the entity notes, each note's governing format document and all reference material used. The revision step applies the auto-fix findings, and escalated findings go to the human. After the revision step, the item goes to its final review.
+The creative step ends by returning: the paths of the notes it wrote or changed, any questions, every invented Story Seed as one list (`worldbuilder-character/card-format.md`, Story Seeds), and the spin-off proposals. Before the critic step, the session checks each drafted or revised entity note with the script `scripts/check_notes.py` in the worldbuilder plugin folder: `python -X utf8 "<worldbuilder>/scripts/check_notes.py" --world-root <world root> [--type <type>] [--waive <check>]... NOTE...`. It names as waived (`--waive`) the checks that the note's work item waives in its Specification: `introduction`, `scene-effects`, `concept-aliases` and `concept-description`. A waiver applies to every note of one run, so the session runs the script once per set of the same waivers and the same `--type`. It passes `--type` for a note that carries no `type` property. A writer brief names the plugin folder and, per note, the waived checks and the `--type` of a note with no `type` property. A note that fails goes back to the creative step for correction, and the script runs on it again. An exit code of 2 means nothing was checked: the session corrects the call or puts the `ERROR` line to the human, and never starts the critic on a note the script has not checked. A `SKIPPED` line for an entity note (for example a mistyped `--type`) means the script made no check on it: the session resolves it before the critic, by correcting the call and running the script again. The critic starts only on notes that pass. A world keeps its forbidden player names in the section `## Forbidden player names` of `project/foundation.md`, one bullet per name; a world with no such list gets the other checks and one `NOTE` line. After the first creative step and that check, the critic step runs next: `worldbuilder-review` with the entity notes, each note's governing format document and all reference material used. The revision step applies the auto-fix findings, and escalated findings go to the human. After the revision step, the item goes to its final review.
 
 ---
 
@@ -74,7 +76,9 @@ A format document's required entries are the entries or tests its type treats as
 
 ### Closure
 
-The note is open until it carries a closure tag. Mark it `complete` when the entity skill's self-check passes (`../CONTEXT.md`, Status lifecycle).
+The note is open until it carries a closure tag (`../CONTEXT.md`, Status lifecycle). Passing the entity skill's self-check makes a note ready for the critic and does not close it. A note takes `complete` at the end of the revision step, after the critic's report is applied and no escalated finding is open. A world note written in bulk under a work item's Plan takes it after that item's review of the note and its corrections.
+
+A substantive edit of a note that carries `complete` takes the tag off in the same edit. The note takes the tag again only after the critic has read the edited note and the corrections are applied with no escalated finding open; on the bulk route, after that item's review of the edited note and its corrections. An edit is substantive when it changes what an entry or a property says. A corrected spelling or a repaired link is not. Until the tag is back, the note is not exported.
 
 
 ---
@@ -89,3 +93,4 @@ A work item's Plan that writes world notes in bulk follows this section. It does
 - A lore, location, group or concept note gets its own writer dispatch.
 - Writer dispatches declare the `world-writer` position at medium effort.
 - A fix wave goes back to the writer that wrote the note.
+- The session that dispatched the writer puts the invented Story Seeds to the human and applies the answers (`worldbuilder-character/card-format.md`, Story Seeds).

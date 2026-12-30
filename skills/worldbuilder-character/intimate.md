@@ -1,6 +1,6 @@
 # Intimate Dynamics (Optional Section)
 
-*Sub-file for `worldbuilder-character`. Only read this if the character's roster entry is flagged `Intimate Dynamics: Yes`. If the flag is absent, skip this file entirely.*
+*Sub-file for `worldbuilder-character`. Only read this if the item's Specification records that the human asked for Intimate Dynamics for this character. Otherwise skip this file entirely.*
 
 ---
 
@@ -10,7 +10,7 @@ Intimate dynamics follow the same principles as all other sections: behavioral d
 
 Exploration questions (what the dynamic gives them emotionally, how it connects to their history, what would go wrong) belong in the Q&A session, not in this section.
 
-The decision about whether to include intimate dynamics is made once at project planning, recorded in the project plan, and reflected in the roster. It is not revisited character by character.
+The block is written only when the human asks for it for that character, in the item's Specification (`card-format.md`, Addon blocks, Intimate Dynamics). Never raise it or ask about it.
 
 ---
 

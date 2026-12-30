@@ -36,7 +36,7 @@ Every worker that writes or checks card content must read the governing document
 
 | File | Purpose |
 |------|---------|
-| Character card | Existing content (Background, Body, Soul) for behavioral context |
+| Character card | Frontmatter and the Relationships section, for what the note already holds. The Core sections are not read while drafting when reference material exists; the verification pass reads the whole card (`SKILL.md`, Source isolation) |
 | Character reference/ directory | Evidence base: dialogue, behavioral observations, data profile |
 | Other cast cards | Pronouns, existing relationship entries for cross-reference |
 
@@ -70,11 +70,12 @@ One worker per character. Each worker:
 
 1. Reads ALL files from the Required Reading Set
 2. Reads 2-3 exemplar relationship sections from completed cast members
-3. Reads the character's own card and reference material
+3. Reads the reference material, and from the character's own card only what `SKILL.md`, Source isolation, allows while drafting (the Core sections are not read)
 4. Writes entries following `relationships.md` — behavioral engines, not anecdote lists; dual archetypes where the relationship carries competing dynamics; perspective-focus with the card owner as grammatical subject
 5. Runs the self-review from `relationships.md` (perspective focus, archetype distribution, coverage validation)
 6. Edits the character card
-7. Reports: entries written, distribution, uncertainties
+7. Runs the verification pass of `SKILL.md`, Source isolation
+8. Reports: entries written, distribution, uncertainties, displaced content (`relationships.md`, Displaced content) and any count over an archetype limit with a proposed change
 
 ### Critic step
 
@@ -92,7 +93,7 @@ The revision step reads the critic's report (`../creative-step.md`, "Revision st
 The checks:
 
 1. **Pronoun consistency:** For every character mentioned in a relationship entry, verify pronouns match that character's own card. Names do not determine gender — the character's card does.
-2. **Distribution legality:** No archetype more than 2x per character. Community Thread max 1x.
+2. **Distribution:** count each character's archetypes against the limits in `relationships.md`, Archetype Distribution. A count over a limit goes to the human as that section says; this step does not repair it.
 3. **Format consistency:** All entries follow the same format within the project (prefix or trailing archetype notation, not a mix).
 4. **Cross-character coherence:** Run the cross-card pass and the checker as `../source-extraction-standard.md` sets out.
 
@@ -106,7 +107,7 @@ These are the specific failures that occurred when batch work was run without th
 
 1. **Missing governing documents.** Workers wrote entries without reading `relationships.md`. Entries became anecdote lists instead of behavioral engines because the workers never saw the guidance on what makes an entry generative.
 
-2. **No dual archetypes.** Workers assigned one archetype per entry because the brief didn't include `relationships.md`, which explains that a single relationship can carry more than one archetype and shows when to use them.
+2. **Missed second archetypes.** Workers left out a second archetype where a relationship earned one, because the brief didn't include `relationships.md`, which explains that a single relationship can carry more than one archetype and shows when to use them.
 
 3. **Pronoun errors.** Workers assumed gender from character names. Valen (female) was written as he/him in three cards. Dell (female) was written as he/him in one card. The pronoun check in the revision step catches this.
 
