@@ -129,17 +129,25 @@ def check_mode_descriptions(text):
     in_place = rest.split("No picture content", 1)[0]
     assert "dated manifest beside the manifest and moves no picture" in default, default
     assert "replaces the manifest" in in_place and "renames each dropped picture" in in_place, in_place
+    assert "into assets-pruned-" in in_place, in_place
     assert "nothing existing is overwritten" not in joined
 
 
-def test_the_description_and_help_say_what_each_prune_mode_does(capsys):
+def test_the_description_and_help_say_what_each_prune_mode_does(capsys, monkeypatch):
     # The behaviour they describe is held by the two tests above.
     check_mode_descriptions(tool.__doc__)
-    joined = " ".join(tool.__doc__.split())
-    for old, new in (("moves no picture", "moves the dropped pictures"), ("replaces the manifest", "keeps the manifest")):
-        assert old in joined
+    text = ("--apply writes a new, dated manifest beside the manifest and moves no picture. "
+            "--apply --in-place is the one mode that copies pictures into assets-pruned-<time>/, "
+            "replaces the manifest and renames each dropped picture. No picture content leaves.")
+    check_mode_descriptions(text)
+    for old, new in (("moves no picture", "moves the dropped pictures"),
+                     ("replaces the manifest", "keeps the manifest"),
+                     ("assets-pruned-<time>/", "the original assets folder")):
+        assert old in text
         with pytest.raises(AssertionError):
-            check_mode_descriptions(joined.replace(old, new))
+            check_mode_descriptions(text.replace(old, new))
+    # A fixed width, or the terminal's own decides where the help text wraps.
+    monkeypatch.setenv("COLUMNS", "200")
     with pytest.raises(SystemExit):
         tool.main(["prune", "--help"])
     printed = " ".join(capsys.readouterr().out.split())

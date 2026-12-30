@@ -11,6 +11,7 @@ import io
 import json
 import re
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -406,19 +407,38 @@ class PreservationTests(unittest.TestCase):
             raw = f.read()
         shipped = json.loads(raw)['folder_templates']
         self.assertEqual([e['folder'] for e in shipped], ['notes', 'project'])
-        self.put(SETTINGS, raw)
         with open(os.path.join(ROOT, 'skills', 'worldbuilder-setup',
                                'SKILL.md'), encoding='utf-8') as f:
             [line] = [li for li in f if 'generate_templates.py' in li
                       and '--check' not in li]
-        dirs = [a for spec in re.findall(r'--dir "([^"]+)"', line)
-                for a in ('--dir', spec)]
-        r = self.run_gen('--obsidian', dirs=dirs)
+        self.check_setup_command(line, raw)
+        # Without the option, or without the folders of the shipped
+        # connections, the same check fails.
+        for wrong in ('--dir "notes/=character" --dir "project/=plan" '
+                      '--dir "reference/=reference"',
+                      '--dir "reference/=reference" --obsidian'):
+            shutil.rmtree(self.dir)
+            os.mkdir(self.dir)
+            with self.assertRaises(AssertionError):
+                self.check_setup_command(
+                    f'python "x/generate_templates.py" --out "p" {wrong}', raw)
+
+    def check_setup_command(self, line, raw):
+        """Run the command with its own options, on the shipped settings."""
+        options = shlex.split(line)[2:]
+        del options[options.index('--out'):options.index('--out') + 2]
+        self.put(SETTINGS, raw)
+        r = self.run_gen(*options, dirs=())
         self.assertEqual(r.returncode, 0, r.stderr)
+        connections = json.loads(self.get(SETTINGS))['folder_templates']
         self.assertEqual(
-            json.loads(self.get(SETTINGS))['folder_templates'],
-            shipped + [{'folder': 'reference',
-                        'template': '_templates/new-reference.md'}])
+            connections,
+            json.loads(raw)['folder_templates']
+            + [{'folder': 'reference',
+                'template': '_templates/new-reference.md'}])
+        for entry in connections:
+            self.assertTrue(os.path.isfile(self.path(entry['template'])),
+                            entry)
 
     def assert_settings_refused(self, raw, *modes, say=''):
         self.put(SETTINGS, raw)
@@ -1301,6 +1321,25 @@ class UniversalKeyTests(unittest.TestCase):
         for doc in ('foundation', 'plan', 'direction'):
             self.assertEqual(self.keys('docs', 'project', f'{doc}.md'), order,
                              doc)
+
+    def test_both_scripts_write_the_six_keys_and_their_values(self):
+        for result in self.both_runs():
+            self.assertEqual(result.returncode, 0, result.stderr)
+        with open(os.path.join(self.work, 'templates', '_templates',
+                               'type-character.md'), encoding='utf-8') as f:
+            lines = f.read().split('---\n')[1].splitlines()
+        self.assertEqual(lines[:6], [
+            'type: character', 'title: <% tp.file.title %>', 'description: ""',
+            'tags: []', 'created: "[[<% moment.utc().format("YYYY-MM-DD") %>]]"',
+            'resources: []'])
+        with open(os.path.join(self.work, 'docs', 'project', 'plan.md'),
+                  encoding='utf-8') as f:
+            written = yaml.safe_load(f.read().split('---\n')[1])
+        self.assertRegex(written['created'], r'^\[\[\d{4}-\d\d-\d\d\]\]$')
+        self.assertEqual(list(written.items()), [
+            ('type', 'plan'), ('title', 'Demo Worldbuilding Plan'),
+            ('description', 'Cast plan for Demo'), ('tags', []),
+            ('created', written['created']), ('resources', [])])
 
     def test_a_listed_key_with_no_value_fails_both_scripts(self):
         self.replace_list([*GEN.UNIVERSAL_ORDER, 'unvalued'])
